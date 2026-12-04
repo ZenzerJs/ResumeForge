@@ -580,7 +580,7 @@ export function ApplySheet({
       >
         <div className="space-y-5">
           <SheetHeader>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pr-8">
               <Badge variant="outline" className="border-status-warning/40 text-status-warning bg-status-warning/15 text-xs">
                 One-Click Apply
               </Badge>

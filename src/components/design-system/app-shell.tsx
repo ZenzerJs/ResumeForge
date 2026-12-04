@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { X } from "lucide-react";
 import { TopNav } from "@/components/navigation/top-nav";
 import { WorkspaceAtmosphere } from "@/components/design-system/workspace-atmosphere";
 import {
@@ -40,9 +41,15 @@ interface AppShellProps {
 function GuestBanner({ inline = false }: { inline?: boolean }) {
   const [guest, setGuest] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    try {
+      if (!inline && sessionStorage.getItem("resumeforge_guest_notice_dismissed") === "1") setDismissed(true);
+    } catch {
+      // storage unavailable
+    }
     void fetchDemoConfig().then((config) => {
       if (!cancelled) setDemoMode(config.demoMode === true);
     });
@@ -52,7 +59,7 @@ function GuestBanner({ inline = false }: { inline?: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [inline]);
 
   if (!guest) return null;
 
@@ -80,14 +87,36 @@ function GuestBanner({ inline = false }: { inline?: boolean }) {
     );
   }
 
+  if (dismissed) return null;
+
+  // Fixed (out of document flow) so the session check resolving after hydration never shifts page content.
   return (
     <div
-      className="border-b border-outline/70 bg-panel px-4 py-2 text-center text-sm text-text-secondary"
+      role="status"
+      className="fixed bottom-4 left-4 right-4 z-30 flex items-start gap-3 rounded-[10px] border border-control/70 bg-elevated px-4 py-2.5 text-sm text-text-secondary shadow-[var(--shadow-2)] sm:right-auto sm:max-w-md"
       data-testid="guest-banner"
     >
-      {demoMode
-        ? "Public demo: samples are fictional, your drafts stay in this browser, and AI uses your BYOK key. Public signup is disabled."
-        : <>You’re using a guest session. Work stays in this browser until you{" "}<Link href="/login" className="font-semibold text-primary underline-offset-2 hover:underline">sign in</Link>{" "}to save.</>}
+      <p className="min-w-0 flex-1">
+        {demoMode
+          ? "Public demo: samples are fictional, your drafts stay in this browser, and AI uses your BYOK key. Public signup is disabled."
+          : <>You’re using a guest session. Work stays in this browser until you{" "}<Link href="/login" className="font-semibold text-primary underline-offset-2 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">sign in</Link>{" "}to save.</>}
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          setDismissed(true);
+          try {
+            sessionStorage.setItem("resumeforge_guest_notice_dismissed", "1");
+          } catch {
+            // storage unavailable
+          }
+        }}
+        aria-label="Dismiss guest session notice"
+        data-testid="guest-banner-dismiss"
+        className="-mr-1 shrink-0 rounded-[6px] p-1 text-text-muted transition-colors hover:bg-panel hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -196,6 +225,7 @@ export function AppShell({
         lockViewport ? "h-dvh max-h-dvh overflow-hidden" : "min-h-dvh overflow-x-hidden"
       )}
       data-workspace-theme={variant === "landing" ? undefined : ""}
+      data-scroll-gutter={lockViewport ? undefined : ""}
       data-testid={`app-shell-${variant}`}
     >
       {variant !== "landing" && variant !== "editor" ? (

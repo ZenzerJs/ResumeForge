@@ -92,6 +92,10 @@ test.describe("WS0 — UX Bug Fixes & Staged AI Feedback", () => {
     const gradeToggle = page.getByTestId("grade-resume-btn");
     await expect(gradeToggle).toBeVisible();
     await gradeToggle.click();
+    // On xl+ the single Grade toggle docks the summary beside the paper; open the full rubric from it.
+    if (await page.getByTestId("editor-ats-grade-aside").isVisible()) {
+      await page.getByTestId("preview-mode-grade").click();
+    }
 
     const gradePanel = page.getByTestId("editor-ats-score-overlay");
     await expect(gradePanel).toBeVisible();

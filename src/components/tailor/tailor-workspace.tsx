@@ -708,9 +708,6 @@ export function TailorWorkspace() {
   const { tablistRef: tabListRef, getTabProps: getPrimaryTabProps } = useRovingTablist(
     activeTab === "3-pane" ? 1 : 0
   );
-  const { tablistRef: jobSubTablistRef, getTabProps: getJobSubTabProps } = useRovingTablist(
-    jobInfoSubTab === "original" ? 0 : 1
-  );
   const [tabIndicator, setTabIndicator] = useState<{
     left: number;
     top: number;
@@ -3373,19 +3370,16 @@ export function TailorWorkspace() {
 
                   {/* Sub-tab Selector */}
                   <div
-                    ref={jobSubTablistRef}
-                    role="tablist"
+                    role="group"
                     aria-label="Job input views"
-                    className="flex flex-wrap items-center gap-1 rounded-lg bg-inset p-1 mb-3 sm:mb-5"
+                    className="inline-flex flex-wrap items-center gap-0.5 rounded-[6px] border border-control/70 bg-inset p-0.5 mb-3 sm:mb-5"
                   >
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={jobInfoSubTab === "original"}
-                      {...getJobSubTabProps(0)}
+                      aria-pressed={jobInfoSubTab === "original"}
                       onClick={() => setJobInfoSubTab("original")}
                       data-testid="job-subtab-original"
-                      className={`min-h-11 px-3 text-sm rounded-md transition-colors ${
+                      className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "original"
                           ? "bg-elevated text-foreground font-medium"
                           : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
@@ -3395,12 +3389,10 @@ export function TailorWorkspace() {
                     </button>
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={jobInfoSubTab === "structured"}
-                      {...getJobSubTabProps(1)}
+                      aria-pressed={jobInfoSubTab === "structured"}
                       onClick={() => setJobInfoSubTab("structured")}
                       data-testid="job-subtab-structured"
-                      className={`min-h-11 px-3 text-sm rounded-md transition-colors ${
+                      className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "structured"
                           ? "bg-elevated text-foreground font-medium"
                           : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"

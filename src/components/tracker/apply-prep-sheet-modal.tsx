@@ -386,7 +386,7 @@ export function ApplyPrepSheetModal({
           ref={prepTablistRef}
           role="tablist"
           aria-label="Prep sheet sections"
-          className="flex items-center gap-1 border-b border-hairline px-6 pt-3 pb-2 bg-inset/70 overflow-x-auto"
+          className="flex flex-wrap items-center gap-1 border-b border-hairline px-6 pt-3 pb-2 bg-inset/70"
         >
           <button
             type="button"
@@ -403,7 +403,7 @@ export function ApplyPrepSheetModal({
             )}
           >
             <Code2 className="size-3.5" aria-hidden="true" />
-            <span>Technical Interview &amp; Practice Problems</span>
+            <span>Practice Problems</span>
             {oaProblems.length > 0 && (
               <span className="text-xs px-1.5 py-0.2 rounded-full bg-panel text-primary font-mono tabular-nums">
                 {oaProblems.length}
@@ -425,7 +425,7 @@ export function ApplyPrepSheetModal({
             )}
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
-            <span>STAR Behavioral Stories</span>
+            <span>STAR Stories</span>
             {starPrep.stories.length > 0 && (
               <span className="text-xs px-1.5 py-0.2 rounded-full bg-panel text-primary font-mono tabular-nums">
                 {starPrep.stories.length}
@@ -464,7 +464,7 @@ export function ApplyPrepSheetModal({
             )}
           >
             <User className="size-3.5" aria-hidden="true" />
-            <span>Form Highlights &amp; Contact</span>
+            <span>Form &amp; Contact</span>
           </button>
           <button
             type="button"
@@ -481,7 +481,7 @@ export function ApplyPrepSheetModal({
             )}
           >
             <FileText className="size-3.5" aria-hidden="true" />
-            <span>Cover Letter Draft</span>
+            <span>Cover Letter</span>
           </button>
         </div>
 
@@ -541,7 +541,11 @@ export function ApplyPrepSheetModal({
                     <span className="text-xs text-muted-foreground">
                       {oaMatched && oaProblems.length > 0
                         ? `Loaded ${oaProblems.length} verified assessment problems pulled directly from the Tech OA repository for ${job.company}.`
-                        : `Showing curated technical interview questions from our 1,929+ problem repository.`}
+                        : oaProblems.length > 0
+                          ? `Showing ${oaProblems.length} curated technical interview ${oaProblems.length === 1 ? "question" : "questions"}.`
+                          : isFetchingOa
+                            ? "Loading curated technical interview questions…"
+                            : "No curated problems are loaded for this role yet."}
                     </span>
                   </div>
                 </div>
@@ -726,7 +730,14 @@ export function ApplyPrepSheetModal({
                   </div>
                 ) : (
                   <div className="p-6 rounded-lg bg-inset/60 border border-hairline text-center text-muted-foreground space-y-2">
-                    <p className="text-sm">No practice problems matching &quot;{problemSearch}&quot;.</p>
+                    <p className="text-sm">
+                      {problemSearch.trim()
+                        ? <>No practice problems matching &quot;{problemSearch.trim()}&quot;.</>
+                        : categoryFilter !== "ALL"
+                          ? "No practice problems in this category."
+                          : "No practice problems are loaded for this role yet."}
+                    </p>
+                    {(problemSearch.trim() || categoryFilter !== "ALL") && (
                     <button
                       type="button"
                       onClick={() => {
@@ -737,6 +748,7 @@ export function ApplyPrepSheetModal({
                     >
                       Clear search &amp; filters
                     </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1087,7 +1099,10 @@ export function ApplyPrepSheetModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-hairline px-6 py-3 bg-inset/70">
-          <span className="text-xs text-muted-foreground">Ready to submit application</span>
+          <span className="text-xs text-muted-foreground" data-testid="prep-sheet-readiness">
+            {oaProblems.length} practice {oaProblems.length === 1 ? "problem" : "problems"} ·{" "}
+            {coverLetter ? "Cover letter drafted" : "No cover letter yet"}
+          </span>
           <div className="flex items-center gap-2">
             {job.applyUrl && isSafeHref(job.applyUrl) && (
               <a

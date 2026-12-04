@@ -30,7 +30,7 @@ export default function TermsPage() {
             <h2 className="text-base font-semibold text-foreground">1. Service Overview</h2>
             <p className="mt-2">
               ResumeForge is an evidence-grounded resume tailoring and document compilation workspace.
-              It operates on a guest-ready browser and hosted Postgres workspace with Bring-Your-Own-Key (BYOK)
+              It runs as a guest-ready browser workspace backed by its own PostgreSQL database, with Bring-Your-Own-Key (BYOK)
               AI routing designed to guarantee user ownership of career data and prevent factual hallucination.
             </p>
           </section>

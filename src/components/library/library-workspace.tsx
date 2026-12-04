@@ -59,7 +59,7 @@ const BulkPdfDropzone = dynamic(
   () => import("@/components/evidence/bulk-pdf-dropzone").then((mod) => mod.BulkPdfDropzone),
   {
     loading: () => (
-      <div className="h-32 rounded-xl border border-dashed border-hairline bg-inset/60 p-4 animate-pulse flex items-center justify-center text-xs text-muted-foreground font-mono">
+      <div className="h-[216px] sm:h-[164px] rounded-xl border border-dashed border-hairline bg-inset/60 p-4 animate-pulse flex items-center justify-center text-xs text-muted-foreground font-mono">
         Loading PDF dropzone...
       </div>
     ),

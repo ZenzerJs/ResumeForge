@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useId } from "react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
 import { useSearchParams } from "next/navigation";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
 import {
@@ -746,8 +747,8 @@ export function AiSidebar({
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-panel">
-      {/* Header */}
-      <div className="flex min-h-8 items-center justify-between border-b border-outline/70 bg-panel px-2.5 py-0.5 md:h-8">
+      {/* Header (the floating/maximized window title bar replaces it outside repair mode) */}
+      <div className={cn("flex min-h-8 items-center justify-between border-b border-outline/70 bg-panel px-2.5 py-0.5 md:h-8", isPoppedOut && !repairContext && "hidden")} data-testid="ai-sidebar-header">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
           <Wand2 className="h-3.5 w-3.5 text-primary" />
           {repairContext ? "Typst Repair Assist" : mode === "chat" ? "AI Chat" : "AI Tailor"}

@@ -35,6 +35,7 @@ import {
   RotateCcw,
   Undo2,
   X,
+  MoreHorizontal,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -75,6 +76,12 @@ import { extractResumeFacts } from "@/lib/facts/extract";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 
 import { ConfirmMasterDialog } from "./confirm-master-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 const AiAssistantWindow = dynamic(
   () => import("./ai-assistant-window").then((m) => m.AiAssistantWindow),
@@ -273,6 +280,8 @@ export function EditorWorkspace() {
   const panelGroupRef = useGroupRef();
   const aiToolbarButtonRef = useRef<HTMLButtonElement>(null);
   const saveMasterBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileActionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const masterReturnFocusRef = useRef<HTMLElement | null>(null);
   const [layout, setLayout] = useState<Record<string, number>>(DEFAULT_EDITOR_LAYOUT.sizes);
   const [isAiCollapsed, setIsAiCollapsed] = useState<boolean>(DEFAULT_EDITOR_LAYOUT.isAiCollapsed);
   const [isAiPoppedOut, setIsAiPoppedOut] = useState<boolean>(false);
@@ -1250,7 +1259,7 @@ export function EditorWorkspace() {
               variant="outline"
               onClick={handleRevertToMaster}
               data-testid="revert-to-master-btn"
-              className="min-h-10 xl:min-h-0 xl:h-7 px-2.5 text-xs border-outline/70 bg-transparent text-text-secondary hover:bg-elevated hover:text-foreground gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+              className="hidden lg:inline-flex min-h-10 xl:min-h-0 xl:h-7 px-2.5 text-xs border-outline/70 bg-transparent text-text-secondary hover:bg-elevated hover:text-foreground gap-1.5 focus-visible:ring-2 focus-visible:ring-ring"
               title="Discard unsaved live buffer changes and reload persisted Master Resume"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1263,11 +1272,14 @@ export function EditorWorkspace() {
               ref={saveMasterBtnRef}
               type="button"
               size="sm"
-              onClick={handleSaveAsMaster}
+              onClick={() => {
+                masterReturnFocusRef.current = saveMasterBtnRef.current;
+                handleSaveAsMaster();
+              }}
               disabled={isSavingMaster || isLoadingDocument}
               data-testid="save-as-master-btn"
               className={cn(
-                "min-h-10 xl:min-h-0 xl:h-7 px-3 text-xs font-semibold gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                "hidden lg:inline-flex min-h-10 xl:min-h-0 xl:h-7 px-3 text-xs font-semibold gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 saveSuccess
                   ? "bg-status-success text-secondary-foreground hover:bg-status-success/90"
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
@@ -1282,6 +1294,44 @@ export function EditorWorkspace() {
               )}
               {saveSuccess ? "Saved as Master!" : "Save as Master Resume"}
             </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={mobileActionsTriggerRef}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-label="Resume actions"
+                  data-testid="editor-mobile-actions-trigger"
+                  className="lg:hidden min-h-10 px-2.5 text-xs border-outline/70 bg-transparent text-text-secondary hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[12rem] border-control bg-elevated text-foreground">
+                <DropdownMenuItem
+                  data-testid="mobile-save-as-master"
+                  disabled={isSavingMaster || isLoadingDocument}
+                  onSelect={() => {
+                    masterReturnFocusRef.current = mobileActionsTriggerRef.current;
+                    handleSaveAsMaster();
+                  }}
+                  className="min-h-10 gap-2 text-sm"
+                >
+                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  {saveSuccess ? "Saved as Master!" : "Save as Master Resume"}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  data-testid="mobile-revert-to-master"
+                  onSelect={() => handleRevertToMaster()}
+                  className="min-h-10 gap-2 text-sm"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Revert to Master
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             <Button
               ref={aiToolbarButtonRef}
@@ -1507,7 +1557,7 @@ export function EditorWorkspace() {
         draftEvidence={draftEvidenceFromMaster}
         onDraftEvidenceChange={setDraftEvidenceFromMaster}
         showDraftEvidence={!isDemoMode}
-        returnFocusRef={saveMasterBtnRef}
+        returnFocusRef={masterReturnFocusRef}
       />
 
       {/* Main Workspace Body */}
@@ -1594,7 +1644,7 @@ export function EditorWorkspace() {
           )
         ) : (
           <div className="flex h-full w-full flex-col lg:hidden" data-testid="editor-mobile-tabs">
-            <div className="flex shrink-0 items-center border-b border-outline/70 bg-panel px-2 py-1.5">
+            <div className="flex shrink-0 items-center border-b border-outline/70 bg-panel px-2 py-1">
               <div
                 role="tablist"
                 aria-label="Workspace panels"
@@ -1619,7 +1669,7 @@ export function EditorWorkspace() {
                       data-testid={`editor-tab-${id}`}
                       onClick={() => setActiveTab(id)}
                       className={cn(
-                        "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-[4px] px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8",
+                        "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-[4px] px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8",
                         selected
                           ? "bg-primary font-semibold text-primary-foreground shadow-xs"
                           : "font-medium text-text-secondary hover:bg-elevated/60 hover:text-foreground"
