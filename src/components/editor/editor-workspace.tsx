@@ -280,6 +280,8 @@ export function EditorWorkspace() {
   const panelGroupRef = useGroupRef();
   const aiToolbarButtonRef = useRef<HTMLButtonElement>(null);
   const saveMasterBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileActionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const masterReturnFocusRef = useRef<HTMLElement | null>(null);
   const [layout, setLayout] = useState<Record<string, number>>(DEFAULT_EDITOR_LAYOUT.sizes);
   const [isAiCollapsed, setIsAiCollapsed] = useState<boolean>(DEFAULT_EDITOR_LAYOUT.isAiCollapsed);
   const [isAiPoppedOut, setIsAiPoppedOut] = useState<boolean>(false);
@@ -1270,7 +1272,10 @@ export function EditorWorkspace() {
               ref={saveMasterBtnRef}
               type="button"
               size="sm"
-              onClick={handleSaveAsMaster}
+              onClick={() => {
+                masterReturnFocusRef.current = saveMasterBtnRef.current;
+                handleSaveAsMaster();
+              }}
               disabled={isSavingMaster || isLoadingDocument}
               data-testid="save-as-master-btn"
               className={cn(
@@ -1293,6 +1298,7 @@ export function EditorWorkspace() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
+                  ref={mobileActionsTriggerRef}
                   type="button"
                   size="sm"
                   variant="outline"
@@ -1307,7 +1313,10 @@ export function EditorWorkspace() {
                 <DropdownMenuItem
                   data-testid="mobile-save-as-master"
                   disabled={isSavingMaster || isLoadingDocument}
-                  onSelect={() => handleSaveAsMaster()}
+                  onSelect={() => {
+                    masterReturnFocusRef.current = mobileActionsTriggerRef.current;
+                    handleSaveAsMaster();
+                  }}
                   className="min-h-10 gap-2 text-sm"
                 >
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1548,7 +1557,7 @@ export function EditorWorkspace() {
         draftEvidence={draftEvidenceFromMaster}
         onDraftEvidenceChange={setDraftEvidenceFromMaster}
         showDraftEvidence={!isDemoMode}
-        returnFocusRef={saveMasterBtnRef}
+        returnFocusRef={masterReturnFocusRef}
       />
 
       {/* Main Workspace Body */}
