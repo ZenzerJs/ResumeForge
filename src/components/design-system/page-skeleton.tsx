@@ -90,6 +90,7 @@ function ShellFrame({
         className
       )}
       data-testid="page-skeleton"
+      data-scroll-gutter=""
       aria-busy="true"
       aria-label="Loading page"
     >

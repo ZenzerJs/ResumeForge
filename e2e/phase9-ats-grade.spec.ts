@@ -24,6 +24,10 @@ test.describe("Task 9.5 — Editor ATS Grade Button & Evidence Retirement E2E Te
     // Click Grade button
     await gradeBtn.click();
     await firstEvalResponse;
+    // On xl+ the single Grade toggle docks the summary beside the paper; open the full rubric from it.
+    if (await page.getByTestId("editor-ats-grade-aside").isVisible()) {
+      await page.getByTestId("preview-mode-grade").click();
+    }
 
     // Verify ATS score breakdown overlay renders inside preview area
     const scoreOverlay = page.locator('[data-testid="editor-ats-score-overlay"]');
@@ -55,7 +59,7 @@ test.describe("Task 9.5 — Editor ATS Grade Button & Evidence Retirement E2E Te
     await expect(scoreOverlay).not.toBeVisible();
 
     const dockedAside = page.getByTestId("editor-ats-grade-aside");
-    const splitToggle = page.getByTestId("preview-split-grade-toggle");
+    const splitToggle = page.getByTestId("grade-resume-btn");
     await expect(dockedAside).not.toBeVisible();
     await expect(splitToggle).toBeVisible();
 

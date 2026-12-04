@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import {
   X,
   Maximize2,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   ChevronRight,
   PanelRightClose,
+  Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -428,6 +430,14 @@ export const AiAssistantWindow = React.memo(function AiAssistantWindow({
 
         {/* Window Mode Controls */}
         <div className="flex items-center gap-1" data-no-drag>
+          <Link
+            href="/settings"
+            data-testid="ai-window-settings-link"
+            className="mr-1 flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-xs text-text-muted transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+          >
+            <Settings className="size-3.5" aria-hidden />
+            Settings
+          </Link>
           <button
             type="button"
             onClick={() => handleSetMode("docked")}

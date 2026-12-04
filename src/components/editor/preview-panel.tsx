@@ -506,13 +506,20 @@ export function PreviewPanel({
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
+  // One Grade toggle: on xl+ the grade docks beside the paper so the sheet stays visible;
+  // narrower stages have no room for a column and show the full rubric instead.
   const handleToggleGrade = useCallback(() => {
-    if (gradeView === "full") {
-      setGradeView(returnToSummaryRef.current ? "summary" : "closed");
+    if (gradeView !== "closed") {
       returnToSummaryRef.current = false;
-    } else {
-      openFullGrade(gradeView === "summary");
+      setGradeView("closed");
+      return;
     }
+    const canDock =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(min-width: 1280px)").matches;
+    if (canDock) setGradeView("summary");
+    else openFullGrade(false);
   }, [gradeView, openFullGrade]);
 
   const [hasMounted, setHasMounted] = useState(false);
@@ -714,21 +721,6 @@ export function PreviewPanel({
           >
             Preview
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              returnToSummaryRef.current = false;
-              setGradeView((prev) => (prev === "summary" ? "closed" : "summary"));
-            }}
-            aria-pressed={showDockedGrade}
-            data-testid="preview-split-grade-toggle"
-            className="hidden xl:inline-flex shrink-0 items-center gap-1.5 text-xs text-text-secondary hover:text-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-            title="Toggle docked ATS Grade column alongside paper preview"
-          >
-            <span className={showDockedGrade ? "text-signal font-semibold" : "text-text-secondary"}>
-              Grade summary
-            </span>
-          </button>
           {isCompiling && !error && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
         </div>
 
@@ -795,6 +787,7 @@ export function PreviewPanel({
             onClick={() => setPreviewView((v) => (v === "fit" ? "actual" : "fit"))}
             data-testid="preview-view-toggle-btn"
             aria-label={previewView === "fit" ? "Fit width preview zoom" : "100% preview zoom"}
+            aria-pressed={previewView === "actual"}
             className="inline-flex h-7 lg:h-6 items-center rounded border border-outline/70 bg-elevated px-1.5 sm:px-2 text-xs font-mono tabular-nums text-text-secondary hover:bg-muted hover:text-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             title="Toggle preview zoom (Fit pane width or 100% actual size)"
           >
@@ -805,15 +798,16 @@ export function PreviewPanel({
             type="button"
             onClick={handleToggleGrade}
             data-testid="grade-resume-btn"
+            aria-pressed={gradeView !== "closed"}
             className={`inline-flex h-7 lg:h-6 items-center gap-1 rounded border px-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              showGrade
+              gradeView !== "closed"
                 ? "border-primary/60 bg-primary/15 text-primary"
                 : "border-outline/70 bg-elevated text-foreground hover:bg-muted"
             }`}
             title="Grade current draft against ATS evaluation engine"
           >
             <BarChart3 className="h-3 w-3 text-signal" />
-            {showGrade ? "Close Grade" : "Grade"}
+            Grade
           </button>
 
           <DropdownMenu onOpenChange={(open) => { if (open) evaluateCanDirectExport(); }}>
@@ -1117,7 +1111,7 @@ export function PreviewPanel({
               />
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center h-64 text-text-muted">
+            <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
               <Loader2 className="h-6 w-6 animate-spin mb-2 text-primary" />
               <p className="text-xs">Verifying SVG preview…</p>
             </div>
@@ -1133,7 +1127,7 @@ export function PreviewPanel({
             </p>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center h-64 text-text-muted">
+          <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
             <Loader2 className="h-8 w-8 animate-spin mb-2 text-primary" />
             <p className="text-xs">Initializing Typst WASM compiler…</p>
           </div>

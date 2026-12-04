@@ -254,6 +254,18 @@ export function DiscoverFeed() {
       activeSecondaryFilterCount > 0
   );
 
+  const activeFilterLabels = [
+    (debouncedSearch || searchQuery.trim()) && `Search “${(debouncedSearch || searchQuery).trim()}”`,
+    companyFilter && `Company: ${companyFilter}`,
+    cityFilter !== "ALL" && `City: ${cityFilter} (${radiusFilter} km)`,
+    minScoreFilter !== "0" && `Match ≥ ${minScoreFilter}%`,
+    minSalaryFilter !== "0" && `Salary ≥ ${minSalaryFilter}`,
+    sourceFilter !== "ALL" && `Source: ${sourceFilter}`,
+    workplaceFilter !== "ALL" && `Workplace: ${workplaceFilter}`,
+    canadianOnly && "Canada only",
+    postedWithin !== "all" && `Posted within ${postedWithin}`,
+  ].filter((label): label is string => Boolean(label));
+
   const handleClearAllFilters = useCallback(() => {
     setSearchQuery("");
     setDebouncedSearch("");
@@ -1158,7 +1170,18 @@ export function DiscoverFeed() {
         ) : jobs.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border-dashed surface-raised p-12 text-center">
             <Building2 className="h-10 w-10 text-muted-foreground" />
-            <h3 className="text-sm font-semibold text-foreground">No jobs match your filters</h3>
+            <h3 className="text-sm font-semibold text-foreground">
+              {hasAnyActiveFilter ? "No jobs match your filters" : "No discovered jobs yet"}
+            </h3>
+            {activeFilterLabels.length > 0 && (
+              <ul className="flex max-w-lg flex-wrap justify-center gap-1.5" aria-label="Active filters" data-testid="discover-empty-active-filters">
+                {activeFilterLabels.map((label) => (
+                  <li key={label} className="rounded-full border border-control/70 bg-elevated px-2.5 py-0.5 font-mono text-xs text-text-secondary">
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="max-w-sm text-sm text-muted-foreground">
               Try adjusting your city, radius, salary, or workplace filters, or click &quot;Sync Feeds Now&quot; to fetch new roles.
             </p>

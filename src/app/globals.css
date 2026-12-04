@@ -62,6 +62,17 @@
     color-scheme: dark;
   }
 
+  /* Document-scrolling workspace routes reserve the scrollbar gutter so content does not
+     shift sideways when a loading skeleton and the hydrated page differ in height. */
+  html:has([data-scroll-gutter]) {
+    scrollbar-gutter: stable;
+  }
+
+  /* The gutter is already reserved, so Radix scroll locking must not add its own compensation. */
+  html:has([data-scroll-gutter]) body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
+
   body {
     background-color: rgb(var(--surface-canvas));
     @apply text-foreground antialiased;

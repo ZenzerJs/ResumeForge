@@ -41,7 +41,7 @@ export default function PrivacyPage() {
                 GitHub
               </a>
               , use it as a guest in this browser, or create an optional account so resumes, evidence,
-              and jobs persist in our hosted database.
+              and jobs persist in this workspace&apos;s PostgreSQL database.
             </p>
           </section>
 
@@ -58,7 +58,7 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <span className="font-semibold text-foreground">Guest data</span> — guest work stays in this browser session.
-                It is not written to the hosted database until you sign in.
+                It is not written to this workspace&apos;s PostgreSQL database until you sign in.
               </li>
             </ul>
           </section>
