@@ -509,15 +509,16 @@ export function PreviewPanel({
   // One Grade toggle: on xl+ the grade docks beside the paper so the sheet stays visible;
   // narrower stages have no room for a column and show the full rubric instead.
   const handleToggleGrade = useCallback(() => {
-    if (gradeView !== "closed") {
-      returnToSummaryRef.current = false;
-      setGradeView("closed");
-      return;
-    }
     const canDock =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(min-width: 1280px)").matches;
+    // A summary left open after the stage narrowed below xl is hidden, so treat it as closed.
+    if (gradeView === "full" || (gradeView === "summary" && canDock)) {
+      returnToSummaryRef.current = false;
+      setGradeView("closed");
+      return;
+    }
     if (canDock) setGradeView("summary");
     else openFullGrade(false);
   }, [gradeView, openFullGrade]);
