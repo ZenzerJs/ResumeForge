@@ -15,7 +15,7 @@ const commandButtonVariants = cva(
           "border border-hairline bg-rf-surface text-rf-body hover:bg-rf-elevated hover:text-rf-cloud",
         ghost: "text-rf-meta hover:bg-elevated hover:text-rf-cloud",
         success:
-          "bg-status-success text-accent-ink shadow shadow-status-success/20 hover:bg-status-success/90",
+          "bg-status-success text-contrast-ink shadow shadow-status-success/20 hover:bg-status-success/90",
       },
       size: {
         default: "h-8 px-3",

@@ -181,7 +181,7 @@ const STATUS_BADGES: Record<
   DEMONSTRATED_IN_EXPERIENCE: {
     label: "Demonstrated in Experience",
     bg: "bg-signal/10",
-    text: "text-signal",
+    text: "text-status-success-soft",
     border: "border-signal/35",
     icon: "✓",
   },
@@ -421,7 +421,7 @@ export function AtsScorePanel({
           <h2 className="text-base font-semibold text-foreground flex flex-wrap items-center gap-2">
             <BarChart3 className="h-5 w-5 shrink-0 text-signal" />
             <span>ATS Grade</span>
-            <span className={`text-xs font-mono bg-signal/10 text-signal border border-signal/30 px-2 py-0.5 rounded-full whitespace-nowrap ${styles.engineBadge}`}>
+            <span className={`text-xs font-mono bg-signal/10 text-status-success-soft border border-signal/30 px-2 py-0.5 rounded-full whitespace-nowrap ${styles.engineBadge}`}>
               Deterministic Engine
             </span>
           </h2>
@@ -730,7 +730,7 @@ export function AtsScorePanel({
                         backing.evidenceBankOnly
                           ? "border-primary/40 bg-primary/10 text-primary"
                           : backing.inEvaluatedResume
-                            ? "border-signal/35 bg-signal/10 text-signal"
+                            ? "border-signal/35 bg-signal/10 text-status-success-soft"
                             : "border-hairline bg-panel text-muted-foreground"
                       }`}
                     >

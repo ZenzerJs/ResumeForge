@@ -83,10 +83,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const { personal, ...jobInput } = validation.data;
+    const { personal: _personal, ...jobInput } = validation.data;
     const job = await createJob({
       ...jobInput,
-      ...(personal ? { userId: gated } : {}),
+      userId: gated,
     });
     return NextResponse.json({ success: true, data: job }, { status: 201 });
   } catch (err) {

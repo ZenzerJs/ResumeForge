@@ -65,7 +65,7 @@ export function GuardrailFeedback({
           <div className="flex items-center justify-between w-full">
             <div>
               <AlertTitle className="text-status-success-soft font-semibold">Mechanical Guardrail Verified</AlertTitle>
-              <AlertDescription className="text-sm text-status-success mt-0.5">
+              <AlertDescription className="text-sm text-status-success-soft mt-0.5">
                 All claims, metrics, and employers conform strictly to frozen master facts.
               </AlertDescription>
             </div>

@@ -156,7 +156,7 @@ export const AiMarkdownRenderer = React.memo(function AiMarkdownRenderer({
             return <p className="my-1.5 leading-relaxed">{children}</p>;
           },
           h1({ children }) {
-            return <h1 className="text-sm font-bold text-foreground mt-2.5 mb-1">{children}</h1>;
+            return <h3 className="text-sm font-bold text-foreground mt-2.5 mb-1">{children}</h3>;
           },
           h2({ children }) {
             return <h2 className="text-xs font-bold text-status-warning mt-2 mb-1 uppercase tracking-wide">{children}</h2>;

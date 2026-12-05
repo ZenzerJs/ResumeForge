@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/design-system/brand-mark";
-import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
+import { AiProviderIcon, hasAiProviderIcon } from "@/components/design-system/ai-provider-icon";
 import {
   Sheet,
   SheetContent,
@@ -105,7 +105,7 @@ function GuestAuthLinks({ className, signupEnabled }: { className?: string; sign
   );
 }
 
-function useAiStatus(pathname: string) {
+function useAiStatus() {
   const [aiStatus, setAiStatus] = useState<{
     provider: string;
     hasKey: boolean;
@@ -144,7 +144,7 @@ function useAiStatus(pathname: string) {
       window.removeEventListener("storage", refreshAiStatus);
       window.removeEventListener("focus", refreshAiStatus);
     };
-  }, [pathname]);
+  }, []);
 
   return aiStatus;
 }
@@ -181,13 +181,13 @@ function AiStatusPill({
         aiStatus.keyless
           ? "border-outline bg-elevated/60 text-on-surface-variant hover:bg-elevated hover:text-foreground"
           : isConnected
-            ? "border-signal/35 bg-signal/10 text-signal hover:bg-signal/20"
+            ? "border-signal/35 bg-signal/10 text-status-success-soft hover:bg-signal/20"
             : "border-primary/35 bg-primary/10 text-primary hover:bg-primary/20",
         className
       )}`}
     >
-      {isConnected && hasBrandIcon(aiStatus.provider) ? (
-        <BrandIcon name={aiStatus.provider} className="h-3.5 w-3.5 shrink-0" />
+      {isConnected && hasAiProviderIcon(aiStatus.provider) ? (
+        <AiProviderIcon name={aiStatus.provider} className="h-3.5 w-3.5 shrink-0" />
       ) : (
         <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
       )}
@@ -254,7 +254,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
   const [aiSettingsHref, setAiSettingsHref] = useState<string>(
     isOnTailor ? "/settings?from=tailor&tab=job-info" : "/settings"
   );
-  const aiStatus = useAiStatus(pathname);
+  const aiStatus = useAiStatus();
   const menuId = useId();
   const mobileMenuTriggerRef = React.useRef<HTMLButtonElement>(null);
 
@@ -272,13 +272,21 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchSessionUser().then((next) => {
-      if (!cancelled) setUser(next);
-    });
-    return () => {
+    const loadSession = () => {
+      void fetchSessionUser().then((next) => {
+        if (!cancelled) setUser(next);
+      });
+    };
+    loadSession();
+    if (typeof window === "undefined") return () => {
       cancelled = true;
     };
-  }, [pathname]);
+    window.addEventListener("resumeforge:session-updated", loadSession);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resumeforge:session-updated", loadSession);
+    };
+  }, []);
 
   useEffect(() => {
     const scope: ApplicationAccountScope = {

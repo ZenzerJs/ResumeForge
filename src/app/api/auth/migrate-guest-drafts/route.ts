@@ -123,7 +123,11 @@ export async function POST(request: Request) {
     const existingMatch =
       migrationId && shouldCreateResume
         ? await prisma.resume.findFirst({
-            where: { userId, typstSource: trimmedTypstSource },
+            where: {
+              userId,
+              typstSource: trimmedTypstSource,
+              ...(conflictStrategy === "REPLACE_MASTER" ? { isMaster: true } : {}),
+            },
           })
         : null;
 
@@ -191,16 +195,21 @@ export async function POST(request: Request) {
       if (evidenceItems.length > 0) {
         const existingEvidence = await tx.evidenceItem.findMany({
           where: { userId },
-          select: { title: true },
+          select: { title: true, organization: true, dates: true },
         });
-        const existingTitles = new Set(existingEvidence.map((e) => e.title.toLowerCase().trim()));
+        const evidenceKey = (title: string, org?: string | null, dates?: string | null) =>
+          `${title.toLowerCase().trim()}::${(org || "").toLowerCase().trim()}::${(dates || "").toLowerCase().trim()}`;
+        const existingKeys = new Set(
+          existingEvidence.map((e) => evidenceKey(e.title, e.organization, e.dates))
+        );
 
         for (const item of evidenceItems) {
-          const normTitle = item.title.toLowerCase().trim();
-          if (existingTitles.has(normTitle)) {
+          const itemKey = evidenceKey(item.title, item.organization, item.dates);
+          if (existingKeys.has(itemKey)) {
             skippedDuplicateCount++;
             continue;
           }
+          existingKeys.add(itemKey);
 
           const bullets = (item.bullets ?? []).map((bullet) =>
             typeof bullet === "string" ? { text: bullet } : bullet
@@ -234,7 +243,6 @@ export async function POST(request: Request) {
             });
           }
 
-          existingTitles.add(normTitle);
           evidenceCount++;
         }
       }

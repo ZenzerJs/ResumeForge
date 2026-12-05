@@ -57,7 +57,7 @@ import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-
 import {
   hasPendingGuestDraftInStorage,
   isCustomGuestDraftSource,
-} from "@/components/auth/guest-migration-modal";
+} from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
 import { resolveDefaultEditorMode, createBlankResumeTypst } from "@/lib/editor/mode-utils";
 import {
@@ -763,13 +763,40 @@ export function EditorWorkspace() {
 
   const handleShortcutSave = useCallback(async () => {
     const currentSource = sourceRef.current;
+    const isEditingVariant = Boolean(variantIdParam);
+    const isSavedNonMasterDbDoc =
+      !isDemoMode &&
+      Boolean(accountScope.userId) &&
+      Boolean(docMetadata.id) &&
+      docMetadata.type !== "MASTER_RESUME" &&
+      !isEditingVariant;
+
     if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, currentSource);
+      if (!isEditingVariant) {
+        localStorage.setItem(STORAGE_KEY, currentSource);
+      }
       if (shortcutToastTimerRef.current !== null) {
         window.clearTimeout(shortcutToastTimerRef.current);
         shortcutToastTimerRef.current = null;
       }
     }
+
+    if (isSavedNonMasterDbDoc && docMetadata.id) {
+      try {
+        const res = await fetch(`/api/resumes/${encodeURIComponent(docMetadata.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ typstSource: currentSource }),
+        });
+        if (!res.ok) {
+          const json = await res.json().catch(() => null);
+          setDocumentError(json?.error || `Failed to save document (HTTP ${res.status}).`);
+        }
+      } catch {
+        setDocumentError("Network error while saving document.");
+      }
+    }
+
     setShowShortcutSaveToast(true);
 
     await runCompile(currentSource);
@@ -782,7 +809,7 @@ export function EditorWorkspace() {
       shortcutToastTimerRef.current = timerId;
       uiTimers.current.push(timerId);
     }
-  }, [runCompile]);
+  }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -987,18 +1014,40 @@ export function EditorWorkspace() {
       setSaveSuccess(false);
       setDocumentError(null);
 
-      const demoConfig = await fetchDemoConfig();
-      setIsDemoMode(Boolean(demoConfig?.demoMode));
-      if (demoConfig?.demoMode) {
-        const demoContext = getDemoContextFromBrowser();
-        const facts = extractResumeFacts(cleanMasterSource, demoContext?.evidenceItems || []);
-        localStorage.setItem("resumeforge_demo_master_facts", JSON.stringify(facts));
+      const [demoConfig, sessionPayload] = await Promise.all([
+        fetchDemoConfig(),
+        fetchSessionPayload(),
+      ]);
+      const isDemo = Boolean(demoConfig?.demoMode);
+      const isSignedIn = Boolean(sessionPayload?.data) && !sessionPayload?.guest;
+      setIsDemoMode(isDemo);
+      if (isDemo || !isSignedIn) {
+        const demoContext = isDemo ? getDemoContextFromBrowser() : null;
+        let guestEvidenceItems = demoContext?.evidenceItems || [];
+        if (!isDemo && typeof window !== "undefined") {
+          try {
+            const raw = localStorage.getItem("resumeforge_guest_evidence");
+            const parsed = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) guestEvidenceItems = parsed;
+          } catch {
+            guestEvidenceItems = [];
+          }
+        }
+        const facts = extractResumeFacts(cleanMasterSource, guestEvidenceItems);
+        localStorage.setItem(
+          isDemo ? "resumeforge_demo_master_facts" : "resumeforge_guest_master_facts",
+          JSON.stringify(facts)
+        );
         localStorage.setItem(STORAGE_KEY, cleanMasterSource);
         localStorage.setItem("resumeforge_has_guest_draft", "true");
         setMasterFacts(facts);
         setSource(cleanMasterSource);
         setBaselineSource(cleanMasterSource);
-        setDocMetadata({ type: "MASTER_RESUME", title: "Local Master Resume", id: "demo-local-master" });
+        setDocMetadata({
+          type: "MASTER_RESUME",
+          title: "Local Master Resume",
+          id: isDemo ? "demo-local-master" : "guest-local-master",
+        });
         setHasAiPatchedBuffer(false);
         sessionStorage.removeItem("resumeforge_ai_patched_buffer");
         setShowSaveConfirm(false);
@@ -1760,8 +1809,11 @@ export function EditorWorkspace() {
         <Sheet open={isAiSheetOpen} onOpenChange={setIsAiSheetOpen}>
           <SheetContent
             side="right"
-            hideCloseButton
             data-testid="editor-ai-sheet"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              aiToolbarButtonRef.current?.focus();
+            }}
             className="flex w-[400px] flex-col border-l border-outline bg-panel p-0 sm:max-w-[420px]"
           >
             <SheetTitle className="sr-only">AI Assistant</SheetTitle>
@@ -1777,6 +1829,21 @@ export function EditorWorkspace() {
       {isXlDesktop && isAiPoppedOut && hosts && (
         <AiAssistantWindow
           open={isAiPoppedOut}
+          onDock={() => {
+            setIsAiPoppedOut(false);
+            isAiPoppedOutRef.current = false;
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem("resumeforge_ai_popped_out", "false");
+              } catch {
+                // ignore
+              }
+            }
+            if (isXlDesktopRef.current) {
+              setDockCollapsed(false, false);
+            }
+            window.requestAnimationFrame(() => aiToolbarButtonRef.current?.focus());
+          }}
           onOpenChange={(open) => {
             setIsAiPoppedOut(open);
             isAiPoppedOutRef.current = open;
@@ -1789,6 +1856,7 @@ export function EditorWorkspace() {
             }
             if (!open && isXlDesktopRef.current) {
               setDockCollapsed(false, false);
+              window.requestAnimationFrame(() => aiToolbarButtonRef.current?.focus());
             }
           }}
           title={aiMode === "chat" ? "AI Chat" : "AI Tailor"}

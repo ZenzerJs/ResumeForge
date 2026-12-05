@@ -87,7 +87,7 @@ export function TechDiffPillList({
           return (
             <span
               key={`${item.skill}-${index}`}
-              className="inline-flex items-center gap-1 rounded border border-signal/35 bg-signal/10 px-2 py-0.5 font-mono text-xs font-medium text-signal transition-colors hover:bg-signal/20"
+              className="inline-flex items-center gap-1 rounded border border-signal/35 bg-signal/10 px-2 py-0.5 font-mono text-xs font-medium text-status-success-soft transition-colors hover:bg-signal/20"
               title={
                 item.evidenceTitle
                   ? `Verified via Evidence Bank: ${item.evidenceTitle}`

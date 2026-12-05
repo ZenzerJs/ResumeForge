@@ -2,16 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { X } from "lucide-react";
 import { TopNav } from "@/components/navigation/top-nav";
 import { WorkspaceAtmosphere } from "@/components/design-system/workspace-atmosphere";
-import {
-  evaluateGuestMigrationState,
-  GuestMigrationModal,
-} from "@/components/auth/guest-migration-modal";
+import { evaluateGuestMigrationState } from "@/lib/auth/guest-migration-check";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import { cn } from "@/lib/utils";
-import { initializeDemoSamples } from "@/lib/demo-client";
+
+const GuestMigrationModal = dynamic(
+  () => import("@/components/auth/guest-migration-modal").then((m) => m.GuestMigrationModal),
+  { ssr: false }
+);
 
 /** Kept for layout/testid affinity; no longer drives decorative atmosphere. */
 export type AtmosphereVariant =
@@ -153,9 +155,10 @@ export function AppShell({
     if (typeof window === "undefined") return;
     let cancelled = false;
 
-    const demoPromise = fetchDemoConfig().then((config) => {
+    const demoPromise = fetchDemoConfig().then(async (config) => {
       if (!cancelled && config.demoMode === true) {
-        initializeDemoSamples();
+        const { initializeDemoSamples } = await import("@/lib/demo-client");
+        if (!cancelled) initializeDemoSamples();
       }
       return config;
     });

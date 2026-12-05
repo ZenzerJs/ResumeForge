@@ -36,7 +36,7 @@ import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
 import { generateAtsDocx } from "@/lib/export/docx";
 import { generateApplicationPackageZip, sanitizeZipFilename } from "@/lib/export/zip";
-import { compileTypstToPdf } from "@/lib/typst/compiler";
+import { compileTypstToPdf, measureTypstPageCount } from "@/lib/typst/compiler";
 import { ResumeFacts } from "@/lib/facts/types";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
@@ -535,8 +535,18 @@ export function ApplySheet({
       const workingTypst = tailoredTypst || masterTypst;
       assertCanExport(workingTypst, masterFacts);
 
+      const measurement = await measureTypstPageCount(workingTypst, {
+        callerId: "apply-sheet-zip",
+        mode: "export",
+      });
+
       const zipBytes = await generateApplicationPackageZip({
         typstSource: workingTypst,
+        compiledPdf: measurement.pdf,
+        layoutMeasurement: {
+          pages: measurement.pageCount,
+          source: measurement.source,
+        },
         masterFacts: masterFacts || undefined,
         job: job
           ? {
@@ -721,7 +731,7 @@ export function ApplySheet({
                   variant="outline"
                   className={
                     atsScore.overallScore >= 80
-                      ? "tabular-nums border-status-success/50 text-status-success bg-status-success/10"
+                      ? "tabular-nums border-status-success/50 text-status-success-soft bg-status-success/10"
                       : "tabular-nums border-status-warning/50 text-status-warning bg-status-warning/10"
                   }
                 >

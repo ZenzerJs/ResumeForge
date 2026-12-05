@@ -294,7 +294,7 @@ export function CompanyIntelDossierPanel({
 
       {/* SECTION 1: What They Like Testing */}
       <div className="space-y-3">
-        <h3 className="font-semibold uppercase tracking-wider text-status-success flex items-center gap-1.5">
+        <h3 className="font-semibold uppercase tracking-wider text-status-success-soft flex items-center gap-1.5">
           <Cpu className="size-3.5 text-status-success" /> What They Like Testing
         </h3>
 
@@ -338,7 +338,7 @@ export function CompanyIntelDossierPanel({
       {/* SECTION 2: Engineering Culture & Vibe */}
       {culture && (
         <div className="space-y-3">
-          <h3 className="font-semibold uppercase tracking-wider text-status-success flex items-center gap-1.5">
+          <h3 className="font-semibold uppercase tracking-wider text-status-success-soft flex items-center gap-1.5">
             <Layers className="size-3.5 text-status-success" /> Engineering Culture &amp; Vibe
           </h3>
 
@@ -373,13 +373,13 @@ export function CompanyIntelDossierPanel({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {culture.pros && culture.pros.length > 0 && (
                 <div className="p-3 rounded-lg border border-status-success/30 bg-status-success/10 space-y-1.5">
-                  <span className="font-semibold text-status-success text-xs flex items-center gap-1">
+                  <span className="font-semibold text-status-success-soft text-xs flex items-center gap-1">
                     <ThumbsUp className="size-3" /> Cultural Strengths
                   </span>
                   <div className="space-y-1">
                     {culture.pros.map((pro, idx) => (
                       <div key={idx} className="flex items-start gap-1.5 text-text-secondary text-xs">
-                        <span className="text-status-success font-bold">+</span>
+                        <span className="text-status-success-soft font-bold">+</span>
                         <span>{pro}</span>
                       </div>
                     ))}
@@ -409,7 +409,7 @@ export function CompanyIntelDossierPanel({
 
       {/* SECTION 3: Pro-Tips & Recent Signals */}
       <div className="space-y-3">
-        <h3 className="font-semibold uppercase tracking-wider text-status-success flex items-center gap-1.5">
+        <h3 className="font-semibold uppercase tracking-wider text-status-success-soft flex items-center gap-1.5">
           <Award className="size-3.5 text-status-success" /> Pro-Tips &amp; Recent Hiring Signals
         </h3>
 
@@ -467,7 +467,7 @@ export function CompanyIntelDossierPanel({
             type="button"
             onClick={handleGenerate}
             disabled={isGenerating}
-            className="text-status-success hover:underline flex items-center gap-1 disabled:opacity-50"
+            className="text-status-success-soft hover:underline flex items-center gap-1 disabled:opacity-50"
           >
             <RefreshCw className={cn("size-3", isGenerating && "animate-spin")} />
             <span>Regenerate Intel</span>

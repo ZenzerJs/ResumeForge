@@ -38,6 +38,7 @@ export async function POST(request: Request) {
     const result = await importTier1Jobs({
       sourceUrl: sourceUrl || DEFAULT_SIMPLIFY_SOURCE_URL,
       tableMarkdown,
+      userId: gated,
     });
 
     return NextResponse.json({

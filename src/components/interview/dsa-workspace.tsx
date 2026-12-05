@@ -59,6 +59,11 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     }
     return SANDBOX_PROBLEMS[0];
   });
+  const [missingProblemSlug, setMissingProblemSlug] = useState<string | null>(() => {
+    if (!queryProblem) return null;
+    const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
+    return match ? null : queryProblem;
+  });
 
   const [selectedLanguage, setSelectedLanguage] = useState<DsaLanguage>("javascript");
   const [code, setCode] = useState<string>(() => selectedProblem.starterCode.javascript);
@@ -80,6 +85,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const [, startTransition] = useTransition();
   const gutterRef = useRef<HTMLDivElement>(null);
   const runAbortRef = useRef<AbortController | null>(null);
+  const [tabIndentMode, setTabIndentMode] = useState<boolean>(true);
 
   useEffect(() => {
     return () => {
@@ -91,17 +97,22 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     if (queryProblem) {
       const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
-      if (match && match.slug !== selectedProblem.slug) {
-        setSelectedProblem(match);
-        setCode(match.starterCode[selectedLanguage]);
-        setRevealedHints({});
-        setExecutionSummary(null);
-        setActiveTestCaseIndex(0);
-        setCoachStage("CLARIFICATION");
-        setCoachMessages([]);
-        setCoachError(null);
-        setScorecard(null);
-        setAuditError(null);
+      if (match) {
+        setMissingProblemSlug(null);
+        if (match.slug !== selectedProblem.slug) {
+          setSelectedProblem(match);
+          setCode(match.starterCode[selectedLanguage]);
+          setRevealedHints({});
+          setExecutionSummary(null);
+          setActiveTestCaseIndex(0);
+          setCoachStage("CLARIFICATION");
+          setCoachMessages([]);
+          setCoachError(null);
+          setScorecard(null);
+          setAuditError(null);
+        }
+      } else {
+        setMissingProblemSlug(queryProblem);
       }
     }
     if (queryJd && !jdInput) {
@@ -117,6 +128,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     runAbortRef.current?.abort();
     runAbortRef.current = null;
     setIsRunning(false);
+    setMissingProblemSlug(null);
     setSelectedProblem(next);
     setCode(next.starterCode[selectedLanguage]);
     setRevealedHints({});
@@ -769,6 +781,25 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
               </div>
             </div>
 
+            {missingProblemSlug && (
+              <div
+                role="status"
+                data-testid="dsa-missing-problem-notice"
+                className="flex items-center justify-between gap-2 border-b border-status-warning/30 bg-status-warning/10 px-4 py-1.5 text-xs text-status-warning"
+              >
+                <span>
+                  Problem &ldquo;{missingProblemSlug}&rdquo; is not available in the interactive Code Runner; loaded {selectedProblem.title} instead.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMissingProblemSlug(null)}
+                  className="shrink-0 underline font-medium hover:text-foreground"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="relative flex min-h-0 flex-1 bg-inset">
               <div
                 ref={gutterRef}
@@ -794,7 +825,12 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                     void handleRun();
                     return;
                   }
-                  if (e.key === "Tab") {
+                  if (e.key === "Escape") {
+                    setTabIndentMode((prev) => !prev);
+                    e.currentTarget.blur();
+                    return;
+                  }
+                  if (e.key === "Tab" && !e.shiftKey && tabIndentMode) {
                     e.preventDefault();
                     const target = e.currentTarget;
                     const start = target.selectionStart;
@@ -806,6 +842,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                     }, 0);
                   }
                 }}
+                aria-label="Solution code editor. Press Escape or Shift+Tab to exit editor focus."
                 spellCheck={false}
                 autoCapitalize="off"
                 autoComplete="off"
@@ -813,7 +850,6 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 wrap="off"
                 className="min-w-0 flex-1 resize-none whitespace-pre border-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground caret-primary selection:bg-primary/20"
                 placeholder="// Write your solution here…"
-                aria-label="Solution code"
               />
             </div>
           </div>

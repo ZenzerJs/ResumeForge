@@ -36,7 +36,7 @@ describe("dossier generate guard", () => {
     vi.clearAllMocks();
   });
 
-  it("accepts client providerConfig and validates the name", async () => {
+  it("runs custom/baseUrl providerConfig without persisting to the global dossier table", async () => {
     findUnique.mockResolvedValue(null);
     generateDossier.mockResolvedValue({
       companyName: "Acme",
@@ -46,10 +46,6 @@ describe("dossier generate guard", () => {
       llmUsed: true,
       source: "llm",
     });
-    upsert.mockImplementation(async ({ create }: { create: { displayName: string } }) => ({
-      companySlug: "acme",
-      ...create,
-    }));
 
     const res = await post({
       companyName: "Acme",
@@ -57,6 +53,9 @@ describe("dossier generate guard", () => {
       providerConfig: { provider: "custom", baseUrl: "https://evil.example", apiKey: "stolen" },
     });
     expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.persisted).toBe(false);
+    expect(upsert).not.toHaveBeenCalled();
     expect(generateDossier).toHaveBeenCalledWith({
       companyName: "Acme",
       jobTitle: "Engineer",
@@ -117,7 +116,13 @@ describe("dossier generate guard", () => {
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it("persists caller-provided notes and labels source as 'seed+llm' on successful generation", async () => {
+  it("rejects oversized referenceNotes or processNotes with 400", async () => {
+    const res = await post({ companyName: "Acme", referenceNotes: "x".repeat(4001) });
+    expect(res.status).toBe(400);
+    expect(generateDossier).not.toHaveBeenCalled();
+  });
+
+  it("uses caller notes as generation context without writing them into the global dossier row", async () => {
     findUnique.mockResolvedValue(null);
     generateDossier.mockResolvedValue({
       companyName: "Acme",
@@ -143,8 +148,8 @@ describe("dossier generate guard", () => {
     });
     expect(res.status).toBe(200);
     expect(capturedCreate.source).toBe("seed+llm");
-    expect(capturedCreate.referenceNotes).toBe("Engineering blog: remote-first async culture");
-    expect(capturedCreate.processNotes).toBe("Pair programming session on PR");
+    expect(capturedCreate.referenceNotes).toBeUndefined();
+    expect(capturedCreate.processNotes).toBeUndefined();
   });
 
   it("recovers cleanly from P2002 unique constraint race condition", async () => {

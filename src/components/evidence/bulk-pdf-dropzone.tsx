@@ -60,10 +60,6 @@ export function BulkPdfDropzone({ onComplete }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const savingFiles = useRef(new Set<string>());
 
-  useEffect(() => {
-    void loadPdfExtractor().catch(() => {});
-  }, []);
-
   const updateFile = (id: string, changes: Partial<FileState>) => {
     setFiles((current) => current.map((file) => file.id === id ? { ...file, ...changes } : file));
   };
@@ -173,7 +169,7 @@ export function BulkPdfDropzone({ onComplete }: Props) {
     Extracting: "bg-primary/15 text-primary border border-primary/30",
     Indexed: "bg-primary/15 text-primary border border-primary/30",
     Saving: "bg-primary/15 text-primary border border-primary/30",
-    Saved: "bg-status-success/15 text-status-success border border-status-success/30",
+    Saved: "bg-status-success/15 text-status-success-soft border border-status-success/30",
     Error: "bg-status-danger/15 text-status-danger border border-status-danger/30",
   };
 

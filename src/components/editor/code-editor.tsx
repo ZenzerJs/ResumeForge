@@ -15,6 +15,7 @@ import { MessageSquarePlus, LayoutList, Code2, Plus, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { isResumeLayoutV2Enabled, parseManagedResume, renderResumeDocument } from "@/lib/typst/resume-document";
 import { resolveDefaultEditorMode } from "@/lib/editor/mode-utils";
+import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
 
 const ResumeFormBuilder = dynamic(
   () => import("./resume-form-builder").then((m) => m.ResumeFormBuilder),
@@ -166,6 +167,7 @@ const typstHighlightPlugin = ViewPlugin.fromClass(
 
 const EDITOR_EXTENSIONS = [
   EditorView.lineWrapping,
+  EditorView.contentAttributes.of({ "aria-label": "Typst source code editor" }),
   emberInkEditorTheme,
   typstHighlightPlugin,
 ];
@@ -247,6 +249,9 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     return resolveDefaultEditorMode(value, urlParam);
   });
   const editorMode = mode ?? internalMode;
+  const { tablistRef: modeTablistRef, getTabProps: getModeTabProps } = useRovingTablist(
+    editorMode === "visual" ? 0 : 1
+  );
   const setEditorMode = useCallback(
     (nextMode: "code" | "visual") => {
       hasExplicitModeRef.current = true;
@@ -429,6 +434,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
         }`}
       >
         <div
+          ref={modeTablistRef}
           className={`${
             mode !== undefined && editorMode === "code" ? "hidden lg:flex" : "flex"
           } shrink-0 items-center gap-0.5 rounded border border-outline/70 bg-inset p-0.5`}
@@ -438,6 +444,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
           <button
             type="button"
             role="tab"
+            {...getModeTabProps(0)}
             aria-selected={editorMode === "visual"}
             onClick={() => setEditorMode("visual")}
             data-testid="editor-mode-visual"
@@ -447,12 +454,13 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
                 : "text-text-secondary hover:text-foreground"
             }`}
           >
-            <LayoutList className="h-3 w-3 text-primary" />
+            <LayoutList className="h-3 w-3 text-primary" aria-hidden="true" />
             <span>Visual Form</span>
           </button>
           <button
             type="button"
             role="tab"
+            {...getModeTabProps(1)}
             aria-selected={editorMode === "code"}
             onClick={() => setEditorMode("code")}
             data-testid="editor-mode-code"
@@ -462,7 +470,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
                 : "text-text-secondary hover:text-foreground"
             }`}
           >
-            <Code2 className="h-3 w-3 text-ember" />
+            <Code2 className="h-3 w-3 text-ember" aria-hidden="true" />
             <span>Typst Source</span>
           </button>
         </div>

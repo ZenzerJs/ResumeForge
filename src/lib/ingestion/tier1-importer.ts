@@ -257,6 +257,9 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
   let skippedCount = 0;
 
   const existingJobs = await prisma.job.findMany({
+    where: input.userId
+      ? { OR: [{ userId: input.userId }, { userId: null }] }
+      : { userId: null },
     select: { company: true, roleTitle: true, notes: true },
   });
 
@@ -269,6 +272,7 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
 
   const seenInBatch = new Set<string>();
   const payloads: Array<{
+    userId?: string;
     company: string;
     roleTitle: string;
     rawDescription: string;
@@ -306,6 +310,7 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
       .join(" | ");
 
     payloads.push({
+      ...(input.userId ? { userId: input.userId } : {}),
       company: validatedInput.company || row.company,
       roleTitle: validatedInput.roleTitle || row.roleTitle,
       rawDescription: validatedInput.rawDescription,
@@ -332,6 +337,7 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
       ? []
       : await prisma.job.findMany({
           where: {
+            ...(input.userId ? { userId: input.userId } : { userId: null }),
             OR: payloads.map((p) => ({
               company: p.company,
               roleTitle: p.roleTitle,

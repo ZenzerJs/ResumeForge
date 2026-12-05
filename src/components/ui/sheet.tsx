@@ -55,27 +55,100 @@ interface SheetContentProps
   hideCloseButton?: boolean
 }
 
+function SheetFocusCapture({
+  contentRef,
+  openerRef,
+}: {
+  contentRef: React.RefObject<HTMLDivElement | null>
+  openerRef: React.MutableRefObject<HTMLElement | null>
+}) {
+  React.useLayoutEffect(() => {
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !contentRef.current?.contains(active)
+    ) {
+      openerRef.current = active
+    }
+  }, [contentRef, openerRef])
+
+  return null
+}
+
+function restoreSheetOpenerFocus(target: HTMLElement | null) {
+  if (!target || !target.isConnected) return
+  target.focus({ preventScroll: true })
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      if (target.isConnected) {
+        target.focus({ preventScroll: true })
+      }
+    })
+  }
+}
+
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, hideCloseButton = false, ...props }, ref) => (
-  <SheetPortal>
-    <SheetOverlay />
-    <SheetPrimitive.Content
-      ref={ref}
-      className={cn(sheetVariants({ side }), className)}
-      {...props}
-    >
-      {children}
-      {!hideCloseButton && (
-        <SheetPrimitive.Close className="absolute right-4 top-4 rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:pointer-events-none">
-          <X className="h-4 w-4" aria-hidden />
-          <span className="sr-only">Close</span>
-        </SheetPrimitive.Close>
-      )}
-    </SheetPrimitive.Content>
-  </SheetPortal>
-))
+>(({ side = "right", className, children, hideCloseButton = false, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  const openerRef = React.useRef<HTMLElement | null>(null)
+  const localContentRef = React.useRef<HTMLDivElement | null>(null)
+  const setRefs = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      localContentRef.current = node
+      if (typeof ref === "function") {
+        ref(node)
+      } else if (ref) {
+        ref.current = node
+      }
+    },
+    [ref]
+  )
+
+  return (
+    <SheetPortal>
+      <SheetOverlay />
+      <SheetFocusCapture contentRef={localContentRef} openerRef={openerRef} />
+      <SheetPrimitive.Content
+        ref={setRefs}
+        onOpenAutoFocus={(event) => {
+          const active = document.activeElement
+          if (
+            !openerRef.current &&
+            active instanceof HTMLElement &&
+            active !== document.body &&
+            !localContentRef.current?.contains(active)
+          ) {
+            openerRef.current = active
+          }
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          if (!event.defaultPrevented) {
+            event.preventDefault()
+            const opener = openerRef.current
+            openerRef.current = null
+            restoreSheetOpenerFocus(opener)
+          } else {
+            openerRef.current = null
+          }
+        }}
+        className={cn(sheetVariants({ side }), className)}
+        {...props}
+      >
+        {children}
+        {!hideCloseButton && (
+          <SheetPrimitive.Close className="absolute right-4 top-4 rounded-[6px] p-1 text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:pointer-events-none">
+            <X className="h-4 w-4" aria-hidden />
+            <span className="sr-only">Close</span>
+          </SheetPrimitive.Close>
+        )}
+      </SheetPrimitive.Content>
+    </SheetPortal>
+  )
+})
 SheetContent.displayName = SheetPrimitive.Content.displayName
 
 const SheetHeader = ({

@@ -18,9 +18,9 @@ export function StatusPill({
 }: StatusPillProps) {
   const styles = {
     amber: "bg-primary/15 border-primary/40 text-primary",
-    emerald: "bg-status-success/15 border-status-success/40 text-status-success",
+    emerald: "bg-status-success/15 border-status-success/40 text-status-success-soft",
     slate: "bg-panel border-hairline text-text-secondary",
-    cyan: "bg-signal/15 border-signal/40 text-signal",
+    cyan: "bg-signal/15 border-signal/40 text-status-success-soft",
     red: "bg-status-danger/15 border-status-danger/40 text-status-danger",
   };
 

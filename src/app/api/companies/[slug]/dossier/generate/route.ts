@@ -11,8 +11,8 @@ const DOSSIER_REGEN_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const GenerateDossierBodySchema = z.object({
   companyName: z.string().trim().min(1).max(120).optional(),
   jobTitle: z.string().trim().min(1).max(160).optional(),
-  referenceNotes: z.string().optional(),
-  processNotes: z.string().optional(),
+  referenceNotes: z.string().max(4000).optional(),
+  processNotes: z.string().max(4000).optional(),
   providerConfig: ProviderConfigSchema.optional(),
 });
 
@@ -66,6 +66,11 @@ export async function POST(
     });
 
     const isLlm = Boolean(dossier.llmUsed);
+    const hasCustomProvider = Boolean(
+      parsed.data.providerConfig?.baseUrl ||
+        parsed.data.providerConfig?.provider === "custom" ||
+        parsed.data.providerConfig?.provider === "ollama"
+    );
     const effectiveReferenceNotes = parsed.data.referenceNotes ?? existing?.referenceNotes ?? undefined;
     const effectiveProcessNotes = parsed.data.processNotes ?? existing?.processNotes ?? undefined;
     const hasNotes = Boolean(effectiveReferenceNotes || effectiveProcessNotes);
@@ -76,11 +81,19 @@ export async function POST(
       interviewStyle: dossier.interviewStyle as any,
       cultureMetrics: dossier.engineeringCulture as any,
       recentSignals: dossier.recentSignals,
-      ...(parsed.data.referenceNotes !== undefined ? { referenceNotes: parsed.data.referenceNotes } : {}),
-      ...(parsed.data.processNotes !== undefined ? { processNotes: parsed.data.processNotes } : {}),
       source,
       lastUpdated: new Date(),
     };
+
+    if (hasCustomProvider) {
+      // Do not persist results generated from caller-controlled endpoints into the shared dossier cache.
+      return NextResponse.json({
+        found: true,
+        dossier: { companySlug: slug, ...data },
+        stale: false,
+        persisted: false,
+      });
+    }
 
     // Upsert: two parallel generates for the same slug must not crash
     const saved = await prisma.companyDossier.upsert({

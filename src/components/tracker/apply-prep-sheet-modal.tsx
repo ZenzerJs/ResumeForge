@@ -204,9 +204,15 @@ export function ApplyPrepSheetModal({
     return oaProblems.filter((p) => {
       if (categoryFilter !== "ALL") {
         const cat = (p.category || "OA").toUpperCase();
-        if (categoryFilter === "OA" && !cat.includes("OA")) return false;
-        if (categoryFilter === "PHONE" && !cat.includes("PHONE") && !cat.includes("SCREEN")) return false;
-        if (categoryFilter === "ONSITE" && !cat.includes("ONSITE") && !cat.includes("DESIGN")) return false;
+        const isKnownStage =
+          cat.includes("OA") ||
+          cat.includes("PHONE") ||
+          cat.includes("SCREEN") ||
+          cat.includes("ONSITE") ||
+          cat.includes("DESIGN");
+        if (categoryFilter === "OA" && isKnownStage && !cat.includes("OA")) return false;
+        if (categoryFilter === "PHONE" && (!isKnownStage || (!cat.includes("PHONE") && !cat.includes("SCREEN")))) return false;
+        if (categoryFilter === "ONSITE" && (!isKnownStage || (!cat.includes("ONSITE") && !cat.includes("DESIGN")))) return false;
       }
       if (problemSearch.trim()) {
         const q = problemSearch.toLowerCase().trim();
@@ -391,6 +397,8 @@ export function ApplyPrepSheetModal({
           <button
             type="button"
             role="tab"
+            id="prep-tab-oa-mock"
+            aria-controls="prep-panel-oa-mock"
             aria-selected={activeTab === "oa-mock"}
             {...getPrepTabProps(0)}
             onClick={() => setActiveTab("oa-mock")}
@@ -413,6 +421,8 @@ export function ApplyPrepSheetModal({
           <button
             type="button"
             role="tab"
+            id="prep-tab-star"
+            aria-controls="prep-panel-star"
             aria-selected={activeTab === "star"}
             {...getPrepTabProps(1)}
             onClick={() => setActiveTab("star")}
@@ -435,6 +445,8 @@ export function ApplyPrepSheetModal({
           <button
             type="button"
             role="tab"
+            id="prep-tab-intel"
+            aria-controls="prep-panel-intel"
             aria-selected={activeTab === "intel"}
             {...getPrepTabProps(2)}
             onClick={() => setActiveTab("intel")}
@@ -452,6 +464,8 @@ export function ApplyPrepSheetModal({
           <button
             type="button"
             role="tab"
+            id="prep-tab-form"
+            aria-controls="prep-panel-form"
             aria-selected={activeTab === "form"}
             {...getPrepTabProps(3)}
             onClick={() => setActiveTab("form")}
@@ -469,6 +483,8 @@ export function ApplyPrepSheetModal({
           <button
             type="button"
             role="tab"
+            id="prep-tab-cover"
+            aria-controls="prep-panel-cover"
             aria-selected={activeTab === "cover"}
             {...getPrepTabProps(4)}
             onClick={() => setActiveTab("cover")}
@@ -486,7 +502,12 @@ export function ApplyPrepSheetModal({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 text-xs space-y-6">
+        <div
+          role="tabpanel"
+          id={`prep-panel-${activeTab}`}
+          aria-labelledby={`prep-tab-${activeTab}`}
+          className="flex-1 overflow-y-auto p-6 text-xs space-y-6"
+        >
           {/* Clipboard Fallback Textarea */}
           {fallbackText && (
             <div
@@ -714,13 +735,14 @@ export function ApplyPrepSheetModal({
                             <button
                               type="button"
                               onClick={() => copyToClipboard(`prob-${prob.id || idx}`, prob.title)}
+                              aria-label={`Copy problem title: ${prob.title}`}
                               className="p-1 rounded bg-elevated hover:bg-control/30 text-text-secondary hover:text-primary transition"
                               title="Copy problem title"
                             >
                               {copiedKey === `prob-${prob.id || idx}` ? (
-                                <Check className="size-3.5 text-status-success" />
+                                <Check className="size-3.5 text-status-success" aria-hidden="true" />
                               ) : (
-                                <Copy className="size-3.5" />
+                                <Copy className="size-3.5" aria-hidden="true" />
                               )}
                             </button>
                           </div>
@@ -1008,10 +1030,11 @@ export function ApplyPrepSheetModal({
                           <button
                             type="button"
                             onClick={() => copyToClipboard(`contact-${key}`, val)}
+                            aria-label={`Copy ${key}`}
                             className="shrink-0 p-1 text-muted-foreground hover:text-primary transition-colors"
                             title={`Copy ${key}`}
                           >
-                            {isCopied ? <Check className="h-3.5 w-3.5 text-status-success" /> : <Copy className="h-3.5 w-3.5" />}
+                            {isCopied ? <Check className="h-3.5 w-3.5 text-status-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                           </button>
                         </div>
                       );
@@ -1048,13 +1071,14 @@ export function ApplyPrepSheetModal({
                         <button
                           type="button"
                           onClick={() => copyToClipboard(`hl-${idx}`, hl)}
+                          aria-label={`Copy bullet point ${idx + 1}`}
                           className="shrink-0 p-1 text-muted-foreground hover:text-primary"
                           title="Copy bullet point"
                         >
                           {copiedKey === `hl-${idx}` ? (
-                            <Check className="h-3.5 w-3.5 text-status-success" />
+                            <Check className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
                           ) : (
-                            <Copy className="h-3.5 w-3.5" />
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                         </button>
                       </div>

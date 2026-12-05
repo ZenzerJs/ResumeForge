@@ -115,13 +115,13 @@ export function QualitativeReviewPanel({
       {/* Header Bar */}
       <div className="flex items-center justify-between border-b border-hairline pb-4">
         <div className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-lg bg-signal/15 border border-signal/40 flex items-center justify-center text-signal">
+          <div className="h-8 w-8 rounded-lg bg-signal/15 border border-signal/40 flex items-center justify-center text-status-success-soft">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
             <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
               AI Qualitative Reviewer
-              <span className="text-xs font-mono bg-signal/15 text-signal border border-signal/35 px-2 py-0.5 rounded-full">
+              <span className="text-xs font-mono bg-signal/15 text-status-success-soft border border-signal/35 px-2 py-0.5 rounded-full">
                 BYOK Gateway Feedback
               </span>
             </h3>
@@ -177,7 +177,7 @@ export function QualitativeReviewPanel({
               type="button"
               onClick={() => setShowReasoning(!showReasoning)}
               data-testid="toggle-reasoning-btn"
-              className="text-xs text-signal hover:text-signal/80 flex items-center gap-1 self-start sm:self-center font-medium"
+              className="text-xs text-status-success-soft hover:text-status-success-soft/80 flex items-center gap-1 self-start sm:self-center font-medium"
             >
               {showReasoning ? (
                 <>
@@ -209,7 +209,7 @@ export function QualitativeReviewPanel({
                 className="bg-panel border border-hairline rounded-lg p-3 space-y-1 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-signal flex items-center gap-1.5">
+                  <span className="font-semibold text-status-success-soft flex items-center gap-1.5">
                     <FileSearch className="h-3.5 w-3.5 text-signal" />
                     &quot;{item.jdSignal}&quot;
                   </span>
@@ -232,7 +232,7 @@ export function QualitativeReviewPanel({
 
       {/* Overview Commentary */}
       <div className="space-y-2">
-        <h4 className="text-xs font-semibold text-signal uppercase tracking-wider flex items-center gap-1.5">
+        <h4 className="text-xs font-semibold text-status-success-soft uppercase tracking-wider flex items-center gap-1.5">
           <MessageSquareCode className="h-4 w-4 text-signal" />
           Qualitative Assessment Overview
         </h4>
@@ -317,7 +317,7 @@ export function QualitativeReviewPanel({
                     </span>
                   </div>
                   <p className="text-sm text-text-secondary">{bf.reasoning}</p>
-                  <p className="text-sm italic flex items-center gap-1 text-signal">
+                  <p className="text-sm italic flex items-center gap-1 text-status-success-soft">
                     <Info className="h-3 w-3 text-signal shrink-0" />
                     Advice: {bf.improvementAdvice}
                   </p>
@@ -331,7 +331,7 @@ export function QualitativeReviewPanel({
       {/* Next Steps Guidance Banner */}
       {result.nextStepsAdvice.length > 0 && (
         <div className="bg-signal/10 border border-signal/35 rounded-xl p-4 space-y-2">
-          <h4 className="text-xs font-semibold text-signal flex items-center gap-2">
+          <h4 className="text-xs font-semibold text-status-success-soft flex items-center gap-2">
             <Wand2 className="h-4 w-4 text-signal" />
             Recommended Next Tailoring Actions
           </h4>

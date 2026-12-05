@@ -3638,7 +3638,7 @@ export function TailorWorkspace() {
                       {jobDoc.diagnostics.status === "STRUCTURED_PAGE" && (
                         <div
                           data-testid="confidence-banner-structured-page"
-                          className="p-3 rounded-lg bg-signal/10 border border-signal/35 text-sm font-sans text-signal flex items-start gap-2"
+                          className="p-3 rounded-lg bg-signal/10 border border-signal/35 text-sm font-sans text-status-success-soft flex items-start gap-2"
                         >
                           <FileText className="size-4 text-signal shrink-0" />
                           <span>Structured Page Extraction: Review extracted sections before tailoring.</span>
@@ -3656,7 +3656,7 @@ export function TailorWorkspace() {
                       <div className="p-3 rounded bg-panel border border-hairline space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-muted-foreground">Source type:</span>
-                          <span className="px-2 py-0.5 rounded bg-signal/10 text-signal border border-signal/35 font-semibold text-xs">
+                          <span className="px-2 py-0.5 rounded bg-signal/10 text-status-success-soft border border-signal/35 font-semibold text-xs">
                             {formatJobDiagnosticLabel(jobDoc.sourceKind)}
                           </span>
                         </div>
@@ -3666,7 +3666,7 @@ export function TailorWorkspace() {
                         </div>
                         <div className="space-y-1">
                           <span className="text-muted-foreground block">Content Hash (SHA-256):</span>
-                          <code className="block p-1.5 rounded bg-inset border border-hairline text-xs text-status-success break-all">
+                          <code className="block p-1.5 rounded bg-inset border border-hairline text-xs text-status-success-soft break-all">
                             {jobDoc.contentHash}
                           </code>
                         </div>
@@ -3696,7 +3696,7 @@ export function TailorWorkspace() {
                     <button
                       type="button"
                       onClick={handleExtract}
-                      className="inline-flex min-h-11 sm:min-h-0 items-center text-status-success text-xs hover:underline font-mono"
+                      className="inline-flex min-h-11 sm:min-h-0 items-center text-status-success-soft text-xs hover:underline font-mono"
                     >
                       {isExtracting ? "Scanning..." : isMatching ? "Matching..." : "Re-Scan"}
                     </button>
@@ -3719,6 +3719,7 @@ export function TailorWorkspace() {
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveRequirement("required", skill)}
+                                  aria-label={`Remove required skill ${skill}`}
                                   title="Click to remove"
                                   data-testid={`req-skill-${skill}`}
                                   className="flex items-center gap-1.5 hover:text-foreground"
@@ -3733,7 +3734,7 @@ export function TailorWorkspace() {
                                   )}
                                   {skill}
                                   <span data-testid={`remove-term-${skill}`} className="inline-flex">
-                                    <X className="h-3 w-3 opacity-50" />
+                                    <X className="h-3 w-3 opacity-50" aria-hidden="true" />
                                   </span>
                                 </button>
                                 {!covered && (
@@ -3766,13 +3767,14 @@ export function TailorWorkspace() {
                               type="button"
                               key={skill}
                               onClick={() => handleRemoveRequirement("preferred", skill)}
+                              aria-label={`Remove preferred skill ${skill}`}
                               className="px-2.5 py-1 bg-inset rounded text-xs font-mono border border-hairline text-muted-foreground flex items-center gap-1.5"
                             >
                               {hasBrandIcon(skill) && (
                                 <BrandIcon name={skill} className="h-3.5 w-3.5 shrink-0" />
                               )}
                               {skill}
-                              <X className="h-3 w-3 opacity-50" />
+                              <X className="h-3 w-3 opacity-50" aria-hidden="true" />
                             </button>
                           ))}
                         </div>
@@ -3837,11 +3839,11 @@ export function TailorWorkspace() {
                     className="p-3 bg-inset border border-hairline rounded hover:border-primary/50 transition-colors"
                   >
                     <div className="flex flex-wrap justify-between items-start mb-1 gap-2">
-                      <h4 className="font-bold text-sm text-foreground min-w-0">{m.title}</h4>
+                      <h3 className="font-bold text-sm text-foreground min-w-0">{m.title}</h3>
                       <span
                         className={`shrink-0 text-xs font-mono tabular-nums px-2 py-0.5 rounded border ${
                           m.matchedRequirements.length > 0
-                            ? "bg-status-success/15 border-status-success/40 text-status-success"
+                            ? "bg-status-success/15 border-status-success/40 text-status-success-soft"
                             : "bg-elevated text-muted-foreground border-hairline"
                         }`}
                       >

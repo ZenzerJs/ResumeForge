@@ -9,11 +9,13 @@ import { cn } from "@/lib/utils";
 interface TrackerSubNavProps {
   /** Right-side action (sync / refresh). */
   actions?: React.ReactNode;
+  /** Render the primary desktop label as the page <h1> (disable when PageHeader owns <h1>). */
+  asHeading?: boolean;
 }
 
 let lastIndicatorRect: { left: number; width: number } | null = null;
 
-export function TrackerSubNav({ actions }: TrackerSubNavProps) {
+export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps) {
   const pathname = usePathname();
   const navListRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(
@@ -102,13 +104,13 @@ export function TrackerSubNav({ actions }: TrackerSubNavProps) {
     <div className="sticky top-0 z-20 shrink-0 border-b glass-bar">
       <div className="flex flex-col sm:flex-row sm:min-h-11 sm:items-center justify-between gap-1 sm:gap-2 px-2.5 py-1.5 sm:py-0 sm:px-4">
         <div className="flex items-center justify-between gap-2 sm:hidden">
-          <h1
+          <span
             data-testid="tracker-page-title-mobile"
             className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground"
           >
             <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             Jobs
-          </h1>
+          </span>
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         </div>
         <div className="relative min-w-0 flex-1 h-full">
@@ -133,13 +135,23 @@ export function TrackerSubNav({ actions }: TrackerSubNavProps) {
                   : { opacity: 0 }
               }
             />
-            <h1
-              data-testid="tracker-page-title"
-              className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
-            >
-              <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              Jobs
-            </h1>
+            {asHeading ? (
+              <h1
+                data-testid="tracker-page-title"
+                className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
+              >
+                <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Jobs
+              </h1>
+            ) : (
+              <span
+                data-testid="tracker-page-title"
+                className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
+              >
+                <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Jobs
+              </span>
+            )}
             <Link
               href="/tracker/feed"
               className={linkClass(isFeed)}

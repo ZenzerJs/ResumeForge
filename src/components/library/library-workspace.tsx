@@ -2126,7 +2126,7 @@ export function LibraryWorkspace() {
               const isEducation = typeLower === "education" || typeLower === "award";
               const isSkill = typeLower === "skill" || typeLower === "metric";
               const typeBadgeClass = isEducation
-                ? "bg-signal/10 border-signal/35 text-signal"
+                ? "bg-signal/10 border-signal/35 text-status-success-soft"
                 : isSkill
                   ? "bg-ember/10 border-ember/35 text-ember"
                   : "bg-primary/10 border-primary/35 text-primary";
@@ -2203,7 +2203,7 @@ export function LibraryWorkspace() {
                       <span
                         className={`rounded-[5px] px-2.5 py-0.5 text-xs font-mono font-bold uppercase tracking-wider ${
                           item.status === "verified"
-                            ? "bg-status-success/10 border border-status-success/35 text-status-success"
+                            ? "bg-status-success/10 border border-status-success/35 text-status-success-soft"
                             : "bg-inset border border-hairline text-muted-foreground"
                         }`}
                       >
@@ -2220,7 +2220,7 @@ export function LibraryWorkspace() {
                           size="sm"
                           data-testid="verify-evidence-btn"
                           onClick={() => void handleVerifyItem(item)}
-                          className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-status-success/35 bg-status-success/10 px-2.5 text-xs font-mono font-semibold text-status-success hover:bg-status-success/20 hover:text-status-success"
+                          className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-status-success/35 bg-status-success/10 px-2.5 text-xs font-mono font-semibold text-status-success-soft hover:bg-status-success/20 hover:text-status-success-soft"
                           aria-label={`Verify ${item.title}`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -2412,7 +2412,7 @@ export function LibraryWorkspace() {
                         </div>
                       </div>
                       <div className="flex-1 p-4 rounded-lg bg-inset border border-hairline">
-                        <div className="text-xs text-signal mb-1 font-mono uppercase">
+                        <div className="text-xs text-status-success-soft mb-1 font-mono uppercase">
                           Existing Bullet
                         </div>
                         <p className="text-sm text-text-secondary leading-relaxed">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -17,54 +17,24 @@ import {
   type GuestEvidenceItemPayload,
 } from "@/lib/guest-evidence";
 
+import {
+  evaluateGuestMigrationState,
+  hasPendingGuestDraftInStorage,
+  hasPendingGuestEvidence,
+  isCustomGuestDraftSource,
+  type StorageReadOnlyLike,
+  type StorageReadWriteLike,
+} from "@/lib/auth/guest-migration-check";
+export {
+  evaluateGuestMigrationState,
+  hasPendingGuestDraftInStorage,
+  hasPendingGuestEvidence,
+  isCustomGuestDraftSource,
+  type StorageReadOnlyLike,
+  type StorageReadWriteLike,
+};
+
 export type ConflictStrategy = "IMPORT_AS_DRAFT" | "REPLACE_MASTER" | "DISCARD";
-
-export interface StorageReadOnlyLike {
-  getItem(key: string): string | null;
-}
-
-export interface StorageReadWriteLike extends StorageReadOnlyLike {
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-
-export function isCustomGuestDraftSource(source: string | null | undefined): boolean {
-  if (!source || source.trim().length <= 30) return false;
-  if (source.includes("// Starter Typst Resume")) return false;
-  if (source.includes("// Synthetic sample. This is not a real person's resume or experience.")) {
-    return false;
-  }
-  if (
-    source.includes("alex.morgan@example.com") &&
-    source.includes("TechCorp Systems") &&
-    source.includes("WebScale Labs")
-  ) {
-    return false;
-  }
-  return true;
-}
-
-export function hasPendingGuestEvidence(rawEvidence: string | null | undefined): boolean {
-  if (!rawEvidence) return false;
-  try {
-    const parsed: unknown = JSON.parse(rawEvidence);
-    return Array.isArray(parsed) && parsed.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-export function hasPendingGuestDraftInStorage(storage: StorageReadOnlyLike | null | undefined): boolean {
-  if (!storage) return false;
-  const hasGuestDraftFlag = storage.getItem("resumeforge_has_guest_draft") === "true";
-  const stored = storage.getItem("resumeforge_typst_source");
-  const isCustomDraft = isCustomGuestDraftSource(stored);
-  const hasEvidence = hasPendingGuestEvidence(storage.getItem("resumeforge_guest_evidence"));
-
-  if (hasGuestDraftFlag && isCustomDraft) return true;
-  if (hasEvidence) return true;
-  return false;
-}
 
 export const GUEST_EVIDENCE_BATCH_SIZE = 50;
 
@@ -273,83 +243,6 @@ export async function executeGuestMigrationBatches(params: {
   return { ok: true, remainingEvidence: [] };
 }
 
-export function evaluateGuestMigrationState(
-  storage: StorageReadWriteLike | null | undefined,
-  opts: { isAuthUser: boolean; isGuest: boolean; demoMode: boolean }
-): {
-  shouldPrompt: boolean;
-  hasCustomResumeDraft: boolean;
-  hasGuestEvidence: boolean;
-  draftSource: string | null;
-} {
-  if (!storage || opts.demoMode) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
-
-  const stored = storage.getItem("resumeforge_typst_source");
-  const isCustomDraft = isCustomGuestDraftSource(stored);
-  const hasGuestEvidence = hasPendingGuestEvidence(storage.getItem("resumeforge_guest_evidence"));
-
-  if (opts.isGuest) {
-    if (isCustomDraft || hasGuestEvidence) {
-      storage.setItem("resumeforge_has_guest_draft", "true");
-      storage.removeItem("resumeforge_draft_migrated");
-    }
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: isCustomDraft,
-      hasGuestEvidence,
-      draftSource: null,
-    };
-  }
-
-  if (!opts.isAuthUser) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
-
-  const isDismissed = storage.getItem("resumeforge_migration_dismissed") === "true";
-  if (isDismissed) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
-
-  const hasGuestDraftFlag = storage.getItem("resumeforge_has_guest_draft") === "true";
-  const hasPendingCustomDraft = hasGuestDraftFlag && isCustomDraft;
-
-  if (hasPendingCustomDraft || hasGuestEvidence) {
-    return {
-      shouldPrompt: true,
-      hasCustomResumeDraft: hasPendingCustomDraft,
-      hasGuestEvidence,
-      draftSource:
-        hasPendingCustomDraft && stored && stored.trim().length > 0
-          ? stored
-          : null,
-    };
-  }
-
-  return {
-    shouldPrompt: false,
-    hasCustomResumeDraft: false,
-    hasGuestEvidence: false,
-    draftSource: null,
-  };
-}
-
 export function getGuestMigrationCopy(hasResumeDraft: boolean, hasGuestEvidence: boolean) {
   if (!hasResumeDraft) {
     return {
@@ -422,6 +315,12 @@ export function GuestMigrationModal({
     if (typeof window === "undefined") return { items: [], rawEntries: [] };
     return parseGuestEvidenceEntries(localStorage.getItem("resumeforge_guest_evidence"));
   });
+
+  useEffect(() => {
+    if (!isOpen || typeof window === "undefined") return;
+    setGuestEvidenceState(parseGuestEvidenceEntries(localStorage.getItem("resumeforge_guest_evidence")));
+  }, [isOpen]);
+
   const guestEvidenceItems = guestEvidenceState.items;
 
   if (!isOpen) return null;
@@ -542,7 +441,7 @@ export function GuestMigrationModal({
               {guestEvidenceItems.length > 0 && (
                 <span
                   data-testid="guest-evidence-migration-badge"
-                  className="rounded-full bg-status-success/15 border border-status-success/30 px-2 py-0.5 font-mono text-xs text-status-success"
+                  className="rounded-full bg-status-success/15 border border-status-success/30 px-2 py-0.5 font-mono text-xs text-status-success-soft"
                 >
                   +{guestEvidenceItems.length} Evidence Item{guestEvidenceItems.length === 1 ? "" : "s"}
                 </span>
