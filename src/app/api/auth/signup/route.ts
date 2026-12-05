@@ -12,6 +12,7 @@ import {
 } from "@/lib/security/session";
 import { isDemoMode } from "@/lib/demo-mode";
 import { SEED_SAMPLE_EVIDENCE_IDS } from "@/lib/seed-sample-ids";
+import { attachBetterAuthSession } from "@/lib/auth/session-bridge";
 
 const SignupSchema = z.object({
   email: z.string().email(),
@@ -98,6 +99,7 @@ export async function POST(request: Request) {
       data: publicUser(user),
     });
     response.headers.set("Set-Cookie", buildSessionCookie(token, secure));
+    await attachBetterAuthSession(request, response, user, parsed.data.password);
     return response;
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {

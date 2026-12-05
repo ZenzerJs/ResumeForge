@@ -157,6 +157,8 @@ export function isPublicPath(pathname: string): boolean {
   if (
     pathname === "/" ||
     pathname === "/login" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password" ||
     pathname === "/privacy" ||
     pathname === "/terms" ||
     pathname === "/discover" ||

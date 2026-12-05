@@ -4,15 +4,22 @@ import path from "path";
 import { Prisma } from "@prisma/client";
 
 describe("Database Key Security & Persistence Isolation", () => {
-  it("asserts that Prisma schema contains zero columns or models for API keys or credentials", () => {
+  it("asserts that Prisma schema contains zero columns for BYOK API keys or secrets", () => {
     const schemaPath = path.join(process.cwd(), "prisma", "schema.prisma");
     const schemaContent = fs.readFileSync(schemaPath, "utf-8");
 
-    // Forbidden key field names
-    const forbiddenKeywords = ["apiKey", "api_key", "secretKey", "secret_key", "accessToken", "access_token", "authToken"];
-
+    const forbiddenKeywords = ["apiKey", "api_key", "secretKey", "secret_key", "authToken"];
     for (const keyword of forbiddenKeywords) {
       expect(schemaContent).not.toContain(keyword);
+    }
+
+    // OAuth accessToken belongs solely to Better Auth's Account model, never domain/BYOK models
+    for (const model of Prisma.dmmf.datamodel.models) {
+      if (model.name === "Account") continue;
+      for (const field of model.fields) {
+        expect(field.name.toLowerCase()).not.toBe("accesstoken");
+        expect(field.name.toLowerCase()).not.toBe("access_token");
+      }
     }
   });
 
@@ -26,7 +33,7 @@ describe("Database Key Security & Persistence Isolation", () => {
     expect(modelNames).not.toContain("secret");
   });
 
-  it("asserts that no model field is named apiKey or key across all Prisma models", () => {
+  it("asserts that no model field is named apiKey, secret, or domain token across Prisma models", () => {
     const dmmf = Prisma.dmmf;
     for (const model of dmmf.datamodel.models) {
       for (const field of model.fields) {
@@ -34,7 +41,9 @@ describe("Database Key Security & Persistence Isolation", () => {
         expect(fieldNameLower).not.toBe("apikey");
         expect(fieldNameLower).not.toBe("api_key");
         expect(fieldNameLower).not.toBe("secret");
-        expect(fieldNameLower).not.toBe("token");
+        if (!(model.name === "Session" && fieldNameLower === "token")) {
+          expect(fieldNameLower).not.toBe("token");
+        }
       }
     }
   });

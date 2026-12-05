@@ -29,6 +29,18 @@ const FETCH_FULLTEXT_LIMIT = {
   windowMs: 60_000,
 };
 
+const RATE_LIMITED_AUTH_PATHS = new Set([
+  "/api/auth/signup",
+  "/api/auth/login",
+  "/api/auth/forgot-password",
+  "/api/auth/request-password-reset",
+  "/api/auth/reset-password",
+  "/api/auth/sign-in/magic-link",
+  "/api/auth/sign-in/email",
+  "/api/auth/sign-up/email",
+  "/api/auth/send-verification-email",
+]);
+
 function isFetchFulltextPath(pathname: string): boolean {
   return /^\/api\/jobs\/[^/]+\/fetch-fulltext$/.test(pathname);
 }
@@ -57,7 +69,7 @@ export async function middleware(request: NextRequest) {
           ? 100
           : 10;
       if (
-        (pathname === "/api/auth/signup" || pathname === "/api/auth/login") &&
+        RATE_LIMITED_AUTH_PATHS.has(pathname) &&
         !rateLimit(clientKey(request, "auth"), authLimit, 60_000)
       ) {
         return NextResponse.json({ success: false, error: "Too many sign-in attempts" }, { status: 429 });

@@ -59,6 +59,7 @@ import {
   parseTailorReturnContext,
   type TailorReturnContext,
 } from "@/lib/tailor/application-context";
+import { AccountSecuritySection } from "@/components/settings/account-security-section";
 
 const SETTINGS_STORAGE_KEY = "resumeforge_ai_settings";
 
@@ -1044,6 +1045,8 @@ export function SettingsWorkspace() {
                     <LogOut className="h-4 w-4" aria-hidden />
                     Sign Out
                   </button>
+
+                  {!demoMode && <AccountSecuritySection sessionUser={sessionUser} />}
 
                   {!demoMode && (
                     <div

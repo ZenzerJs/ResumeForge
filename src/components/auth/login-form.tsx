@@ -3,12 +3,34 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Eye, EyeOff, Loader2, Lock, Mail, User } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, Sparkles, User } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
 import { fetchDemoConfig } from "@/components/auth/session-user";
-import { readApiResponse } from "@/lib/api-error";
+import {
+  GitHubIcon,
+  GoogleIcon,
+  LinkedInIcon,
+} from "@/components/auth/sso-provider-icons";
+import { authClient } from "@/lib/auth/auth-client";
+import type { PublicAuthCapabilities, SocialProviderId } from "@/lib/auth/providers-config";
+import { readApiResponse, readJsonSafe } from "@/lib/api-error";
 
 export type AuthMode = "signin" | "signup";
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: "Sign-in was canceled.",
+  OAuthAccountNotLinked:
+    "This email is already registered with another sign-in method. Sign in with that method first, then connect your account in Settings.",
+  unable_to_link_account:
+    "Unable to link that SSO account automatically. Sign in with your existing method first.",
+  demo_disabled: "SSO sign-in is disabled in the public demo.",
+  invalid_token: "Your sign-in link has expired or is invalid. Please request a new one.",
+};
+
+function mapAuthErrorCode(code: string | null): string | null {
+  if (!code) return null;
+  return OAUTH_ERROR_MESSAGES[code] ?? "Authentication failed. Please try again.";
+}
 
 export function resolveEffectiveAuthMode(requestedMode: string | null | undefined, signupEnabled: boolean): AuthMode {
   if (!signupEnabled) return "signin";
@@ -85,6 +107,10 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [signupEnabled, setSignupEnabled] = useState(true);
+  const [capabilities, setCapabilities] = useState<PublicAuthCapabilities | null>(null);
+  const [ssoPending, setSsoPending] = useState<SocialProviderId | null>(null);
+  const [magicLinkMode, setMagicLinkMode] = useState(false);
+  const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
 
   const emailInputRef = useRef<HTMLInputElement>(null);
   const usernameInputRef = useRef<HTMLInputElement>(null);
@@ -99,10 +125,33 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
         setMode("signin");
       }
     });
+    void fetch("/api/auth/providers", { cache: "no-store" })
+      .then(async (res) => (res.ok ? await readJsonSafe<PublicAuthCapabilities>(res) : null))
+      .then((caps) => {
+        if (cancelled || !caps) return;
+        setCapabilities(caps);
+        if (!caps.signupEnabled) {
+          setSignupEnabled(false);
+          setMode("signin");
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    const urlError =
+      searchParams.get("error") ||
+      (typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("error")
+        : null);
+    const mapped = mapAuthErrorCode(urlError);
+    if (mapped) {
+      setError(mapped);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!signupEnabled) {
@@ -120,10 +169,41 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   }, [searchParams, signupEnabled]);
 
   const effectiveMode: AuthMode = resolveEffectiveAuthMode(mode, signupEnabled);
+  const demoModeActive = !signupEnabled || capabilities?.demoMode === true;
+  const activeSsoProviders = (
+    [
+      { id: "google" as const, label: "Continue with Google", Icon: GoogleIcon },
+      { id: "github" as const, label: "Continue with GitHub", Icon: GitHubIcon },
+      { id: "linkedin" as const, label: "Continue with LinkedIn", Icon: LinkedInIcon },
+    ] satisfies Array<{ id: SocialProviderId; label: string; Icon: typeof GoogleIcon }>
+  ).filter((item) => !demoModeActive && Boolean(capabilities?.providers[item.id]));
+
+  const passwordResetEnabled = Boolean(capabilities?.passwordResetEnabled && !demoModeActive);
+  const magicLinkEnabled = Boolean(capabilities?.magicLinkEnabled && !demoModeActive);
+
+  const handleSocialSignIn = async (provider: SocialProviderId) => {
+    setError(null);
+    setSsoPending(provider);
+    try {
+      const target = resolvePostLoginRedirect(searchParams, redirectTo);
+      const { error: socialError } = await authClient.signIn.social({
+        provider,
+        callbackURL: target,
+      });
+      if (socialError) {
+        setError(socialError.message || "Unable to start SSO sign-in.");
+        setSsoPending(null);
+      }
+    } catch {
+      setError("Unable to reach the SSO service. Please try again.");
+      setSsoPending(null);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    setMagicLinkSentTo(null);
 
     // Read values directly from DOM input elements as primary/fallback to handle password managers & browser autofill
     const formEl = event.currentTarget;
@@ -157,6 +237,32 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
     if (activeUsername !== username) setUsername(activeUsername);
     if (activePassword !== password) setPassword(activePassword);
     if (activeConfirmPassword !== confirmPassword) setConfirmPassword(activeConfirmPassword);
+
+    if (magicLinkMode && effectiveMode === "signin") {
+      if (!activeEmail || !activeEmail.includes("@")) {
+        setError("Please enter a valid email address for a sign-in link.");
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const target = resolvePostLoginRedirect(searchParams, redirectTo);
+        const { error: magicError } = await authClient.signIn.magicLink({
+          email: activeEmail,
+          callbackURL: target,
+        });
+        if (magicError) {
+          setError(magicError.message || "Unable to send sign-in link.");
+          setIsSubmitting(false);
+          return;
+        }
+        setMagicLinkSentTo(activeEmail);
+      } catch {
+        setError("Unable to reach the authentication service. Please try again.");
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
 
     if (effectiveMode === "signup") {
       if (!activeEmail || !activeEmail.includes("@")) {
@@ -242,6 +348,59 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
         </p>
       </div>
 
+      {activeSsoProviders.length > 0 && !magicLinkMode ? (
+        <div className="mb-5 space-y-2.5" data-testid="sso-providers-section">
+          {activeSsoProviders.map(({ id, label, Icon }) => {
+            const isBusy = ssoPending === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-testid={`sso-${id}-btn`}
+                disabled={isBusy || isSubmitting || ssoPending !== null}
+                onClick={() => void handleSocialSignIn(id)}
+                className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[6px] border border-outline/70 bg-elevated px-4 text-sm font-semibold text-foreground transition-colors hover:bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              >
+                {isBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                ) : (
+                  <Icon className="h-4 w-4 shrink-0" />
+                )}
+                {isBusy ? "Redirecting…" : label}
+              </button>
+            );
+          })}
+          <div className="relative py-2">
+            <div className="absolute inset-0 flex items-center" aria-hidden="true">
+              <div className="w-full border-t border-hairline" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-card px-2.5 font-mono tracking-wider text-muted-foreground">
+                or continue with email
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {magicLinkSentTo ? (
+        <div
+          data-testid="magic-link-sent-banner"
+          role="status"
+          className="status-success-surface mb-5 rounded-[6px] p-3.5 text-sm leading-relaxed"
+        >
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <div>
+              <p className="font-semibold">Check your email</p>
+              <p className="mt-0.5 text-xs opacity-90">
+                We sent a single-use sign-in link to <span className="font-mono">{magicLinkSentTo}</span>.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {effectiveMode === "signup" ? (
         <div className="mb-4">
           <label htmlFor="username" className="block text-xs font-mono uppercase tracking-wider text-on-surface-variant font-semibold mb-1.5">
@@ -276,7 +435,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
 
       <div className="mb-4">
         <label htmlFor="email" className="block text-xs font-mono uppercase tracking-wider text-on-surface-variant font-semibold mb-1.5">
-          {effectiveMode === "signup" ? "Email address" : "Email or username"}
+          {effectiveMode === "signup" || magicLinkMode ? "Email address" : "Email or username"}
         </label>
         <div className="relative">
           <input
@@ -284,56 +443,71 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             id="email"
             name="email"
             data-testid="login-email-input"
-            type={effectiveMode === "signup" ? "email" : "text"}
-            autoComplete={effectiveMode === "signup" ? "email" : "username"}
+            type={effectiveMode === "signup" || magicLinkMode ? "email" : "text"}
+            autoComplete={effectiveMode === "signup" || magicLinkMode ? "email" : "username"}
             required
             defaultValue={email}
             onChange={(event) => {
               setEmail(event.target.value);
               if (error) setError(null);
             }}
-            placeholder={effectiveMode === "signup" ? "name@example.com" : "Email or username"}
+            placeholder={
+              effectiveMode === "signup" || magicLinkMode ? "name@example.com" : "Email or username"
+            }
             className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           />
           <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         </div>
       </div>
 
-      <div className="mb-5">
-        <label htmlFor="password" className="block text-xs font-mono uppercase tracking-wider text-on-surface-variant font-semibold mb-1.5">
-          Password
-        </label>
-        <div className="relative">
-          <input
-            ref={passwordInputRef}
-            id="password"
-            name="password"
-            data-testid="login-password-input"
-            type={showPassword ? "text" : "password"}
-            autoComplete={effectiveMode === "signup" ? "new-password" : "current-password"}
-            spellCheck={false}
-            required
-            minLength={effectiveMode === "signup" ? 8 : undefined}
-            defaultValue={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-              if (error) setError(null);
-            }}
-            placeholder={effectiveMode === "signup" ? "Minimum 8 characters" : "Enter your password"}
-            className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-          />
-          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-          <button
-            type="button"
-            data-testid="toggle-password-visibility-btn"
-            onClick={() => setShowPassword((open) => !open)}
-            className="absolute right-1 top-1/2 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-[6px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            aria-label={showPassword ? "Hide password" : "Show password"}
-          >
-            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
+      {!magicLinkMode || effectiveMode === "signup" ? (
+        <div className="mb-5">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label htmlFor="password" className="block text-xs font-mono uppercase tracking-wider text-on-surface-variant font-semibold">
+              Password
+            </label>
+            {effectiveMode === "signin" && passwordResetEnabled ? (
+              <Link
+                href="/forgot-password"
+                data-testid="login-forgot-password-link"
+                className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+              >
+                Forgot your password?
+              </Link>
+            ) : null}
+          </div>
+          <div className="relative">
+            <input
+              ref={passwordInputRef}
+              id="password"
+              name="password"
+              data-testid="login-password-input"
+              type={showPassword ? "text" : "password"}
+              autoComplete={effectiveMode === "signup" ? "new-password" : "current-password"}
+              spellCheck={false}
+              required
+              minLength={effectiveMode === "signup" ? 8 : undefined}
+              defaultValue={password}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                if (error) setError(null);
+              }}
+              placeholder={effectiveMode === "signup" ? "Minimum 8 characters" : "Enter your password"}
+              className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            />
+            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+            <button
+              type="button"
+              data-testid="toggle-password-visibility-btn"
+              onClick={() => setShowPassword((open) => !open)}
+              className="absolute right-1 top-1/2 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-[6px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {effectiveMode === "signup" ? (
         <div className="mb-5">
@@ -371,16 +545,21 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             </button>
           </div>
         </div>
-      ) : (
+      ) : !passwordResetEnabled ? (
         <div
           data-testid="login-recovery-notice"
           className="mb-5 border-t border-hairline pt-3 text-xs text-on-surface-variant leading-relaxed"
         >
           <p className="font-semibold text-foreground">Forgot your password?</p>
           <p className="mt-0.5 text-muted-foreground">
-            Self-serve email password reset is not enabled yet. If you are locked out, contact your instance
-            administrator or continue as a guest in this browser.
+            {demoModeActive
+              ? "Password recovery is disabled in the public demo. Continue as a guest in this browser."
+              : "Email delivery is not configured on this server. Ask your administrator to set RESEND_API_KEY or continue as a guest."}
           </p>
+        </div>
+      ) : (
+        <div data-testid="login-recovery-notice" className="sr-only">
+          Forgot your password?
         </div>
       )}
 
@@ -397,21 +576,43 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
       <button
         type="submit"
         data-testid="login-submit-btn"
-        disabled={isSubmitting}
+        disabled={isSubmitting || ssoPending !== null}
         aria-busy={isSubmitting}
         className="flex h-11 w-full items-center justify-center rounded-[6px] bg-primary font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors disabled:opacity-50 text-sm cursor-pointer"
       >
         {isSubmitting ? (
           <>
             <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
-            {effectiveMode === "signup" ? "Creating account…" : "Signing in…"}
+            {magicLinkMode && effectiveMode === "signin"
+              ? "Sending sign-in link…"
+              : effectiveMode === "signup"
+                ? "Creating account…"
+                : "Signing in…"}
           </>
+        ) : magicLinkMode && effectiveMode === "signin" ? (
+          "Send Sign-In Link"
         ) : effectiveMode === "signup" ? (
           "Create Account"
         ) : (
           "Sign In"
         )}
       </button>
+
+      {effectiveMode === "signin" && magicLinkEnabled ? (
+        <button
+          type="button"
+          data-testid="toggle-magic-link-btn"
+          onClick={() => {
+            setError(null);
+            setMagicLinkSentTo(null);
+            setMagicLinkMode((prev) => !prev);
+          }}
+          className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-[6px] border border-hairline bg-elevated text-xs md:text-sm font-medium text-foreground hover:bg-panel transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden />
+          {magicLinkMode ? "Use password instead" : "Sign in with email link"}
+        </button>
+      ) : null}
 
       <div className="mt-4 pt-4 border-t border-border flex flex-col gap-3 text-center">
         {signupEnabled ? <button
@@ -420,6 +621,8 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
           className="text-xs md:text-sm text-muted-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded py-1 cursor-pointer"
           onClick={() => {
             setError(null);
+            setMagicLinkMode(false);
+            setMagicLinkSentTo(null);
             setConfirmPassword("");
             setMode(effectiveMode === "signup" ? "signin" : "signup");
           }}

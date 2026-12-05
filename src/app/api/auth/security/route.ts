@@ -1,0 +1,256 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { isDemoMode } from "@/lib/demo-mode";
+import { getConfiguredSocialProviders } from "@/lib/auth/providers-config";
+import { ensureAuthUserForLegacyUser } from "@/lib/auth/user-sync";
+import { isAuthEmailAvailable } from "@/lib/email/send-auth-email";
+import { hasLegacySessionCookie, requireUserId } from "@/lib/security/auth-request";
+import { hashPassword, verifyPassword } from "@/lib/security/passwords";
+import { buildSessionCookie, cookieSecure, createSessionToken } from "@/lib/security/session";
+
+const PasswordUpdateSchema = z.object({
+  currentPassword: z.string().max(200).optional(),
+  newPassword: z
+    .string()
+    .min(8, "New password must be at least 8 characters.")
+    .max(200, "New password is too long."),
+});
+
+const UnlinkProviderSchema = z.object({
+  providerId: z.enum(["google", "github", "linkedin"]),
+});
+
+async function loadSecuritySnapshot(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, username: true, passwordHash: true },
+  });
+  if (!user) return null;
+
+  await ensureAuthUserForLegacyUser(user);
+
+  const [authUser, accounts] = await Promise.all([
+    prisma.authUser.findUnique({
+      where: { id: user.id },
+      select: { email: true, emailVerified: true },
+    }),
+    prisma.account.findMany({
+      where: { userId: user.id },
+      select: { id: true, providerId: true, createdAt: true, password: true },
+    }),
+  ]);
+
+  const credentialAccount = accounts.find((acc) => acc.providerId === "credential");
+  const hasPassword = Boolean(
+    credentialAccount?.password?.startsWith("scrypt:") || user.passwordHash.startsWith("scrypt:")
+  );
+  const connectedProviders = accounts
+    .filter((acc) => acc.providerId !== "credential")
+    .map((acc) => ({
+      id: acc.id,
+      providerId: acc.providerId,
+      createdAt: acc.createdAt,
+    }));
+
+  return {
+    user,
+    credentialAccount,
+    hasPassword,
+    connectedProviders,
+    payload: {
+      email: authUser?.email ?? user.email,
+      emailVerified: Boolean(authUser?.emailVerified),
+      hasPassword,
+      connectedProviders,
+      availableProviders: getConfiguredSocialProviders(),
+      emailDelivery: isAuthEmailAvailable(),
+    },
+  };
+}
+
+export async function GET(request: Request) {
+  const gated = await requireUserId(request);
+  if (gated instanceof NextResponse) return gated;
+
+  try {
+    const snapshot = await loadSecuritySnapshot(gated);
+    if (!snapshot) {
+      return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
+    }
+    return NextResponse.json({ success: true, data: snapshot.payload });
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Unable to load security settings" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  if (isDemoMode()) {
+    return NextResponse.json(
+      { success: false, error: "Password changes are disabled in the public demo." },
+      { status: 403 }
+    );
+  }
+
+  const gated = await requireUserId(request);
+  if (gated instanceof NextResponse) return gated;
+
+  const raw = await request.json().catch(() => ({}));
+  const parsed = PasswordUpdateSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid password update payload.",
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const snapshot = await loadSecuritySnapshot(gated);
+    if (!snapshot) {
+      return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
+    }
+
+    if (snapshot.hasPassword) {
+      const current = parsed.data.currentPassword ?? "";
+      const activeHash =
+        snapshot.credentialAccount?.password && snapshot.credentialAccount.password.startsWith("scrypt:")
+          ? snapshot.credentialAccount.password
+          : snapshot.user.passwordHash;
+      const matches = Boolean(current) && (await verifyPassword(current, activeHash));
+      if (!matches) {
+        return NextResponse.json(
+          { success: false, error: "Current password is incorrect." },
+          { status: 400 }
+        );
+      }
+    }
+
+    const usedLegacyCookie = await hasLegacySessionCookie(request);
+    const newHash = await hashPassword(parsed.data.newPassword);
+
+    const updatedUser = await prisma.$transaction(async (tx) => {
+      const u = await tx.user.update({
+        where: { id: snapshot.user.id },
+        data: {
+          passwordHash: newHash,
+          sessionVersion: { increment: 1 },
+        },
+        select: { id: true, sessionVersion: true },
+      });
+
+      if (snapshot.credentialAccount) {
+        await tx.account.update({
+          where: { id: snapshot.credentialAccount.id },
+          data: { password: newHash },
+        });
+      } else {
+        await tx.account.create({
+          data: {
+            id: crypto.randomUUID(),
+            accountId: snapshot.user.id,
+            providerId: "credential",
+            userId: snapshot.user.id,
+            password: newHash,
+          },
+        });
+      }
+
+      return u;
+    });
+
+    const response = NextResponse.json({
+      success: true,
+      message: snapshot.hasPassword ? "Password updated." : "Password set successfully.",
+      data: { hasPassword: true },
+    });
+
+    if (usedLegacyCookie) {
+      const refreshed = await createSessionToken(
+        updatedUser.id,
+        Date.now(),
+        updatedUser.sessionVersion
+      );
+      if (refreshed) {
+        response.headers.set("Set-Cookie", buildSessionCookie(refreshed, cookieSecure(request)));
+      }
+    }
+
+    return response;
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Failed to update password." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  if (isDemoMode()) {
+    return NextResponse.json(
+      { success: false, error: "Account linking is disabled in the public demo." },
+      { status: 403 }
+    );
+  }
+
+  const gated = await requireUserId(request);
+  if (gated instanceof NextResponse) return gated;
+
+  const raw = await request.json().catch(() => ({}));
+  const parsed = UnlinkProviderSchema.safeParse(raw);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { success: false, error: "Invalid provider specified." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const snapshot = await loadSecuritySnapshot(gated);
+    if (!snapshot) {
+      return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
+    }
+
+    const target = snapshot.connectedProviders.find(
+      (acc) => acc.providerId === parsed.data.providerId
+    );
+    if (!target) {
+      return NextResponse.json(
+        { success: false, error: "That provider is not connected to your account." },
+        { status: 404 }
+      );
+    }
+
+    if (!snapshot.hasPassword && snapshot.connectedProviders.length <= 1) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Set a password or link another provider before disconnecting your only sign-in method.",
+        },
+        { status: 400 }
+      );
+    }
+
+    await prisma.account.deleteMany({
+      where: {
+        userId: snapshot.user.id,
+        providerId: parsed.data.providerId,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: "Provider disconnected.",
+    });
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Failed to disconnect provider." },
+      { status: 500 }
+    );
+  }
+}
