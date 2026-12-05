@@ -17,6 +17,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
 import {
   createBlankResumeTypst,
   isResumeSourceSafeForForm,
@@ -55,6 +56,17 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const sectionTabsRef = useRef<HTMLDivElement>(null);
+  const SECTION_IDS = ["contact", "experience", "education", "projects", "skills"] as const;
+  const { tablistRef: sectionRovingRef, getTabProps: getSectionTabProps } = useRovingTablist(
+    SECTION_IDS.indexOf(activeSection)
+  );
+  const setSectionTabsRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      sectionTabsRef.current = node;
+      (sectionRovingRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+    },
+    [sectionRovingRef]
+  );
   const lastCommittedValueRef = useRef<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<
     | { kind: "entry"; listKey: "experience" | "education" | "projects"; id: string; label: string }
@@ -301,7 +313,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
           </div>
         )}
         <div
-          ref={sectionTabsRef}
+          ref={setSectionTabsRefs}
           onScroll={updateSectionTabOverflow}
           role="tablist"
           aria-label="Resume sections"
@@ -313,7 +325,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
             { id: "education", label: "Education", title: "Education", count: model.education.length, icon: GraduationCap },
             { id: "projects", label: "Projects", title: "Projects", count: model.projects.length, icon: FolderKanban },
             { id: "skills", label: "Skills", title: "Skills", count: model.skills.length, icon: Wrench },
-          ].map((tab) => {
+          ].map((tab, tabIdx) => {
             const Icon = tab.icon;
             const active = activeSection === tab.id;
             return (
@@ -321,6 +333,9 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 key={tab.id}
                 type="button"
                 role="tab"
+                id={`form-builder-tab-${tab.id}`}
+                aria-controls={`form-builder-panel-${tab.id}`}
+                {...getSectionTabProps(tabIdx)}
                 aria-selected={active}
                 title={tab.title}
                 onClick={() => setActiveSection(tab.id as typeof activeSection)}
@@ -352,7 +367,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
       </div>
 
       {/* Form Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div
+        role="tabpanel"
+        id={`form-builder-panel-${activeSection}`}
+        aria-labelledby={`form-builder-tab-${activeSection}`}
+        className="flex-1 overflow-y-auto p-4 space-y-4"
+      >
         {undoDeleteState && (
           <div
             role="status"

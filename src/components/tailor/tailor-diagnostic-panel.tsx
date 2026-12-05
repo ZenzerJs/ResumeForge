@@ -338,7 +338,7 @@ export const TailorDiagnosticPanel = ({
       {patchResult && (
         <div
           data-testid="diagnostic-patch-success"
-          className="flex items-center gap-1.5 rounded-md border border-status-success/40 bg-status-success/15 px-3 py-2 text-xs text-status-success"
+          className="flex items-center gap-1.5 rounded-md border border-status-success/40 bg-status-success/15 px-3 py-2 text-xs text-status-success-soft"
         >
           <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
           Patched successfully! Review the change in the editor before saving.
@@ -358,7 +358,7 @@ export const TailorDiagnosticPanel = ({
             {persistedVariantId ? "Variant saved" : isPersisting ? "Saving variant…" : "Save as variant"}
           </button>
           {persistedVariantId && (
-            <div data-testid="diagnostic-variant-saved" className="text-xs text-status-success">
+            <div data-testid="diagnostic-variant-saved" className="text-xs text-status-success-soft">
               Saved as ResumeVariant. Open it from the Editor via ?variantId=.
             </div>
           )}
@@ -423,7 +423,7 @@ export const TailorDiagnosticPanel = ({
               {applied ? (
                 <span
                   data-testid={`diagnostic-fix-applied-${index}`}
-                  className="mt-2 inline-block text-xs font-medium text-status-success"
+                  className="mt-2 inline-block text-xs font-medium text-status-success-soft"
                 >
                   Fix applied.
                 </span>

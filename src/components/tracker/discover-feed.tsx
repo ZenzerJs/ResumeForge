@@ -225,11 +225,12 @@ export function DiscoverFeed() {
   const [cityFilter, setCityFilter] = useState("ALL");
   const [hasEvidence, setHasEvidence] = useState(false);
   const [evidenceChecked, setEvidenceChecked] = useState(false);
+  const [skillsInitialized, setSkillsInitialized] = useState(false);
   const [clientSkills, setClientSkills] = useState<string[]>([]);
   const [radiusFilter, setRadiusFilter] = useState("100");
   const [minSalaryFilter, setMinSalaryFilter] = useState("0");
   const [minScoreFilter, setMinScoreFilter] = useState("0");
-  const [sortOrder, setSortOrder] = useState("blended");
+  const [sortOrder, setSortOrder] = useState("newest");
   const [canadianOnly, setCanadianOnly] = useState(false);
   const [postedWithin, setPostedWithin] = useState<PostedWithin>("all");
   const [previewJob, setPreviewJob] = useState<IngestedJobItem | null>(null);
@@ -282,6 +283,7 @@ export function DiscoverFeed() {
   }, []);
 
   const urlHydratedRef = useRef(false);
+  const hasExplicitSortRef = useRef(false);
   const skipNextPageResetRef = useRef(false);
 
   useEffect(() => {
@@ -306,6 +308,7 @@ export function DiscoverFeed() {
     const s = params.get("sort");
     if (s && SORT_OPTIONS.some((o) => o.value === s)) {
       skipNextPageResetRef.current = true;
+      hasExplicitSortRef.current = true;
       setSortOrder(s);
     }
     const p = Number(params.get("page"));
@@ -369,8 +372,14 @@ export function DiscoverFeed() {
           }
         } catch {}
       }
-      if (!cancelled && skillSet.size > 0) {
-        setClientSkills(Array.from(skillSet));
+      if (!cancelled) {
+        if (skillSet.size > 0) {
+          setClientSkills(Array.from(skillSet));
+          if (!hasExplicitSortRef.current) {
+            setSortOrder("blended");
+          }
+        }
+        setSkillsInitialized(true);
       }
     }
     void loadSkills();
@@ -382,6 +391,7 @@ export function DiscoverFeed() {
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   const fetchIngestedJobs = useCallback(async () => {
+    if (!skillsInitialized) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
@@ -393,13 +403,13 @@ export function DiscoverFeed() {
           ? "newest"
           : sortOrder;
       const params = new URLSearchParams({
-        page: companyFilter ? "1" : String(page),
-        limit: companyFilter ? "100" : "30",
+        page: String(page),
+        limit: "30",
         postedWithin,
         sort: effectiveSort,
       });
-      const effectiveQuery = debouncedSearch || companyFilter;
-      if (effectiveQuery) params.set("search", effectiveQuery);
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (companyFilter) params.set("company", companyFilter);
       if (sourceFilter !== "ALL") params.set("source", sourceFilter);
       if (workplaceFilter !== "ALL") params.set("workplace", workplaceFilter);
       if (cityFilter !== "ALL") {
@@ -435,13 +445,11 @@ export function DiscoverFeed() {
           const companyMatched = dedupedData.filter((item) =>
             matchesCuratedCompany(item.companyName, companyFilter)
           );
-          const pageSize = 30;
-          const computedTotal = companyMatched.length;
-          const computedPages = Math.max(1, Math.ceil(computedTotal / pageSize));
-          const start = (page - 1) * pageSize;
-          setJobs(companyMatched.slice(start, start + pageSize));
-          setTotalJobs(computedTotal);
-          setTotalPages(computedPages);
+          setJobs(companyMatched);
+          setTotalJobs(
+            meta?.total !== undefined ? Math.max(companyMatched.length, meta.total - dupCount) : companyMatched.length
+          );
+          setTotalPages(meta?.totalPages ?? 1);
         } else {
           setJobs(dedupedData);
           setTotalJobs(
@@ -481,6 +489,7 @@ export function DiscoverFeed() {
     canadianOnly,
     postedWithin,
     evidenceChecked,
+    skillsInitialized,
     hasEvidence,
     clientSkills.length,
   ]);
@@ -786,7 +795,7 @@ export function DiscoverFeed() {
                 ? "border-status-danger/30 bg-status-danger/10 text-status-danger"
                 : notification.tone === "info"
                   ? "border-status-warning/40 bg-status-warning/15 text-status-warning"
-                  : "border-signal/35 bg-signal/10 text-signal"
+                  : "border-signal/35 bg-signal/10 text-status-success-soft"
             }`}
           >
             <div className="flex items-center gap-2">
@@ -1283,7 +1292,7 @@ export function DiscoverFeed() {
                               {clientSkillPct !== null && matchedClientSkills.length > 0 && (
                                 <span
                                   data-testid="discover-skill-match-badge"
-                                  className="rounded border border-signal/35 bg-signal/10 px-1.5 py-0.5 font-mono text-xs font-semibold text-signal"
+                                  className="rounded border border-signal/35 bg-signal/10 px-1.5 py-0.5 font-mono text-xs font-semibold text-status-success-soft"
                                   title={`Matched skills: ${matchedClientSkills.slice(0, 5).join(", ")}`}
                                 >
                                   {clientSkillPct}% Skill Match
@@ -1344,7 +1353,7 @@ export function DiscoverFeed() {
                             {j.compatibility.matchedSkills.length}/{requiredCount} Skills Matched
                           </span>
                           {j.compatibility.matchedEvidenceCount > 0 && (
-                            <span className="rounded border border-signal/35 bg-signal/10 px-2 py-0.5 text-signal">
+                            <span className="rounded border border-signal/35 bg-signal/10 px-2 py-0.5 text-status-success-soft">
                               {j.compatibility.matchedEvidenceCount} Evidence Items
                             </span>
                           )}
@@ -1388,7 +1397,7 @@ export function DiscoverFeed() {
                     {isAlreadyTracked && trackedJobId ? (
                       <Link
                         href={`/tailor?jobId=${encodeURIComponent(trackedJobId)}`}
-                        className="flex min-h-11 sm:min-h-0 items-center gap-1.5 rounded-md border border-signal/40 bg-signal/10 px-2.5 py-1 text-xs font-medium text-signal transition hover:bg-signal/20"
+                        className="flex min-h-11 sm:min-h-0 items-center gap-1.5 rounded-md border border-signal/40 bg-signal/10 px-2.5 py-1 text-xs font-medium text-status-success-soft transition hover:bg-signal/20"
                         data-testid={`in-tracker-btn-${j.id}`}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />

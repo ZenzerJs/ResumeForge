@@ -116,7 +116,7 @@ export function CompetitiveMatrixSection({ demoMode }: { demoMode: boolean }) {
                     <div className="flex items-start gap-2.5">
                       <CheckCircle2 className="h-4 w-4 text-status-success shrink-0 mt-0.5" aria-hidden />
                       <div>
-                        <div className="font-bold text-sm md:text-base text-status-success mb-1.5">
+                        <div className="font-bold text-sm md:text-base text-status-success-soft mb-1.5">
                           {row.title}
                         </div>
                         <p className="text-on-surface-variant leading-relaxed text-sm">

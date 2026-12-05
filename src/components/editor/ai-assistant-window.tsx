@@ -41,6 +41,7 @@ const DEFAULT_GEOMETRY: WindowGeometry = {
 interface AiAssistantWindowProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onDock?: () => void;
   title?: string;
   children: React.ReactNode;
 }
@@ -48,6 +49,7 @@ interface AiAssistantWindowProps {
 export const AiAssistantWindow = React.memo(function AiAssistantWindow({
   open,
   onOpenChange,
+  onDock,
   title = "AI Assistant",
   children,
 }: AiAssistantWindowProps) {
@@ -90,17 +92,25 @@ export const AiAssistantWindow = React.memo(function AiAssistantWindow({
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed.mode) setMode(parsed.mode);
+        if (parsed.mode === "floating" || parsed.mode === "maximized") {
+          setMode(parsed.mode);
+        } else if (parsed.mode && !onDock) {
+          setMode(parsed.mode);
+        } else {
+          setMode("floating");
+        }
         if (parsed.geometry) {
           const clamped = clampFloatingGeometry(parsed.geometry);
           setGeometry(clamped);
           currentPosRef.current = clamped;
         }
+      } else if (onDock) {
+        setMode("floating");
       }
     } catch {
       // ignore read error
     }
-  }, [clampFloatingGeometry]);
+  }, [clampFloatingGeometry, onDock]);
 
   const persistState = useCallback((newMode: WindowMode, newGeo: WindowGeometry) => {
     if (typeof window === "undefined") return;
@@ -115,12 +125,18 @@ export const AiAssistantWindow = React.memo(function AiAssistantWindow({
   }, []);
 
   const handleSetMode = useCallback((newMode: WindowMode) => {
+    if (newMode === "docked" && onDock) {
+      const clamped = clampFloatingGeometry(currentPosRef.current);
+      persistState("floating", clamped);
+      onDock();
+      return;
+    }
     const clamped = clampFloatingGeometry(currentPosRef.current);
     currentPosRef.current = clamped;
     setGeometry(clamped);
     setMode(newMode);
     persistState(newMode, clamped);
-  }, [clampFloatingGeometry, persistState]);
+  }, [clampFloatingGeometry, onDock, persistState]);
 
   const endPointerInteraction = useCallback((commit: boolean) => {
     const active = interactionRef.current;
@@ -530,7 +546,7 @@ export const AiAssistantWindow = React.memo(function AiAssistantWindow({
         <div
           aria-hidden="true"
           onClick={() => handleSetMode("docked")}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-40 bg-deep/80 animate-in fade-in"
         />
       )}
       {content}

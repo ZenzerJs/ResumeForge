@@ -13,6 +13,9 @@ import {
 } from "../ui/dialog";
 import { CompanyBadge, getCompanyLogo } from "./company-logos";
 import { BrandIcon, hasBrandIcon } from "../design-system/brand-icon";
+import { listSandboxProblems } from "@/lib/sandbox-problems";
+
+const SANDBOX_SLUGS = new Set(listSandboxProblems().map((p) => p.slug));
 import { ChevronDown } from "lucide-react";
 
 export const TRACK_FILTERS: ReadonlyArray<{ id: InterviewTrack | "all"; label: string }> = [
@@ -89,7 +92,9 @@ export function InterviewHub({
 
   useEffect(() => {
     if (!targetCompany) {
-      setCompany("all");
+      if (urlHydratedRef.current && !new URLSearchParams(window.location.search).get("company")) {
+        setCompany("all");
+      }
       return;
     }
     const norm = targetCompany.trim().toLowerCase();
@@ -130,7 +135,17 @@ export function InterviewHub({
       setDifficulty(d as "Easy" | "Medium" | "Hard" | "all");
     }
     const c = params.get("company");
-    if (c) setCompany(c);
+    if (c) {
+      const norm = c.trim().toLowerCase();
+      const matched = COMPANY_LOGOS.find(
+        (logo) =>
+          logo.slug.toLowerCase() === norm ||
+          logo.name.toLowerCase() === norm ||
+          norm.includes(logo.slug.toLowerCase()) ||
+          norm.includes(logo.name.toLowerCase())
+      );
+      setCompany(matched ? matched.slug : norm);
+    }
     urlHydratedRef.current = true;
   }, []);
 
@@ -155,7 +170,7 @@ export function InterviewHub({
 
   const getDifficultyBadgeColor = (diff: string) => {
     switch (diff) {
-      case "Easy": return "bg-status-success/10 text-status-success border-status-success/30";
+      case "Easy": return "bg-status-success/10 text-status-success-soft border-status-success/30";
       case "Medium": return "bg-status-warning/10 text-status-warning border-status-warning/30";
       case "Hard": return "bg-status-danger/10 text-status-danger border-status-danger/30";
       default: return "bg-elevated text-text-secondary border-border";
@@ -500,7 +515,11 @@ export function InterviewHub({
               </div>
             )}
 
-            {onSolveInRunner && selectedQuestion.track === "algorithms" ? (
+            {onSolveInRunner &&
+            selectedQuestion.track === "algorithms" &&
+            SANDBOX_SLUGS.has(
+              selectedQuestion.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")
+            ) ? (
               <div className="flex items-center justify-start border-t border-hairline pt-2">
                 <button
                   type="button"

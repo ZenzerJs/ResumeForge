@@ -1835,13 +1835,13 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                                 }}
                                 className="min-w-0 text-left group"
                               >
-                                <h3 className="text-xs font-bold text-foreground group-hover:text-primary transition line-clamp-2 break-words">
+                                <span className="block text-xs font-bold text-foreground group-hover:text-primary transition line-clamp-2 break-words">
                                   {job.roleTitle}
-                                </h3>
-                                <p className="text-xs font-mono text-muted-foreground mt-0.5 truncate">
+                                </span>
+                                <span className="block text-xs font-mono text-muted-foreground mt-0.5 truncate">
                                   {job.company}
                                   {cardLocation ? ` · ${cardLocation}` : ""}
-                                </p>
+                                </span>
                                 {disambiguator ? (
                                   <span className="mt-1 inline-block rounded border border-hairline bg-inset px-1.5 py-0.5 font-mono text-xs text-text-secondary">
                                     {disambiguator}

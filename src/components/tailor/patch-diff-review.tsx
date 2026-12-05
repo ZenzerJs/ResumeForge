@@ -1283,7 +1283,7 @@ export function PatchDiffReview({
                           <span className="text-muted-foreground text-xs uppercase">
                             After (Blocked)
                           </span>
-                          <div className="text-status-danger/70 bg-inset rounded p-2.5 mt-1 text-sm font-sans line-through break-words whitespace-pre-wrap">
+                          <div className="text-status-danger bg-inset rounded p-2.5 mt-1 text-sm font-sans line-through break-words whitespace-pre-wrap">
                             {item.patch.after || "(empty)"}
                           </div>
                         </div>

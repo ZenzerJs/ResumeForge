@@ -114,7 +114,7 @@ export function JobCardSignalBadge({
 
   const badgeColorClass =
     score >= 80
-      ? "border-signal/40 bg-signal/15 text-signal hover:bg-signal/25"
+      ? "border-signal/40 bg-signal/15 text-status-success-soft hover:bg-signal/25"
       : score >= 60
       ? "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25"
       : "border-hairline bg-inset text-muted-foreground hover:bg-elevated";
@@ -208,7 +208,7 @@ export function JobCardSignalBadge({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="text-text-secondary">Core Stack (50%)</span>
-                    <span className="text-signal font-bold">
+                    <span className="text-status-success-soft font-bold">
                       {effectiveScoreResult.breakdown.coreStackScore}%
                     </span>
                   </div>
@@ -272,14 +272,14 @@ export function JobCardSignalBadge({
               {/* Verified Evidence Gains */}
               {verifiedSkills.length > 0 && (
                 <div className="space-y-1 rounded border border-signal/30 bg-signal/[0.07] p-2.5 text-xs">
-                  <span className="font-bold text-signal block mb-1">
+                  <span className="font-bold text-status-success-soft block mb-1">
                     Points Gained from Verified Evidence Bank:
                   </span>
                   <div className="flex flex-wrap gap-1">
                     {verifiedSkills.map((s, idx) => (
                       <span
                         key={idx}
-                        className="inline-flex items-center gap-1 rounded bg-signal/10 border border-signal/35 px-1.5 py-0.5 text-xs text-signal font-mono"
+                        className="inline-flex items-center gap-1 rounded bg-signal/10 border border-signal/35 px-1.5 py-0.5 text-xs text-status-success-soft font-mono"
                       >
                         <CheckCircle2 className="h-2.5 w-2.5 text-signal" />
                         {hasBrandIcon(s.skill) && <BrandIcon name={s.skill} className="h-3 w-3 shrink-0" />}
@@ -347,7 +347,7 @@ export function JobCardSignalBadge({
       {/* Sub-badge: Funding Stage */}
       {fundingBadge && (
         <span
-          className="inline-flex items-center gap-1 rounded-full border border-signal/35 bg-signal/10 px-2 py-0.5 font-mono text-xs font-semibold text-signal shadow-sm"
+          className="inline-flex items-center gap-1 rounded-full border border-signal/35 bg-signal/10 px-2 py-0.5 font-mono text-xs font-semibold text-status-success-soft shadow-sm"
           title={`Venture Funding: ${fundingBadge}`}
           data-testid="funding-badge"
         >

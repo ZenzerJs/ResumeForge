@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
+import { Skeleton } from "@/components/ui/skeleton";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 
 export interface OutcomePayload {
@@ -106,7 +107,7 @@ export function OutcomesPanel() {
 
   return (
     <AppShell variant="tracker" layout="page">
-      <TrackerSubNav />
+      <TrackerSubNav asHeading={false} />
       <div className="mx-auto w-full max-w-4xl space-y-6 p-4">
         <PageHeader
           title="Pipeline outcomes"
@@ -148,6 +149,29 @@ export function OutcomesPanel() {
             >
               Open Job Tracker
             </Link>
+          </div>
+        )}
+
+        {!data && (
+          <div className="space-y-6" aria-busy="true" aria-label="Loading pipeline outcomes">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="space-y-2 rounded-xl surface-raised p-3.5">
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-7 w-12" />
+                </div>
+              ))}
+            </div>
+            <div className="space-y-3 rounded-xl surface-raised p-5">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="grid grid-cols-[6.5rem_1fr_2rem] sm:grid-cols-[8rem_1fr_2rem] items-center gap-2">
+                  <Skeleton className="h-3 w-20 sm:w-24" />
+                  <Skeleton className="h-2 w-full rounded" />
+                  <Skeleton className="h-3 w-6 justify-self-end" />
+                </div>
+              ))}
+              <Skeleton className="mt-2 h-3 w-56 max-w-full" />
+            </div>
           </div>
         )}
 

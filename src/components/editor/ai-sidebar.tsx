@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, useId } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
 import { useSearchParams } from "next/navigation";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
 import {
@@ -136,6 +137,9 @@ export function AiSidebar({
   const urlJobId = searchParams ? searchParams.get("jobId") : null;
   const [resolvedJobId, setResolvedJobId] = useState<string | null>(urlJobId);
   const [mode, setMode] = useState<"chat" | "tailor">("chat");
+  const { tablistRef: modeTablistRef, getTabProps: getModeTabProps } = useRovingTablist(
+    mode === "chat" ? 0 : 1
+  );
   const onModeChangeRef = useRef(onModeChange);
   onModeChangeRef.current = onModeChange;
   const onRequestExpandRef = useRef(onRequestExpand);
@@ -386,11 +390,18 @@ export function AiSidebar({
           body: JSON.stringify({ rawDescription: jdText, source: "pasted", personal: true }),
           signal,
         });
-        const saveJson = await readJsonSafe<{ success?: boolean; data?: { id?: string } }>(saveRes);
+        const saveJson = await readJsonSafe<{ success?: boolean; error?: string; message?: string; data?: { id?: string } }>(saveRes);
         if (signal.aborted) return;
-        if (saveRes.ok && saveJson?.success && typeof saveJson.data?.id === "string") {
-          jobId = saveJson.data.id;
+        if (!saveRes.ok || !saveJson?.success || typeof saveJson.data?.id !== "string") {
+          const saveErr =
+            saveRes.status === 401
+              ? "Sign in to save this job and generate persistent resume variants."
+              : saveJson?.message || saveJson?.error || `Failed to save job description (HTTP ${saveRes.status}).`;
+          setError(saveErr);
+          setTailorStage("error");
+          return;
         }
+        jobId = saveJson.data.id;
       }
 
       // Step 2: Generate patches against master resume
@@ -452,8 +463,16 @@ export function AiSidebar({
 
       setTailorStage("verifying");
       const verifiedPatches = patchJson.data.verified || [];
+      const batch = patchJson.data.batch || null;
+      if (batch && source !== batch.baseTypstSource) {
+        setError(
+          "Your active editor buffer differs from your saved Master Resume. Switch to or save your Master Resume before generating & applying persistent variants."
+        );
+        setTailorStage("error");
+        return;
+      }
       setSuggestions(verifiedPatches);
-      setPatchBatch(patchJson.data.batch || null);
+      setPatchBatch(batch);
       setIsDemoMode(isDemo && patchJson.data.demo === true);
       setDemoBaseTypstSource(isDemo ? source : null);
       setGaps(patchJson.data.gaps || []);
@@ -810,6 +829,7 @@ export function AiSidebar({
 
       {!repairContext && (
         <div
+          ref={modeTablistRef}
           className="flex items-center gap-1 border-b border-hairline px-3 py-2"
           role="tablist"
           aria-label="AI assistant modes"
@@ -818,6 +838,9 @@ export function AiSidebar({
           <button
             type="button"
             role="tab"
+            id="ai-tab-chat"
+            aria-controls="ai-panel-content"
+            {...getModeTabProps(0)}
             aria-selected={mode === "chat"}
             data-testid="ai-tab-chat"
             onClick={() => handleModeChange("chat")}
@@ -832,6 +855,9 @@ export function AiSidebar({
           <button
             type="button"
             role="tab"
+            id="ai-tab-tailor"
+            aria-controls="ai-panel-content"
+            {...getModeTabProps(1)}
             aria-selected={mode === "tailor"}
             data-testid="ai-tab-tailor"
             onClick={() => handleModeChange("tailor")}

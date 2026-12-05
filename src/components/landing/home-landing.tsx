@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -18,12 +19,29 @@ import { LandingAtmosphere } from "@/components/landing/landing-atmosphere";
 import { AmbientColorBlobs } from "@/components/design-system/workspace-atmosphere";
 import { ProductProofCard } from "@/components/landing/product-proof-card";
 import { LandingFooter } from "@/components/landing/landing-footer";
-import { AtsSandboxSection } from "@/components/landing/ats-sandbox-section";
-import { CompetitiveMatrixSection } from "@/components/landing/competitive-matrix-section";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import type { DashboardStats } from "@/lib/db/stats";
-import { clearDemoSamplesForPersonalResume } from "@/lib/demo-client";
 import { fetchSessionUser, type SessionUser } from "@/components/auth/session-user";
+
+const AtsSandboxSection = dynamic(
+  () => import("@/components/landing/ats-sandbox-section").then((m) => m.AtsSandboxSection),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="py-6 text-xs font-mono text-muted-foreground">Loading ATS match sandbox…</div>
+    ),
+  }
+);
+
+const CompetitiveMatrixSection = dynamic(
+  () => import("@/components/landing/competitive-matrix-section").then((m) => m.CompetitiveMatrixSection),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="py-6 text-xs font-mono text-muted-foreground">Loading architecture overview…</div>
+    ),
+  }
+);
 import {
   buildTailorHref,
   buildTailorNewJobHref,
@@ -582,6 +600,8 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   const [hasAiKey, setHasAiKey] = useState(false);
   const [aiKeyless, setAiKeyless] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [matrixOpen, setMatrixOpen] = useState(false);
 
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
@@ -768,6 +788,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
 
       if (res.status === 401) {
         const localTypstSource = await convertGuestPdfLocally(file);
+        const { clearDemoSamplesForPersonalResume } = await import("@/lib/demo-client");
         clearDemoSamplesForPersonalResume(localTypstSource);
         localStorage.setItem("resumeforge_typst_source", localTypstSource);
         localStorage.setItem("resumeforge_has_guest_draft", "true");
@@ -794,6 +815,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
         return;
       }
       if (res.ok && json.success && json.data?.typstSource && !json.data?.id) {
+        const { clearDemoSamplesForPersonalResume } = await import("@/lib/demo-client");
         clearDemoSamplesForPersonalResume(json.data.typstSource);
         localStorage.setItem("resumeforge_typst_source", json.data.typstSource);
         localStorage.setItem("resumeforge_has_guest_draft", "true");
@@ -1029,19 +1051,29 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
             </section>
 
             <section className="border-y border-hairline" aria-label="Scoring and architecture">
-              <details className="group">
+              <details
+                className="group"
+                onToggle={(e) => {
+                  if (e.currentTarget.open) setSandboxOpen(true);
+                }}
+              >
                 <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
                   Try the resume match score
                 </summary>
-                <AtsSandboxSection />
+                {sandboxOpen ? <AtsSandboxSection /> : null}
               </details>
-              <details className="group border-t border-hairline">
+              <details
+                className="group border-t border-hairline"
+                onToggle={(e) => {
+                  if (e.currentTarget.open) setMatrixOpen(true);
+                }}
+              >
                 <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                   <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
                   How ResumeForge is built
                 </summary>
-                <CompetitiveMatrixSection demoMode={demoMode} />
+                {matrixOpen ? <CompetitiveMatrixSection demoMode={demoMode} /> : null}
               </details>
             </section>
           </div>

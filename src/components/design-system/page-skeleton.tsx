@@ -33,13 +33,21 @@ function toAtmosphereVariant(variant: PageSkeletonVariant): AtmosphereVariant {
   }
 }
 
-function BannerHeaderSkeleton({ withAction = true }: { withAction?: boolean }) {
+function BannerHeaderSkeleton({
+  withAction = true,
+  withEyebrow = true,
+  withDescription = true,
+}: {
+  withAction?: boolean;
+  withEyebrow?: boolean;
+  withDescription?: boolean;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-4 rounded-xl surface-raised edge-glow p-4 sm:p-6 md:flex-row md:items-center md:justify-between">
       <div className="min-w-0 flex-1 space-y-2 border-l-2 border-primary pl-3 sm:pl-4">
-        <Skeleton className="h-4 w-24 rounded-full" />
+        {withEyebrow ? <Skeleton className="h-4 w-24 rounded-full" /> : null}
         <Skeleton className="h-7 w-56 max-w-full" />
-        <Skeleton className="h-3.5 w-80 max-w-full" />
+        {withDescription ? <Skeleton className="h-3.5 w-80 max-w-full" /> : null}
       </div>
       {withAction ? (
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5 md:max-w-[50%] md:justify-end xl:max-w-none xl:shrink-0">
@@ -177,72 +185,39 @@ function TailorSkeleton() {
           </div>
         </div>
 
-        {/* Tab strip */}
-        <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border p-1 glass-bar">
-          <Skeleton className="h-8 w-28 rounded-lg" />
-          <Skeleton className="h-8 w-24 rounded-lg" />
-          <Skeleton className="h-8 w-20 rounded-lg" />
-          <Skeleton className="h-8 w-28 rounded-lg" />
-          <Skeleton className="h-8 w-24 rounded-lg" />
+        {/* Primary tabs + More tools button matching tailor-workspace.tsx */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border p-1 glass-bar">
+            <Skeleton className="h-8 w-20 rounded-lg" />
+            <Skeleton className="h-8 w-28 rounded-lg" />
+          </div>
+          <Skeleton className="h-9 w-28 rounded-lg" />
         </div>
 
-        {/* 60% / 40% Review-first workbench */}
-        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          {/* Primary Review Pane (~60%) */}
-          <div className="min-w-0 space-y-4 rounded-xl surface-raised edge-glow p-4 sm:p-5">
+        {/* Default Job-Info 2-col layout (2fr / 1fr) matching tailor-workspace.tsx */}
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-4 rounded-xl surface-raised edge-glow p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-              <Skeleton className="h-6 w-40 max-w-full" />
-              <Skeleton className="h-9 w-36 rounded-md" />
+              <Skeleton className="h-6 w-44 max-w-full" />
+              <Skeleton className="h-8 w-36 rounded-md" />
             </div>
-
-            {/* Counted review tabs */}
+            <Skeleton className="h-56 w-full rounded-lg" />
             <div className="flex flex-wrap gap-2">
-              <Skeleton className="h-9 w-32 rounded-lg" />
-              <Skeleton className="h-9 w-24 rounded-lg" />
-              <Skeleton className="h-9 w-28 rounded-lg" />
-            </div>
-
-            {/* Patch diff review cards */}
-            <div className="space-y-3">
-              {Array.from({ length: 2 }).map((_, i) => (
-                <div key={i} className="space-y-3 rounded-xl border border-hairline bg-inset p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="h-5 w-24 rounded-full" />
-                      <Skeleton className="h-4 w-44 max-w-full" />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="h-8 w-20 rounded-md" />
-                      <Skeleton className="h-8 w-20 rounded-md" />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <Skeleton className="h-24 w-full rounded-lg" />
-                    <Skeleton className="h-24 w-full rounded-lg" />
-                  </div>
-                  <Skeleton className="h-4 w-3/4" />
-                </div>
-              ))}
-            </div>
-
-            {/* Sticky bottom action bar */}
-            <div className="flex flex-col justify-between gap-3 rounded-xl border border-hairline glass-bar p-3 sm:flex-row sm:items-center sm:p-4">
-              <Skeleton className="h-4 w-44" />
-              <Skeleton className="h-10 w-full rounded-md sm:w-44" />
+              <Skeleton className="h-7 w-24 rounded-full" />
+              <Skeleton className="h-7 w-28 rounded-full" />
+              <Skeleton className="h-7 w-20 rounded-full" />
             </div>
           </div>
 
-          {/* Secondary Resume Preview Pane (~40%) */}
-          <div className="min-w-0 space-y-4 rounded-xl surface-raised edge-glow p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-              <div className="flex gap-2">
-                <Skeleton className="h-8 w-24 rounded-md" />
-                <Skeleton className="h-8 w-24 rounded-md" />
-                <Skeleton className="h-8 w-24 rounded-md" />
-              </div>
-              <Skeleton className="h-6 w-16 rounded-full" />
+          <div className="min-w-0 space-y-4 rounded-xl surface-raised edge-glow p-5">
+            <div className="flex items-center justify-between border-b border-hairline pb-3">
+              <Skeleton className="h-6 w-36 max-w-full" />
+              <Skeleton className="h-5 w-20 rounded-full" />
             </div>
-            <Skeleton className="aspect-[8.5/11] w-full rounded-lg" />
+            <div className="space-y-3">
+              <Skeleton className="h-24 w-full rounded-lg" />
+              <Skeleton className="h-24 w-full rounded-lg" />
+            </div>
           </div>
         </div>
       </div>
@@ -252,10 +227,10 @@ function TailorSkeleton() {
 
 function LibrarySkeleton() {
   return (
-    <ShellFrame variant="library" withCompactActions>
+    <ShellFrame variant="library">
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 pt-8 pb-16 sm:px-6">
         <div className="space-y-6">
-          <BannerHeaderSkeleton withAction={false} />
+          <BannerHeaderSkeleton withAction={false} withEyebrow={false} withDescription={false} />
           <div className="rounded-xl surface-raised p-5">
             <div className="flex flex-col items-center justify-center gap-2 py-3">
               <Skeleton className="h-8 w-8 rounded-lg" />

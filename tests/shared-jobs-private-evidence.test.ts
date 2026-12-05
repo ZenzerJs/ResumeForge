@@ -28,6 +28,17 @@ describe("shared job catalog and private evidence", () => {
     const marker = `SharedJob ${crypto.randomUUID()}`;
     const evidenceTitle = `${marker} private evidence`;
 
+    const sharedJob = await prisma.job.create({
+      data: {
+        userId: null,
+        company: marker,
+        roleTitle: "Engineer",
+        rawDescription: `${marker} full description TypeScript.`,
+      },
+    });
+    const jobId = sharedJob.id;
+    createdJobIds.push(jobId);
+
     const createRes = await jobsPOST(
       authedRequest(
         "http://localhost:3000/api/jobs",
@@ -35,9 +46,9 @@ describe("shared job catalog and private evidence", () => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            company: marker,
+            company: `${marker}-UserSaved`,
             roleTitle: "Engineer",
-            rawDescription: `${marker} full description TypeScript.`,
+            rawDescription: `${marker} user-saved description TypeScript.`,
           }),
         },
         userA.cookie
@@ -45,8 +56,9 @@ describe("shared job catalog and private evidence", () => {
     );
     expect(createRes.status).toBe(201);
     const created = await createRes.json();
-    const jobId = created.data.id as string;
-    createdJobIds.push(jobId);
+    const userSavedId = created.data.id as string;
+    createdJobIds.push(userSavedId);
+    expect(created.data.userId).toBe(userA.user.id);
 
     const evidenceRes = await evidencePOST(
       authedRequest(
@@ -74,6 +86,21 @@ describe("shared job catalog and private evidence", () => {
     expect(guestListJson.success).toBe(true);
     expect(guestListJson.guest).toBe(true);
     expect(guestListJson.data.some((job: { id: string }) => job.id === jobId)).toBe(true);
+    expect(guestListJson.data.some((job: { id: string }) => job.id === userSavedId)).toBe(false);
+
+    const userBScopedList = await jobsGET(
+      authedRequest(
+        `http://localhost:3000/api/jobs?q=${encodeURIComponent(marker)}`,
+        { method: "GET" },
+        userB.cookie
+      )
+    );
+    const userBScopedListJson = await userBScopedList.json();
+    expect(userBScopedListJson.success).toBe(true);
+    expect(userBScopedListJson.data.some((job: { id: string }) => job.id === jobId)).toBe(true);
+    expect(userBScopedListJson.data.some((job: { id: string }) => job.id === userSavedId)).toBe(
+      false
+    );
 
     const guestDetail = await jobByIdGET(new Request(`http://localhost:3000/api/jobs/${jobId}`), {
       params: Promise.resolve({ id: jobId }),

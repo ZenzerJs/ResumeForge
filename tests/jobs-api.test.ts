@@ -142,28 +142,42 @@ describe("Jobs API Endpoint Rejection Path & Zod Validation Tests", () => {
     await prisma.user.deleteMany({ where: { id: owner.user.id } });
   });
 
-  it("enforces job ownership for PATCH, DELETE, mixed-PATCH rollback, and personal drafts", async () => {
+  it("enforces job ownership for PATCH, DELETE, mixed-PATCH rollback, and scopes POST /api/jobs to the caller", async () => {
     const owner = await createTestUser();
     const other = await createTestUser();
     const { prisma } = await import("@/lib/prisma");
 
-    const sharedCreateRes = await jobsPOST(
+    const sharedCatalog = await prisma.job.create({
+      data: {
+        userId: null,
+        company: "Shared Catalog Co",
+        roleTitle: "Platform Engineer",
+        rawDescription: "Shared catalog posting TypeScript.",
+      },
+    });
+    const sharedJobId = sharedCatalog.id;
+
+    // Even when personal is omitted or false, authenticated POST /api/jobs binds userId to the caller.
+    const defaultPersonalRes = await jobsPOST(
       authedRequest(
         "http://localhost:3000/api/jobs",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            company: "Shared Catalog Co",
-            roleTitle: "Platform Engineer",
-            rawDescription: "Shared catalog posting TypeScript.",
+            company: `CallerScoped-${crypto.randomUUID()}`,
+            roleTitle: "Scoped Engineer",
+            rawDescription: "Should belong to caller.",
+            personal: false,
           }),
         },
         owner.cookie
       )
     );
-    expect(sharedCreateRes.status).toBe(201);
-    const sharedJobId = (await sharedCreateRes.json()).data.id as string;
+    expect(defaultPersonalRes.status).toBe(201);
+    const defaultPersonalJson = await defaultPersonalRes.json();
+    expect(defaultPersonalJson.data.userId).toBe(owner.user.id);
+    await prisma.job.deleteMany({ where: { id: defaultPersonalJson.data.id } });
 
     const personalCreateRes = await jobsPOST(
       authedRequest(

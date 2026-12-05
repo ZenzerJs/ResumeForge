@@ -40,7 +40,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 };
 
 const STATUS_BADGE_CLASSES: Record<JobStatus, string> = {
-  INTERVIEWING: "border-signal/40 bg-signal/10 text-signal",
+  INTERVIEWING: "border-signal/40 bg-signal/10 text-status-success-soft",
   APPLIED: "border-ember/40 bg-ember/10 text-ember",
   OFFER: "border-primary/45 bg-primary/12 text-primary",
   SAVED: "border-outline/70 bg-popover text-on-surface-variant",

@@ -491,7 +491,6 @@ export function PreviewPanel({
     measureToolbarFit,
     measurement,
     measurementError,
-    source,
     isFitting,
     twoPageApproval,
     reviewApproval,
@@ -1143,7 +1142,7 @@ export function PreviewPanel({
             className="hidden xl:flex w-[248px] 2xl:w-[268px] shrink-0 flex-col gap-3.5 border-l border-hairline bg-panel p-4 overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-foreground">ATS Grade</h3>
+              <h2 className="text-sm font-semibold text-foreground">ATS Grade</h2>
               <button
                 type="button"
                 data-testid="preview-mode-grade"

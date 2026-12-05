@@ -549,7 +549,7 @@ export function JobDetailPane({
                     <button
                       type="button"
                       disabled
-                      className="min-h-11 sm:min-h-0 px-4 py-2 rounded-[6px] bg-surface-variant/50 border border-transparent text-muted-foreground/60 font-section-label text-xs cursor-not-allowed"
+                      className="min-h-11 sm:min-h-0 px-4 py-2 rounded-[6px] bg-surface-variant/50 border border-transparent text-muted-foreground font-section-label text-xs cursor-not-allowed"
                     >
                       Open Posting
                     </button>
@@ -1037,34 +1037,34 @@ export function JobDetailPane({
               Job application details, resume match status, and notes.
             </SheetDescription>
             {content}
-            <ApplySheet
-              open={applySheetOpen}
-              onOpenChange={setApplySheetOpen}
-              job={applySheetJob}
-              masterTypst={masterTypst}
-              masterFacts={masterFacts}
-              onVariantChange={onVariantChange}
-            />
-            <ApplyPrepSheetModal
-              isOpen={prepSheetOpen}
-              onClose={() => setPrepSheetOpen(false)}
-              job={{
-                id: detailJob.id,
-                company: detailJob.company || "Company",
-                title: detailJob.roleTitle || "Position",
-                applyUrl: applyUrl,
-                location: location,
-                notes: detailJob.notes,
-                rawDescription: detailJob.rawDescription,
-                requirements: parsedRequirements,
-              }}
-              coverLetter={null}
-              matchedHighlights={verifiedHighlights}
-              evidenceItems={evidence}
-              candidateInfo={candidateInfo}
-            />
           </SheetContent>
         </Sheet>
+        <ApplySheet
+          open={applySheetOpen}
+          onOpenChange={setApplySheetOpen}
+          job={applySheetJob}
+          masterTypst={masterTypst}
+          masterFacts={masterFacts}
+          onVariantChange={onVariantChange}
+        />
+        <ApplyPrepSheetModal
+          isOpen={prepSheetOpen}
+          onClose={() => setPrepSheetOpen(false)}
+          job={{
+            id: detailJob.id,
+            company: detailJob.company || "Company",
+            title: detailJob.roleTitle || "Position",
+            applyUrl: applyUrl,
+            location: location,
+            notes: detailJob.notes,
+            rawDescription: detailJob.rawDescription,
+            requirements: parsedRequirements,
+          }}
+          coverLetter={null}
+          matchedHighlights={verifiedHighlights}
+          evidenceItems={evidence}
+          candidateInfo={candidateInfo}
+        />
       </>
     );
   }

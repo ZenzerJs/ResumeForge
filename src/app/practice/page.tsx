@@ -1,5 +1,6 @@
 import React, { Suspense } from "react";
 import { PracticeWorkspace } from "@/components/practice/practice-workspace";
+import { PageSkeleton } from "@/components/design-system/page-skeleton";
 
 import { buildPageMetadata } from "@/lib/seo/metadata";
 
@@ -12,13 +13,7 @@ export const metadata = buildPageMetadata({
 
 export default function PracticePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex-1 flex items-center justify-center min-h-screen bg-rf-bg text-rf-meta font-mono text-xs">
-          Loading practice workspace...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton variant="practice" />}>
       <PracticeWorkspace />
     </Suspense>
   );

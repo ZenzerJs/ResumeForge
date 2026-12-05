@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { BrandIcon } from "@/components/design-system/brand-icon";
+import { Check, AlertTriangle } from "lucide-react";
 
 const MATCHED_SKILLS = ["Go", "PostgreSQL", "gRPC", "Kafka"] as const;
 const GAP_SKILLS = ["Terraform", "PCI-DSS"] as const;
@@ -19,7 +19,6 @@ export function ProductProofCard() {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-            <BrandIcon name="stripe" className="h-3.5 w-3.5 shrink-0" />
             ATS match · Stripe, SWE Intern
           </span>
           <span className="sr-only">Sample Workspace Layout · Protected Master</span>
@@ -62,7 +61,7 @@ export function ProductProofCard() {
             key={skill}
             className="inline-flex items-center gap-1.5 rounded-[6px] border border-signal/35 bg-signal/10 px-2.5 py-1 text-xs font-semibold text-status-success-soft"
           >
-            <BrandIcon name={skill} className="h-3 w-3 shrink-0" />
+            <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{skill}</span>
           </span>
         ))}
@@ -71,7 +70,7 @@ export function ProductProofCard() {
             key={skill}
             className="inline-flex items-center gap-1.5 rounded-[6px] border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary"
           >
-            <BrandIcon name={skill} className="h-3 w-3 shrink-0" />
+            <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{skill}</span>
           </span>
         ))}

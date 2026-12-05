@@ -49,6 +49,7 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
+    const company = (searchParams.get("company") || "").trim();
     const canadianOnly = searchParams.get("canadianOnly") === "true";
     const workplace = searchParams.get("workplace")?.toUpperCase();
     const source = searchParams.get("source")?.toUpperCase();
@@ -84,6 +85,12 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: "Invalid source parameter" }, { status: 400 });
       }
       andConditions.push({ source: source as JobSource });
+    }
+
+    if (company) {
+      andConditions.push({
+        companyName: { contains: company, mode: "insensitive" },
+      });
     }
 
     if (search) {

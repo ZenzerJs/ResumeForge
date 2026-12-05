@@ -70,6 +70,7 @@ export function CoverLetterPanel({
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [resolvedCandidateName, setResolvedCandidateName] = useState<string | null>(() => {
     const provided = candidateName?.trim();
@@ -262,14 +263,23 @@ export function CoverLetterPanel({
     )}\n\n${coverLetter.closingParagraph}\n\nSincerely,\n${name}`;
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     const textToCopy = getFullContent();
     if (!textToCopy) return;
 
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
+    setActionError(null);
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message
+          ? `Could not copy to clipboard: ${err.message}`
+          : "Could not copy cover letter to clipboard."
+      );
+    }
   };
 
   const handleDownload = () => {
@@ -288,6 +298,7 @@ export function CoverLetterPanel({
 
     setIsSaving(true);
     setSaveSuccess(false);
+    setActionError(null);
 
     try {
       const res = await fetch("/api/cover-letters", {
@@ -307,13 +318,23 @@ export function CoverLetterPanel({
         }),
       });
 
+      const json = await res.json().catch(() => null);
       if (res.ok) {
         setSaveSuccess(true);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        setActionError(
+          (typeof json?.error === "string" && json.error) ||
+            (typeof json?.message === "string" && json.message) ||
+            `Failed to save cover letter (HTTP ${res.status}).`
+        );
       }
     } catch (err) {
       console.error("Failed to save cover letter:", err);
+      setActionError(
+        err instanceof Error && err.message ? err.message : "Network error saving cover letter."
+      );
     } finally {
       setIsSaving(false);
     }
@@ -330,7 +351,7 @@ export function CoverLetterPanel({
           <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
             <FileText className="h-5 w-5 text-signal" />
             Tailored Cover Letter Generator
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-signal/15 text-signal border border-signal/35">
+            <span className="text-xs font-mono px-2 py-0.5 rounded bg-signal/15 text-status-success-soft border border-signal/35">
               Evidence Grounded
             </span>
           </h3>
@@ -360,9 +381,32 @@ export function CoverLetterPanel({
         </button>
       </div>
 
+      {/* Action Error state (save / copy) */}
+      {actionError && (
+        <div
+          role="alert"
+          data-testid="cover-letter-action-error"
+          className="p-3 bg-status-danger/10 border border-status-danger/30 rounded-xl flex items-center justify-between gap-3 text-xs text-status-danger"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-status-danger mt-0.5" aria-hidden="true" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss cover letter error"
+            className="text-xs underline font-medium hover:text-foreground shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Error state */}
       {generateError && (
         <div
+          role="alert"
           data-testid="cover-letter-error"
           className="p-4 bg-status-danger/10 border border-status-danger/30 rounded-xl flex items-start gap-3 text-xs text-status-danger"
         >
@@ -465,14 +509,14 @@ export function CoverLetterPanel({
           {/* Evidence Citations Badges */}
           {coverLetter.evidenceCitations && coverLetter.evidenceCitations.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs bg-signal/10 border border-signal/30 rounded-lg p-3">
-              <span className="text-signal font-semibold uppercase text-xs tracking-wider">
+              <span className="text-status-success-soft font-semibold uppercase text-xs tracking-wider">
                 Grounded Evidence Citations ({coverLetter.evidenceCitations.length}):
               </span>
               {coverLetter.evidenceCitations.map((cid) => (
                 <span
                   key={cid}
                   data-testid="evidence-citation-badge"
-                  className="text-xs font-mono px-2 py-0.5 rounded bg-signal/15 text-signal border border-signal/35"
+                  className="text-xs font-mono px-2 py-0.5 rounded bg-signal/15 text-status-success-soft border border-signal/35"
                 >
                   ✓ {cid}
                 </span>

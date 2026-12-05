@@ -27,6 +27,7 @@ import {
 import { extractResumeFacts } from "@/lib/facts/extract";
 import { computeLineDiff } from "@/lib/diff/simple-diff";
 import { cn } from "@/lib/utils";
+import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
 
 export interface ConfirmMasterDialogProps {
   open: boolean;
@@ -57,6 +58,9 @@ export function ConfirmMasterDialog({
 }: ConfirmMasterDialogProps) {
   const [confirmed, setConfirmed] = useState(false);
   const [activeTab, setActiveTab] = useState<"facts" | "diff">("facts");
+  const { tablistRef: masterTablistRef, getTabProps: getMasterTabProps } = useRovingTablist(
+    activeTab === "facts" ? 0 : 1
+  );
   const confirmingRef = React.useRef(false);
   const wasOpenRef = React.useRef(false);
   const [localSaving, setLocalSaving] = useState(false);
@@ -178,6 +182,7 @@ export function ConfirmMasterDialog({
 
         {/* Tab Selector with Accessible Semantics */}
         <div
+          ref={masterTablistRef}
           role="tablist"
           aria-label="Master freeze inspection views"
           className="flex items-center gap-1.5 border-b border-hairline pb-2"
@@ -186,6 +191,7 @@ export function ConfirmMasterDialog({
             type="button"
             role="tab"
             id="tab-facts"
+            {...getMasterTabProps(0)}
             aria-selected={activeTab === "facts"}
             aria-controls="panel-facts"
             onClick={() => setActiveTab("facts")}
@@ -197,13 +203,14 @@ export function ConfirmMasterDialog({
                 : "text-text-secondary hover:text-foreground hover:bg-elevated"
             )}
           >
-            <ShieldCheck className="size-3.5" />
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
             <span>Extracted Facts</span>
           </button>
           <button
             type="button"
             role="tab"
             id="tab-diff"
+            {...getMasterTabProps(1)}
             aria-selected={activeTab === "diff"}
             aria-controls="panel-diff"
             onClick={() => setActiveTab("diff")}
