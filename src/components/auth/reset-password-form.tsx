@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
+import { fetchDemoConfig } from "@/components/auth/session-user";
 import { validateSignupPasswords } from "@/components/auth/login-form";
 import { authClient } from "@/lib/auth/auth-client";
 
@@ -20,6 +21,19 @@ export function ResetPasswordForm() {
   const [error, setError] = useState<string | null>(null);
   const [isCompleted, setIsCompleted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDemoConfig().then((config) => {
+      if (!cancelled && config?.demoMode) {
+        setDemoMode(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const isInvalidLink = Boolean(urlError) || !token;
 
@@ -73,7 +87,19 @@ export function ResetPasswordForm() {
         </p>
       </div>
 
-      {isCompleted ? (
+      {demoMode ? (
+        <div
+          data-testid="reset-password-demo-notice"
+          role="status"
+          className="mb-6 rounded-[6px] border border-hairline bg-elevated p-4 text-sm text-on-surface-variant leading-relaxed"
+        >
+          <p className="font-semibold text-foreground">Disabled in public demo</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Password resets are disabled in the public demo. Continue as a guest in this browser or
+            self-host ResumeForge for full accounts.
+          </p>
+        </div>
+      ) : isCompleted ? (
         <div
           data-testid="reset-password-success"
           role="status"

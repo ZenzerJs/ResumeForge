@@ -24,7 +24,10 @@ import { isPublicPath } from "@/lib/security/session";
 import { demoAllowsMutation } from "@/lib/demo-mode";
 import { resetRateLimitsForTests } from "@/lib/security/rate-limit";
 import { middleware } from "@/middleware";
+import { getRequestUserId } from "@/lib/security/auth-request";
 import { auth } from "@/lib/auth/better-auth";
+import { GET as betterAuthGET, POST as betterAuthPOST } from "@/app/api/auth/[...all]/route";
+import { mapAuthErrorCode } from "@/components/auth/login-form";
 import {
   getConfiguredSocialProviders,
   getPublicAuthCapabilities,
@@ -45,7 +48,10 @@ import {
 import { GET as providersGET } from "@/app/api/auth/providers/route";
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
 import { ResetPasswordForm } from "@/components/auth/reset-password-form";
-import { AccountSecuritySection } from "@/components/settings/account-security-section";
+import {
+  AccountSecuritySection,
+  unwrapSecuritySnapshot,
+} from "@/components/settings/account-security-section";
 import { authedRequest, createTestUser } from "./helpers/auth";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -368,17 +374,169 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
       );
       expect(allowedUnlink.status).toBe(200);
     });
+
+    it("unwraps { success, data } envelope cleanly and revokes Better Auth sessions on password change", async () => {
+      const { user, cookie } = await createTestUser("revoke-ba@example.com");
+      await ensureLegacyUserForAuthUser({
+        id: user.id,
+        email: user.email,
+        name: user.username,
+      });
+      await prisma.authUser.upsert({
+        where: { id: user.id },
+        update: {},
+        create: {
+          id: user.id,
+          email: user.email,
+          name: user.username,
+          emailVerified: false,
+        },
+      });
+      await prisma.session.create({
+        data: {
+          id: "ba-sess-other-device",
+          token: "ba-other-device-token",
+          userId: user.id,
+          expiresAt: new Date(Date.now() + 3_600_000),
+        },
+      });
+
+      const unwrapped = unwrapSecuritySnapshot({
+        success: true,
+        data: {
+          email: user.email,
+          emailVerified: false,
+          hasPassword: true,
+          connectedProviders: [],
+          availableProviders: { google: true, github: false, linkedin: false },
+          emailDelivery: true,
+        },
+      });
+      expect(unwrapped?.connectedProviders).toEqual([]);
+      expect(unwrapped?.availableProviders.google).toBe(true);
+      expect(unwrapSecuritySnapshot({ success: true })).toBeNull();
+
+      const res = await securityPOST(
+        authedRequest(
+          "http://localhost:3000/api/auth/security",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              currentPassword: "test-password-ok",
+              newPassword: "RotatedPassword123!",
+            }),
+          },
+          cookie
+        )
+      );
+      expect(res.status).toBe(200);
+
+      const remainingSessions = await prisma.session.findMany({
+        where: { userId: user.id },
+      });
+      expect(remainingSessions).toHaveLength(0);
+    });
+
+    it("rejects stale Better Auth cookies immediately after password reset without cache lag", async () => {
+      const { user } = await createTestUser("cache-revoked@example.com");
+      await ensureLegacyUserForAuthUser({
+        id: user.id,
+        email: user.email,
+        name: user.username,
+      });
+
+      await forgotPasswordPOST(
+        new Request("http://localhost:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: user.email }),
+        })
+      );
+
+      const signInRes = await auth.api.signInEmail({
+        body: { email: user.email, password: "test-password-ok" },
+        headers: new Headers({ host: "localhost:3000" }),
+        asResponse: true,
+      });
+      expect(signInRes.ok).toBe(true);
+      const rawCookies = signInRes.headers.getSetCookie();
+      const cookieHeader = rawCookies.map((c) => c.split(";")[0]).join("; ");
+
+      const beforeResetUid = await getRequestUserId(
+        new Request("http://localhost:3000/api/resumes", {
+          headers: { cookie: cookieHeader },
+        })
+      );
+      expect(beforeResetUid).toBe(user.id);
+
+      const verifications = await prisma.verification.findMany({});
+      const resetToken = verifications[0]!.identifier.replace(/^reset-password:/, "");
+      await auth.api.resetPassword({
+        body: { newPassword: "ResetPasswordNow123!", token: resetToken },
+        headers: new Headers({ host: "localhost:3000" }),
+      });
+
+      const afterResetUid = await getRequestUserId(
+        new Request("http://localhost:3000/api/resumes", {
+          headers: { cookie: cookieHeader },
+        })
+      );
+      expect(afterResetUid).toBeNull();
+    });
   });
 
   describe("middleware, public paths & demo mode", () => {
-    it("marks /forgot-password and /reset-password public and allows /api/auth/sign-out in demo", () => {
+    it("marks /forgot-password and /reset-password public and enforces 403 on auth mutations in demo", async () => {
       expect(isPublicPath("/forgot-password")).toBe(true);
       expect(isPublicPath("/reset-password")).toBe(true);
       expect(isPublicPath("/api/auth/callback/google")).toBe(true);
 
       process.env.DEMO_MODE = "true";
       expect(demoAllowsMutation("/api/auth/sign-out")).toBe(true);
-      expect(demoAllowsMutation("/api/auth/forgot-password")).toBe(false);
+      expect(demoAllowsMutation("/api/auth/forgot-password")).toBe(true);
+      expect(demoAllowsMutation("/api/auth/security")).toBe(true);
+      expect(demoAllowsMutation("/api/auth/migrate-guest-drafts")).toBe(false);
+      expect(demoAllowsMutation("/api/auth/me")).toBe(false);
+
+      const mwForgot = await middleware(
+        new NextRequest("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+        })
+      );
+      expect(mwForgot.status).toBe(200);
+
+      const routeForgot = await forgotPasswordPOST(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alex@example.com" }),
+        })
+      );
+      expect(routeForgot.status).toBe(403);
+
+      const routeBetterPost = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/magic-link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "alex@example.com" }),
+        })
+      );
+      expect(routeBetterPost.status).toBe(403);
+
+      const demoCallback = await betterAuthGET(
+        new Request("http://localhost:3000/api/auth/callback/google?code=123", {
+          headers: { host: "127.0.0.1:3000" },
+        })
+      );
+      expect(demoCallback.status).toBe(307);
+      expect(demoCallback.headers.get("location")).toBe(
+        "http://127.0.0.1:3000/login?error=demo_disabled"
+      );
+
+      expect(mapAuthErrorCode("INVALID_TOKEN")).toContain("expired or is invalid");
+      expect(mapAuthErrorCode("invalid_token")).toContain("expired or is invalid");
+      expect(mapAuthErrorCode("OAuthAccountNotLinked")).toContain("already registered");
     });
 
     it("rate limits /api/auth/forgot-password", async () => {

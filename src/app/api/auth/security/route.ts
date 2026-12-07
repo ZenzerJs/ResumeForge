@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { isDemoMode } from "@/lib/demo-mode";
 import { getConfiguredSocialProviders } from "@/lib/auth/providers-config";
 import { ensureAuthUserForLegacyUser } from "@/lib/auth/user-sync";
+import { attachBetterAuthSession } from "@/lib/auth/session-bridge";
 import { isAuthEmailAvailable } from "@/lib/email/send-auth-email";
 import { hasLegacySessionCookie, requireUserId } from "@/lib/security/auth-request";
 import { hashPassword, verifyPassword } from "@/lib/security/passwords";
@@ -90,7 +91,11 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (isDemoMode()) {
     return NextResponse.json(
-      { success: false, error: "Password changes are disabled in the public demo." },
+      {
+        success: false,
+        error: "Password changes are disabled in the public demo.",
+        code: "DEMO_SIGNUP_DISABLED",
+      },
       { status: 403 }
     );
   }
@@ -132,6 +137,7 @@ export async function POST(request: Request) {
     }
 
     const usedLegacyCookie = await hasLegacySessionCookie(request);
+    const hadBetterAuthCookie = (request.headers.get("cookie") || "").includes("better-auth.");
     const newHash = await hashPassword(parsed.data.newPassword);
 
     const updatedUser = await prisma.$transaction(async (tx) => {
@@ -142,6 +148,10 @@ export async function POST(request: Request) {
           sessionVersion: { increment: 1 },
         },
         select: { id: true, sessionVersion: true },
+      });
+
+      await tx.session.deleteMany({
+        where: { userId: snapshot.user.id },
       });
 
       if (snapshot.credentialAccount) {
@@ -181,6 +191,15 @@ export async function POST(request: Request) {
       }
     }
 
+    if (hadBetterAuthCookie) {
+      await attachBetterAuthSession(
+        request,
+        response,
+        { ...snapshot.user, passwordHash: newHash },
+        parsed.data.newPassword
+      );
+    }
+
     return response;
   } catch {
     return NextResponse.json(
@@ -193,7 +212,11 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   if (isDemoMode()) {
     return NextResponse.json(
-      { success: false, error: "Account linking is disabled in the public demo." },
+      {
+        success: false,
+        error: "Account linking is disabled in the public demo.",
+        code: "DEMO_SIGNUP_DISABLED",
+      },
       { status: 403 }
     );
   }

@@ -1,9 +1,10 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Loader2, Mail } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
+import { fetchDemoConfig } from "@/components/auth/session-user";
 import { readApiResponse } from "@/lib/api-error";
 
 export function ForgotPasswordForm() {
@@ -11,7 +12,20 @@ export function ForgotPasswordForm() {
   const [error, setError] = useState<string | null>(null);
   const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDemoConfig().then((config) => {
+      if (!cancelled && config?.demoMode) {
+        setDemoMode(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -68,7 +82,19 @@ export function ForgotPasswordForm() {
         </p>
       </div>
 
-      {submittedMessage ? (
+      {demoMode ? (
+        <div
+          data-testid="forgot-password-demo-notice"
+          role="status"
+          className="mb-6 rounded-[6px] border border-hairline bg-elevated p-4 text-sm text-on-surface-variant leading-relaxed"
+        >
+          <p className="font-semibold text-foreground">Disabled in public demo</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Password recovery is disabled in the public demo. Continue as a guest in this browser or
+            self-host ResumeForge for full accounts.
+          </p>
+        </div>
+      ) : submittedMessage ? (
         <div
           data-testid="forgot-password-success"
           role="status"

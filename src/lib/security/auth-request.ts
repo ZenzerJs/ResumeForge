@@ -54,7 +54,10 @@ export async function getRequestUserId(request: Request): Promise<string | null>
 
   try {
     const { auth } = await import("@/lib/auth/better-auth");
-    const betterSession = await auth.api.getSession({ headers: request.headers });
+    const betterSession = await auth.api.getSession({
+      headers: request.headers,
+      query: { disableCookieCache: true },
+    });
     const authUser = betterSession?.user;
     if (!authUser?.id) return null;
 

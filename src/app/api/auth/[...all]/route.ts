@@ -5,6 +5,23 @@ import { isDemoMode } from "@/lib/demo-mode";
 
 const handler = toNextJsHandler(auth);
 
+function resolveCallbackOrigin(request: Request): string {
+  const forwardedHost = (request.headers.get("x-forwarded-host") || "")
+    .split(",")[0]
+    .trim();
+  const host = forwardedHost || (request.headers.get("host") || "").split(",")[0].trim();
+  if (host) {
+    const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const fallbackProto = new URL(request.url).protocol.replace(":", "");
+    const proto = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : fallbackProto;
+    return `${proto}://${host}`;
+  }
+  return new URL(request.url).origin;
+}
+
 export async function GET(request: Request) {
   if (isDemoMode()) {
     const pathname = new URL(request.url).pathname;
@@ -12,7 +29,7 @@ export async function GET(request: Request) {
       pathname.startsWith("/api/auth/callback/") ||
       pathname === "/api/auth/magic-link/verify"
     ) {
-      return NextResponse.redirect(new URL("/login?error=demo_disabled", request.url));
+      return NextResponse.redirect(`${resolveCallbackOrigin(request)}/login?error=demo_disabled`);
     }
   }
   return handler.GET(request);

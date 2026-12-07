@@ -19,17 +19,20 @@ export type AuthMode = "signin" | "signup";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: "Sign-in was canceled.",
-  OAuthAccountNotLinked:
+  oauthaccountnotlinked:
     "This email is already registered with another sign-in method. Sign in with that method first, then connect your account in Settings.",
   unable_to_link_account:
     "Unable to link that SSO account automatically. Sign in with your existing method first.",
   demo_disabled: "SSO sign-in is disabled in the public demo.",
   invalid_token: "Your sign-in link has expired or is invalid. Please request a new one.",
+  expired_token: "Your sign-in link has expired or is invalid. Please request a new one.",
 };
 
-function mapAuthErrorCode(code: string | null): string | null {
+export function mapAuthErrorCode(code: string | null): string | null {
   if (!code) return null;
-  return OAUTH_ERROR_MESSAGES[code] ?? "Authentication failed. Please try again.";
+  const normalized = code.trim().toLowerCase();
+  if (!normalized) return null;
+  return OAUTH_ERROR_MESSAGES[normalized] ?? "Authentication failed. Please try again.";
 }
 
 export function resolveEffectiveAuthMode(requestedMode: string | null | undefined, signupEnabled: boolean): AuthMode {

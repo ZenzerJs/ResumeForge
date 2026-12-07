@@ -29,13 +29,44 @@ interface ConnectedProviderItem {
   createdAt: string;
 }
 
-interface SecuritySnapshot {
+export interface SecuritySnapshot {
   email: string;
   emailVerified: boolean;
   hasPassword: boolean;
   connectedProviders: ConnectedProviderItem[];
   availableProviders: Record<SocialProviderId, boolean>;
   emailDelivery: boolean;
+}
+
+export function unwrapSecuritySnapshot(body: unknown): SecuritySnapshot | null {
+  if (!body || typeof body !== "object") return null;
+  const envelope = body as { data?: unknown };
+  const raw =
+    envelope.data && typeof envelope.data === "object"
+      ? (envelope.data as Record<string, unknown>)
+      : (body as Record<string, unknown>);
+
+  if (typeof raw.email !== "string") return null;
+
+  const avail =
+    raw.availableProviders && typeof raw.availableProviders === "object"
+      ? (raw.availableProviders as Record<string, unknown>)
+      : {};
+
+  return {
+    email: raw.email,
+    emailVerified: Boolean(raw.emailVerified),
+    hasPassword: Boolean(raw.hasPassword),
+    connectedProviders: Array.isArray(raw.connectedProviders)
+      ? (raw.connectedProviders as ConnectedProviderItem[])
+      : [],
+    availableProviders: {
+      google: Boolean(avail.google),
+      github: Boolean(avail.github),
+      linkedin: Boolean(avail.linkedin),
+    },
+    emailDelivery: Boolean(raw.emailDelivery),
+  };
 }
 
 const PROVIDER_META: Array<{
@@ -86,15 +117,16 @@ export function AccountSecuritySection({
     setLoadError(null);
     try {
       const res = await fetch("/api/auth/security", { cache: "no-store" });
-      const { ok, data, error } = await readApiResponse<SecuritySnapshot>(
-        res,
-        "Unable to load account security settings."
-      );
-      if (!ok || !data) {
+      const { ok, data, error } = await readApiResponse<{
+        success?: boolean;
+        data?: SecuritySnapshot;
+      }>(res, "Unable to load account security settings.");
+      const payload = unwrapSecuritySnapshot(data);
+      if (!ok || !payload) {
         setLoadError(error || "Unable to load account security settings.");
         return;
       }
-      setSnapshot(data);
+      setSnapshot(payload);
     } catch {
       setLoadError("Unable to load account security settings.");
     } finally {
@@ -223,10 +255,10 @@ export function AccountSecuritySection({
           newPassword,
         }),
       });
-      const { ok, data, error } = await readApiResponse<{ hasPassword?: boolean }>(
-        res,
-        "Unable to update password."
-      );
+      const { ok, data, error } = await readApiResponse<{
+        success?: boolean;
+        data?: { hasPassword?: boolean };
+      }>(res, "Unable to update password.");
       if (!ok) {
         setPasswordFeedback({
           type: "error",
@@ -241,7 +273,7 @@ export function AccountSecuritySection({
       setPasswordFeedback({
         type: "success",
         message:
-          data && snapshot && !snapshot.hasPassword
+          (data?.data || data) && snapshot && !snapshot.hasPassword
             ? "Password set. You can now also sign in with email and password."
             : "Password updated.",
       });
