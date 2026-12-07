@@ -22,7 +22,13 @@ const DEMO_OPERATOR_PATHS = new Set([
 
 export function demoAllowsMutation(pathname: string): boolean {
   if (!isDemoMode()) return true;
-  if (pathname === "/api/auth/login" || pathname === "/api/auth/logout") return true;
+  if (
+    pathname.startsWith("/api/auth/") &&
+    pathname !== "/api/auth/me" &&
+    pathname !== "/api/auth/migrate-guest-drafts"
+  ) {
+    return true;
+  }
   if (DEMO_OPERATOR_PATHS.has(pathname)) return true;
   return DEMO_SAFE_POST_PATHS.has(pathname);
 }

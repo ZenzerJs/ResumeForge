@@ -18,6 +18,10 @@ export interface MockStore {
   jobApplication: any[];
   applicationEvent: any[];
   systemInfo: any[];
+  authUser: any[];
+  session: any[];
+  account: any[];
+  verification: any[];
   [key: string]: any[];
 }
 
@@ -40,6 +44,10 @@ export function createMockStore(): MockStore {
     jobApplication: [],
     applicationEvent: [],
     systemInfo: [],
+    authUser: [],
+    session: [],
+    account: [],
+    verification: [],
   };
 }
 
@@ -77,6 +85,15 @@ export function resetMockStore() {
   globalForMock.__resumeForgeMockStore = createMockStore();
 }
 
+function compareValuesForRange(itemVal: any, val: any): [any, any] {
+  if (itemVal instanceof Date || val instanceof Date) {
+    const a = itemVal instanceof Date ? itemVal.getTime() : new Date(itemVal).getTime();
+    const b = val instanceof Date ? val.getTime() : new Date(val).getTime();
+    return [a, b];
+  }
+  return [itemVal, val];
+}
+
 function matchCondition(itemVal: any, condVal: any): boolean {
   if (condVal === undefined) return true;
   if (condVal === null) {
@@ -84,13 +101,23 @@ function matchCondition(itemVal: any, condVal: any): boolean {
   }
   if (typeof condVal === "object" && !Array.isArray(condVal) && !(condVal instanceof Date)) {
     let hasKnownOp = false;
+    const insensitive = condVal.mode === "insensitive";
     for (const [op, val] of Object.entries(condVal)) {
+      if (op === "mode") continue;
       if (op === "equals") {
         hasKnownOp = true;
-        if (itemVal !== val) return false;
+        if (insensitive && typeof itemVal === "string" && typeof val === "string") {
+          if (itemVal.toLowerCase() !== val.toLowerCase()) return false;
+        } else if (itemVal !== val) {
+          return false;
+        }
       } else if (op === "not") {
         hasKnownOp = true;
-        if (itemVal === val) return false;
+        if (val && typeof val === "object" && !Array.isArray(val) && !(val instanceof Date)) {
+          if (matchCondition(itemVal, val)) return false;
+        } else if (itemVal === val) {
+          return false;
+        }
       } else if (op === "in") {
         hasKnownOp = true;
         if (!Array.isArray(val) || !val.includes(itemVal)) return false;
@@ -114,16 +141,20 @@ function matchCondition(itemVal: any, condVal: any): boolean {
         if (!itemStr.endsWith(searchStr)) return false;
       } else if (op === "gt") {
         hasKnownOp = true;
-        if (itemVal == null || !(itemVal > (val as any))) return false;
+        const [a, b] = compareValuesForRange(itemVal, val);
+        if (itemVal == null || !(a > b)) return false;
       } else if (op === "gte") {
         hasKnownOp = true;
-        if (itemVal == null || !(itemVal >= (val as any))) return false;
+        const [a, b] = compareValuesForRange(itemVal, val);
+        if (itemVal == null || !(a >= b)) return false;
       } else if (op === "lt") {
         hasKnownOp = true;
-        if (itemVal == null || !(itemVal < (val as any))) return false;
+        const [a, b] = compareValuesForRange(itemVal, val);
+        if (itemVal == null || !(a < b)) return false;
       } else if (op === "lte") {
         hasKnownOp = true;
-        if (itemVal == null || !(itemVal <= (val as any))) return false;
+        const [a, b] = compareValuesForRange(itemVal, val);
+        if (itemVal == null || !(a <= b)) return false;
       }
     }
     return hasKnownOp;
@@ -190,6 +221,13 @@ function matchesWhere(item: any, where?: any): boolean {
       if (relation?.none && children.some((child: any) => matchesWhere(child, relation.none))) return false;
       if (relation?.some && !children.some((child: any) => matchesWhere(child, relation.some))) return false;
       if (relation?.every && !children.every((child: any) => matchesWhere(child, relation.every))) return false;
+      continue;
+    }
+    if (key === "providerId_accountId" && cond && typeof cond === "object") {
+      const composite = cond as { providerId?: unknown; accountId?: unknown };
+      if (item.providerId !== composite.providerId || item.accountId !== composite.accountId) {
+        return false;
+      }
       continue;
     }
     if (!matchCondition(item[key], cond)) return false;
@@ -262,8 +300,26 @@ function resolveIncludes(table: string, item: any, include?: any) {
   if (include.user && item.userId) {
     result.user = activeStore.user.find((u) => u.id === item.userId) ?? null;
   }
+  if (include.authuser && item.userId) {
+    result.authuser = (activeStore.authUser || []).find((u) => u.id === item.userId) ?? null;
+  }
+  if (include.sessions && (table === "authUser" || table === "AuthUser")) {
+    result.sessions = (activeStore.session || []).filter((s) => s.userId === item.id);
+  }
+  if (include.accounts && (table === "authUser" || table === "AuthUser")) {
+    result.accounts = (activeStore.account || []).filter((a) => a.userId === item.id);
+  }
 
   return result;
+}
+
+const BETTER_AUTH_TABLES = new Set(["authUser", "session", "account", "verification"]);
+
+function cloneMockRow(tableKey: string, row: any) {
+  if (BETTER_AUTH_TABLES.has(tableKey)) {
+    return structuredClone(row);
+  }
+  return JSON.parse(JSON.stringify(row));
 }
 
 function normalizeTableName(name: string): string {
@@ -294,7 +350,7 @@ export function createModelMock(modelName: string) {
       const table = activeStore[tableKey] || [];
       const item = table.find((row) => matchesWhere(row, args?.where));
       if (!item) return null;
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(item)), args?.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
     },
 
     async findUniqueOrThrow(args: { where: any; select?: any; include?: any }) {
@@ -303,7 +359,7 @@ export function createModelMock(modelName: string) {
       if (!item) {
         throw new Error(`Record not found in ${modelName} with where: ${JSON.stringify(args?.where)}`);
       }
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(item)), args?.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
     },
 
     async findFirst(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
@@ -314,7 +370,7 @@ export function createModelMock(modelName: string) {
       }
       const item = filtered[0];
       if (!item) return null;
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(item)), args?.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
     },
 
     async findFirstOrThrow(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
@@ -327,7 +383,7 @@ export function createModelMock(modelName: string) {
       if (!item) {
         throw new Error(`Record not found in ${modelName} with where: ${JSON.stringify(args?.where)}`);
       }
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(item)), args?.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
     },
 
     async findMany(args?: { where?: any; select?: any; include?: any; orderBy?: any; skip?: number; take?: number }) {
@@ -344,7 +400,7 @@ export function createModelMock(modelName: string) {
       }
       const effectiveInclude = args?.include ?? args?.select;
       return filtered.map((row) =>
-        resolveIncludes(tableKey, JSON.parse(JSON.stringify(row)), effectiveInclude),
+        resolveIncludes(tableKey, cloneMockRow(tableKey, row), effectiveInclude),
       );
     },
 
@@ -364,6 +420,9 @@ export function createModelMock(modelName: string) {
       // Model-specific default fields
       if (tableKey === "user") {
         if (row.sessionVersion === undefined) row.sessionVersion = 0;
+      }
+      if (tableKey === "authUser") {
+        if (row.emailVerified === undefined) row.emailVerified = false;
       }
       if (tableKey === "resume") {
         if (row.isMaster === undefined) row.isMaster = false;
@@ -423,7 +482,7 @@ export function createModelMock(modelName: string) {
         }
       }
 
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(row)), args.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, row), args.include ?? args.select);
     },
 
     async createMany(args: { data: any[] }) {
@@ -479,7 +538,7 @@ export function createModelMock(modelName: string) {
         }
       }
 
-      return resolveIncludes(tableKey, JSON.parse(JSON.stringify(updated)), args.include);
+      return resolveIncludes(tableKey, cloneMockRow(tableKey, updated), args.include ?? args.select);
     },
 
     async updateMany(args: { where?: any; data: any }) {
@@ -508,9 +567,9 @@ export function createModelMock(modelName: string) {
           updatedAt: new Date(),
         };
         table[index] = updated;
-        return resolveIncludes(tableKey, JSON.parse(JSON.stringify(updated)), args.include);
+        return resolveIncludes(tableKey, cloneMockRow(tableKey, updated), args.include ?? args.select);
       } else {
-        return this.create({ data: args.create, include: args.include });
+        return this.create({ data: args.create, include: args.include ?? args.select });
       }
     },
 
@@ -518,10 +577,12 @@ export function createModelMock(modelName: string) {
       const table = activeStore[tableKey] || [];
       const index = table.findIndex((row) => matchesWhere(row, args.where));
       if (index === -1) {
-        throw new Error(`Record to delete not found in ${tableKey}`);
+        const err = new Error(`Record to delete not found in ${tableKey}`) as Error & { code?: string };
+        err.code = "P2025";
+        throw err;
       }
       const [removed] = table.splice(index, 1);
-      return JSON.parse(JSON.stringify(removed));
+      return cloneMockRow(tableKey, removed);
     },
 
     async deleteMany(args?: { where?: any }) {
