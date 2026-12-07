@@ -756,10 +756,22 @@ export function EditorWorkspace() {
   const isSavingShortcutRef = useRef<boolean>(false);
   const shortcutToastTimerRef = useRef<number | null>(null);
   const sourceRef = useRef<string>(source);
+  const shouldPersistLocalMaster =
+    !variantIdParam &&
+    (isDemoMode ||
+      !accountScope.userId ||
+      !docMetadata.id ||
+      docMetadata.type === "MASTER_RESUME" ||
+      docMetadata.type === "LOCAL_FALLBACK");
+  const shouldPersistLocalMasterRef = useRef<boolean>(shouldPersistLocalMaster);
 
   useEffect(() => {
     sourceRef.current = source;
   }, [source]);
+
+  useEffect(() => {
+    shouldPersistLocalMasterRef.current = shouldPersistLocalMaster;
+  }, [shouldPersistLocalMaster]);
 
   const handleShortcutSave = useCallback(async () => {
     const currentSource = sourceRef.current;
@@ -772,7 +784,7 @@ export function EditorWorkspace() {
       !isEditingVariant;
 
     if (typeof window !== "undefined") {
-      if (!isEditingVariant) {
+      if (shouldPersistLocalMasterRef.current) {
         localStorage.setItem(STORAGE_KEY, currentSource);
       }
       if (shortcutToastTimerRef.current !== null) {
@@ -839,7 +851,9 @@ export function EditorWorkspace() {
       if (persistTimer.current) clearTimeout(persistTimer.current);
       persistTimer.current = setTimeout(() => {
         persistTimer.current = null;
-        localStorage.setItem(STORAGE_KEY, newVal);
+        if (shouldPersistLocalMasterRef.current) {
+          localStorage.setItem(STORAGE_KEY, newVal);
+        }
       }, SOURCE_PERSIST_MS);
     },
     [accountScope.demoMode, accountScope.scopeResolved, accountScope.userId]

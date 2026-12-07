@@ -225,6 +225,8 @@ export function DiscoverFeed() {
   const [cityFilter, setCityFilter] = useState("ALL");
   const [hasEvidence, setHasEvidence] = useState(false);
   const [evidenceChecked, setEvidenceChecked] = useState(false);
+  const hasEvidenceRef = useRef(false);
+  const evidenceCheckedRef = useRef(false);
   const [skillsInitialized, setSkillsInitialized] = useState(false);
   const [clientSkills, setClientSkills] = useState<string[]>([]);
   const [radiusFilter, setRadiusFilter] = useState("100");
@@ -399,7 +401,10 @@ export function DiscoverFeed() {
     try {
       setIsLoading(true);
       const effectiveSort =
-        evidenceChecked && !hasEvidence && clientSkills.length === 0 && sortOrder === "blended"
+        evidenceCheckedRef.current &&
+        !hasEvidenceRef.current &&
+        clientSkills.length === 0 &&
+        sortOrder === "blended"
           ? "newest"
           : sortOrder;
       const params = new URLSearchParams({
@@ -436,6 +441,8 @@ export function DiscoverFeed() {
         });
         const dupCount = rawData.length - dedupedData.length;
         const apiHasEvidence = Boolean(json.hasEvidence);
+        hasEvidenceRef.current = apiHasEvidence;
+        evidenceCheckedRef.current = true;
         setHasEvidence(apiHasEvidence);
         setEvidenceChecked(true);
         if (!apiHasEvidence && clientSkills.length === 0 && sortOrder === "blended") {
@@ -488,9 +495,7 @@ export function DiscoverFeed() {
     sortOrder,
     canadianOnly,
     postedWithin,
-    evidenceChecked,
     skillsInitialized,
-    hasEvidence,
     clientSkills.length,
   ]);
 

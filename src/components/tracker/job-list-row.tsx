@@ -120,10 +120,10 @@ export function JobListRow({
             className="min-w-0 flex-1 rounded-[6px] text-left after:absolute after:inset-0 after:z-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             <span className="relative z-[1] block min-w-0">
-              <h3 className="text-body-dense font-semibold leading-snug text-foreground">
+              <span className="block text-body-dense font-semibold leading-snug text-foreground">
                 {job.roleTitle || "Untitled Role"}
-              </h3>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+              </span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                 <span>{job.company || "Unknown Company"}</span>
                 {location ? <span>· {location}</span> : null}
                 {disambiguator ? (
@@ -139,7 +139,7 @@ export function JobListRow({
                     · <Clock className="h-3 w-3 shrink-0" aria-hidden /> {datePosted}
                   </span>
                 ) : null}
-              </p>
+              </span>
             </span>
           </button>
 

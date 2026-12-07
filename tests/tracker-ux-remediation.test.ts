@@ -794,5 +794,16 @@ describe("Tracker UX Remediation & Deduplication", () => {
         "Tracker: 25 new (1175 already saved). Discover feed: 8 new of 95 from 3 sources.",
       );
     });
+
+    it("keeps list-view JobListRow button free of nested heading/paragraph tags and avoids discover double-fetch deps", () => {
+      const listRowSrc = readProjectFile("src/components/tracker/job-list-row.tsx");
+      const buttonBlock = listRowSrc.match(/data-testid=\{`job-select-btn-[\s\S]*?<\/button>/)?.[0] ?? "";
+      expect(buttonBlock).not.toContain("<h3");
+      expect(buttonBlock).not.toContain("<p");
+
+      const discoverSrc = readProjectFile("src/components/tracker/discover-feed.tsx");
+      expect(discoverSrc).toContain("evidenceCheckedRef.current");
+      expect(discoverSrc).not.toMatch(/skillsInitialized,\s*hasEvidence,/);
+    });
   });
 });

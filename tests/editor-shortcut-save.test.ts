@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { isSaveShortcutEvent, handleSaveShortcut } from "@/lib/editor/shortcut-handler";
 
 describe("Task 9.3 — Ctrl+S Save & Auto-Compile Protocol Unit Tests", () => {
@@ -83,5 +85,14 @@ describe("Task 9.3 — Ctrl+S Save & Auto-Compile Protocol Unit Tests", () => {
 
     expect(result).toBe(true);
     expect(draftSaved).toBe(true);
+  });
+
+  it("8. Guards STORAGE_KEY persistence behind shouldPersistLocalMasterRef for variant/non-master isolation", () => {
+    const editorSrc = fs.readFileSync(
+      path.resolve("src/components/editor/editor-workspace.tsx"),
+      "utf8"
+    );
+    expect(editorSrc).toContain("shouldPersistLocalMasterRef");
+    expect(editorSrc).not.toMatch(/persistTimer\.current\s*=\s*setTimeout\(\(\)\s*=>\s*\{\s*persistTimer\.current\s*=\s*null;\s*localStorage\.setItem\(STORAGE_KEY/);
   });
 });
