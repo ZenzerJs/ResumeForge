@@ -194,8 +194,34 @@ export function isMutationMethod(method: string): boolean {
   return ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
 }
 
+export function isTrustedForwardingProxy(): boolean {
+  if (process.env.VERCEL === "1") return true;
+  const raw = process.env.TRUST_PROXY?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+export function getTrustedRequestOrigin(request: Request): string {
+  const trustedProxy = isTrustedForwardingProxy();
+  const forwardedHost = trustedProxy
+    ? (request.headers.get("x-forwarded-host") || "").split(",")[0].trim()
+    : "";
+  const host = forwardedHost || (request.headers.get("host") || "").split(",")[0].trim();
+  if (host) {
+    const forwardedProto = trustedProxy
+      ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase()
+      : "";
+    const fallbackProto = new URL(request.url).protocol.replace(":", "");
+    const proto =
+      forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : fallbackProto;
+    return `${proto}://${host}`;
+  }
+  return new URL(request.url).origin;
+}
+
 function headerHost(request: Request): string | null {
-  const fwd = (request.headers.get("x-forwarded-host") || "").split(",")[0].trim().toLowerCase();
+  const fwd = isTrustedForwardingProxy()
+    ? (request.headers.get("x-forwarded-host") || "").split(",")[0].trim().toLowerCase()
+    : "";
   if (fwd) return fwd;
   const host = (request.headers.get("host") || "").split(",")[0].trim().toLowerCase();
   if (host) return host;
@@ -228,7 +254,9 @@ export function originAllowed(request: Request): boolean {
   const target = httpUrl(origin ?? referer ?? "");
   if (!target) return false;
 
-  const forwardedProto = (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim();
+  const forwardedProto = isTrustedForwardingProxy()
+    ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim()
+    : "";
   const protocol = forwardedProto ? `${forwardedProto}:` : new URL(request.url).protocol;
   const expected = httpUrl(`${protocol}//${expectedHost}`);
   if (!expected || target.protocol !== expected.protocol) return false;

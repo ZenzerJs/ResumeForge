@@ -53,7 +53,10 @@ export async function getRequestUserId(request: Request): Promise<string | null>
   }
 
   try {
-    const { auth } = await import("@/lib/auth/better-auth");
+    const { auth, hasConfiguredBetterAuthSecret } = await import("@/lib/auth/better-auth");
+    if (process.env.NODE_ENV === "production" && !hasConfiguredBetterAuthSecret()) {
+      return null;
+    }
     const betterSession = await auth.api.getSession({
       headers: request.headers,
       query: { disableCookieCache: true },

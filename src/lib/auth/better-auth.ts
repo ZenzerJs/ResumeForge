@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
@@ -10,6 +11,13 @@ import {
   syncPasswordChangeToLegacyUser,
 } from "@/lib/auth/user-sync";
 
+export function hasConfiguredBetterAuthSecret(): boolean {
+  const explicit = process.env.BETTER_AUTH_SECRET?.trim();
+  if (explicit && explicit.length >= 8) return true;
+  const legacy = process.env.APP_ACCESS_SECRET?.trim();
+  return Boolean(legacy && legacy.length >= 8);
+}
+
 function resolveBetterAuthSecret(): string {
   const explicit = process.env.BETTER_AUTH_SECRET?.trim();
   if (explicit && explicit.length >= 8) return explicit;
@@ -18,8 +26,8 @@ function resolveBetterAuthSecret(): string {
   if (process.env.NODE_ENV !== "production") {
     return "resumeforge-dev-better-auth-secret-change-me";
   }
-  // Allow Next.js static analysis / build step when env is injected at runtime.
-  return "resumeforge-build-placeholder-secret-requires-env";
+  // Ephemeral fallback strictly for build-time static analysis; runtime routes fail closed via hasConfiguredBetterAuthSecret().
+  return crypto.randomBytes(32).toString("hex");
 }
 
 function resolveBetterAuthBaseUrl(): string | undefined {
@@ -85,6 +93,7 @@ export const auth = betterAuth({
   },
   emailAndPassword: {
     enabled: true,
+    disableSignUp: true,
     minPasswordLength: 8,
     maxPasswordLength: 200,
     requireEmailVerification: false,
@@ -145,6 +154,10 @@ export const auth = betterAuth({
             select: { id: true },
           });
           if (existingLegacy) {
+            // Never bind an unverified account-creation or unverified OAuth profile to a pre-existing legacy User.
+            if (user.emailVerified !== true) {
+              return false;
+            }
             return {
               data: {
                 ...user,
@@ -166,6 +179,19 @@ export const auth = betterAuth({
             email: user.email,
             name: user.name,
           });
+        },
+      },
+    },
+    account: {
+      update: {
+        after: async (account) => {
+          if (
+            account.providerId === "credential" &&
+            typeof account.password === "string" &&
+            account.password.startsWith("scrypt:")
+          ) {
+            await syncPasswordChangeToLegacyUser(account.userId, account.password);
+          }
         },
       },
     },

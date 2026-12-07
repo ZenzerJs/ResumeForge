@@ -89,10 +89,23 @@ export function resolvePostLoginRedirect(
     decoded = rawTarget;
   }
 
-  if (decoded.startsWith("/") && !decoded.startsWith("//") && !decoded.startsWith("/\\")) {
-    return decoded;
+  if (
+    /[\u0000-\u001f\u007f]/.test(decoded) ||
+    !decoded.startsWith("/") ||
+    decoded.startsWith("//") ||
+    decoded.startsWith("/\\")
+  ) {
+    return "/";
   }
-  return "/";
+  try {
+    const parsed = new URL(decoded, "https://resumeforge.invalid");
+    if (parsed.origin !== "https://resumeforge.invalid") {
+      return "/";
+    }
+  } catch {
+    return "/";
+  }
+  return decoded;
 }
 
 export function LoginForm({ initialMode, redirectTo, className = "" }: LoginFormProps) {
@@ -252,6 +265,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
         const { error: magicError } = await authClient.signIn.magicLink({
           email: activeEmail,
           callbackURL: target,
+          errorCallbackURL: "/login",
         });
         if (magicError) {
           setError(magicError.message || "Unable to send sign-in link.");

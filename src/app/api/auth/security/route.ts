@@ -234,37 +234,52 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const snapshot = await loadSecuritySnapshot(gated);
-    if (!snapshot) {
-      return NextResponse.json({ success: false, error: "Account not found" }, { status: 404 });
-    }
+    const outcome = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: gated },
+        select: { id: true, passwordHash: true },
+      });
+      if (!user) return { status: 404 as const, error: "Account not found" };
 
-    const target = snapshot.connectedProviders.find(
-      (acc) => acc.providerId === parsed.data.providerId
-    );
-    if (!target) {
-      return NextResponse.json(
-        { success: false, error: "That provider is not connected to your account." },
-        { status: 404 }
+      const accounts = await tx.account.findMany({
+        where: { userId: user.id },
+        select: { id: true, providerId: true, password: true },
+      });
+      const credentialAccount = accounts.find((acc) => acc.providerId === "credential");
+      const hasPassword = Boolean(
+        credentialAccount?.password?.startsWith("scrypt:") ||
+          user.passwordHash.startsWith("scrypt:")
       );
-    }
-
-    if (!snapshot.hasPassword && snapshot.connectedProviders.length <= 1) {
-      return NextResponse.json(
-        {
-          success: false,
+      const oauthAccounts = accounts.filter((acc) => acc.providerId !== "credential");
+      const target = oauthAccounts.find((acc) => acc.providerId === parsed.data.providerId);
+      if (!target) {
+        return {
+          status: 404 as const,
+          error: "That provider is not connected to your account.",
+        };
+      }
+      if (!hasPassword && oauthAccounts.length <= 1) {
+        return {
+          status: 400 as const,
           error: "Set a password or link another provider before disconnecting your only sign-in method.",
+        };
+      }
+
+      await tx.account.deleteMany({
+        where: {
+          userId: user.id,
+          providerId: parsed.data.providerId,
         },
-        { status: 400 }
+      });
+      return { status: 200 as const };
+    });
+
+    if (outcome.status !== 200) {
+      return NextResponse.json(
+        { success: false, error: outcome.error },
+        { status: outcome.status }
       );
     }
-
-    await prisma.account.deleteMany({
-      where: {
-        userId: snapshot.user.id,
-        providerId: parsed.data.providerId,
-      },
-    });
 
     return NextResponse.json({
       success: true,

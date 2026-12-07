@@ -100,15 +100,46 @@ describe("session helpers", () => {
     }
   );
 
-  it("validates HTTPS origins behind a TLS-terminating proxy", () => {
-    expect(originAllowed(new Request("http://internal:3000/api/auth/login", {
-      method: "POST",
-      headers: {
-        origin: "https://resumeforge.example",
-        "x-forwarded-host": "resumeforge.example",
-        "x-forwarded-proto": "https",
-      },
-    }))).toBe(true);
+  it("validates HTTPS origins behind a trusted forwarding proxy and ignores spoofed forwarded headers otherwise", () => {
+    const prevTrust = process.env.TRUST_PROXY;
+    const prevVercel = process.env.VERCEL;
+    delete process.env.TRUST_PROXY;
+    delete process.env.VERCEL;
+
+    try {
+      expect(
+        originAllowed(
+          new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+            method: "POST",
+            headers: {
+              host: "127.0.0.1:3000",
+              origin: "https://evil.example",
+              "x-forwarded-host": "evil.example",
+              "x-forwarded-proto": "https",
+            },
+          })
+        )
+      ).toBe(false);
+
+      process.env.TRUST_PROXY = "true";
+      expect(
+        originAllowed(
+          new Request("http://internal:3000/api/auth/login", {
+            method: "POST",
+            headers: {
+              origin: "https://resumeforge.example",
+              "x-forwarded-host": "resumeforge.example",
+              "x-forwarded-proto": "https",
+            },
+          })
+        )
+      ).toBe(true);
+    } finally {
+      if (prevTrust === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrust;
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
   });
 
   it("validates Referer when Origin is absent and permits non-browser requests", () => {

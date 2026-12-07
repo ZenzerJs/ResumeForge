@@ -69,6 +69,12 @@ describe("Sign In & Landing Page Polish Unit Tests", () => {
       expect(resolvePostLoginRedirect(params)).toBe("/");
     });
 
+    it("rejects encoded ASCII control characters in redirect paths (/%09/evil.com)", () => {
+      expect(resolvePostLoginRedirect(new URLSearchParams("next=/%09/evil.com"))).toBe("/");
+      expect(resolvePostLoginRedirect(new URLSearchParams("next=/%0a/evil.com"))).toBe("/");
+      expect(resolvePostLoginRedirect(new URLSearchParams("next=/%0d/evil.com"))).toBe("/");
+    });
+
     it("falls back to redirectTo prop when query param is empty", () => {
       const params = new URLSearchParams("");
       expect(resolvePostLoginRedirect(params, "/settings")).toBe("/settings");

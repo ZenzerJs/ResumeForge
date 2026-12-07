@@ -25,8 +25,9 @@ import { demoAllowsMutation } from "@/lib/demo-mode";
 import { resetRateLimitsForTests } from "@/lib/security/rate-limit";
 import { middleware } from "@/middleware";
 import { getRequestUserId } from "@/lib/security/auth-request";
-import { auth } from "@/lib/auth/better-auth";
+import { auth, hasConfiguredBetterAuthSecret } from "@/lib/auth/better-auth";
 import { GET as betterAuthGET, POST as betterAuthPOST } from "@/app/api/auth/[...all]/route";
+import { POST as loginPOST } from "@/app/api/auth/login/route";
 import { mapAuthErrorCode } from "@/components/auth/login-form";
 import {
   getConfiguredSocialProviders,
@@ -526,7 +527,11 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
 
       const demoCallback = await betterAuthGET(
         new Request("http://localhost:3000/api/auth/callback/google?code=123", {
-          headers: { host: "127.0.0.1:3000" },
+          headers: {
+            host: "127.0.0.1:3000",
+            "x-forwarded-host": "evil.example",
+            "x-forwarded-proto": "https",
+          },
         })
       );
       expect(demoCallback.status).toBe(307);
@@ -534,12 +539,106 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
         "http://127.0.0.1:3000/login?error=demo_disabled"
       );
 
+      // B2: DEMO_MODE=true login must not create Better Auth Session rows in Postgres
+      const { user: demoLoginUser } = await createTestUser("demo-no-ba@example.com");
+      const demoLoginRes = await loginPOST(
+        new Request("http://127.0.0.1:3000/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            identifier: demoLoginUser.email,
+            password: "test-password-ok",
+          }),
+        })
+      );
+      expect(demoLoginRes.status).toBe(200);
+      expect(await prisma.session.findMany({ where: { userId: demoLoginUser.id } })).toHaveLength(
+        0
+      );
+
       expect(mapAuthErrorCode("INVALID_TOKEN")).toContain("expired or is invalid");
       expect(mapAuthErrorCode("invalid_token")).toContain("expired or is invalid");
       expect(mapAuthErrorCode("OAuthAccountNotLinked")).toContain("already registered");
     });
 
-    it("rate limits /api/auth/forgot-password", async () => {
+    it("blocks unverified legacy hijack, native sign-up/change-password, missing prod secrets, and isolates auth rate limits", async () => {
+      // F1 & F7: native POST /api/auth/sign-up/email and /change-password return 405
+      const nativeSignup = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/sign-up/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: "victim@example.com",
+            password: "Password123!",
+            name: "Attacker",
+          }),
+        })
+      );
+      expect(nativeSignup.status).toBe(405);
+
+      const nativeChangePw = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ currentPassword: "a", newPassword: "Password123!" }),
+        })
+      );
+      expect(nativeChangePw.status).toBe(405);
+
+      // F1 hook guard: unverified AuthUser creation matching a pre-existing legacy User must not hijack it
+      const { user: legacyVictim } = await createTestUser("legacy-victim@example.com");
+      const ctx = await auth.$context;
+      const createdHijack = await ctx.internalAdapter.createUser(
+        {
+          email: legacyVictim.email,
+          name: "Attacker",
+          emailVerified: false,
+        },
+        undefined as never
+      );
+      expect(createdHijack).toBeNull();
+      expect(
+        await prisma.authUser.findUnique({ where: { email: legacyVictim.email } })
+      ).toBeNull();
+
+      // F2: fail closed in production when secrets are missing/too short
+      const mutableEnv = process.env as {
+        NODE_ENV?: string;
+        BETTER_AUTH_SECRET?: string;
+        APP_ACCESS_SECRET?: string;
+      };
+      delete mutableEnv.BETTER_AUTH_SECRET;
+      delete mutableEnv.APP_ACCESS_SECRET;
+      expect(hasConfiguredBetterAuthSecret()).toBe(false);
+
+      mutableEnv.NODE_ENV = "production";
+      const failClosedAll = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/magic-link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "a@example.com" }),
+        })
+      );
+      expect(failClosedAll.status).toBe(503);
+
+      const failClosedForgot = await forgotPasswordPOST(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "a@example.com" }),
+        })
+      );
+      expect(failClosedForgot.status).toBe(503);
+
+      const failClosedCookie = await getRequestUserId(
+        new Request("http://127.0.0.1:3000/api/resumes", {
+          headers: { cookie: "better-auth.session_token=forged-token" },
+        })
+      );
+      expect(failClosedCookie).toBeNull();
+    });
+
+    it("rate limits /api/auth/forgot-password, /security, and /sign-in/social independently of /login", async () => {
       for (let i = 0; i < 100; i++) {
         const res = await middleware(
           new NextRequest("http://localhost:3000/api/auth/forgot-password", {
@@ -554,6 +653,34 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
         })
       );
       expect(blocked.status).toBe(429);
+
+      // Separate bucket per endpoint: /api/auth/login must NOT be starved by /forgot-password
+      const loginStillAllowed = await middleware(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+        })
+      );
+      expect(loginStillAllowed.status).toBe(200);
+
+      // New rate-limited auth paths also enforce 429
+      for (const pathName of ["/api/auth/security", "/api/auth/sign-in/social"]) {
+        for (let i = 0; i < 100; i++) {
+          expect(
+            (
+              await middleware(
+                new NextRequest(`http://localhost:3000${pathName}`, { method: "POST" })
+              )
+            ).status
+          ).toBe(200);
+        }
+        expect(
+          (
+            await middleware(
+              new NextRequest(`http://localhost:3000${pathName}`, { method: "POST" })
+            )
+          ).status
+        ).toBe(429);
+      }
     });
   });
 

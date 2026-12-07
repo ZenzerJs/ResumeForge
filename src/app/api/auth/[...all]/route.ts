@@ -1,53 +1,64 @@
 import { toNextJsHandler } from "better-auth/next-js";
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth/better-auth";
+import { auth, hasConfiguredBetterAuthSecret } from "@/lib/auth/better-auth";
 import { isDemoMode } from "@/lib/demo-mode";
+import { getTrustedRequestOrigin } from "@/lib/security/session";
 
 const handler = toNextJsHandler(auth);
 
-function resolveCallbackOrigin(request: Request): string {
-  const forwardedHost = (request.headers.get("x-forwarded-host") || "")
-    .split(",")[0]
-    .trim();
-  const host = forwardedHost || (request.headers.get("host") || "").split(",")[0].trim();
-  if (host) {
-    const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
-      .split(",")[0]
-      .trim()
-      .toLowerCase();
-    const fallbackProto = new URL(request.url).protocol.replace(":", "");
-    const proto = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : fallbackProto;
-    return `${proto}://${host}`;
+function secretMissingResponse(): NextResponse | null {
+  if (process.env.NODE_ENV === "production" && !hasConfiguredBetterAuthSecret()) {
+    return NextResponse.json(
+      { success: false, error: "Server authentication secret is not configured." },
+      { status: 503 }
+    );
   }
-  return new URL(request.url).origin;
+  return null;
 }
 
 export async function GET(request: Request) {
+  const missing = secretMissingResponse();
+  if (missing) return missing;
+
   if (isDemoMode()) {
     const pathname = new URL(request.url).pathname;
     if (
       pathname.startsWith("/api/auth/callback/") ||
       pathname === "/api/auth/magic-link/verify"
     ) {
-      return NextResponse.redirect(`${resolveCallbackOrigin(request)}/login?error=demo_disabled`);
+      return NextResponse.redirect(`${getTrustedRequestOrigin(request)}/login?error=demo_disabled`);
     }
   }
   return handler.GET(request);
 }
 
 export async function POST(request: Request) {
-  if (isDemoMode()) {
-    const pathname = new URL(request.url).pathname;
-    if (pathname !== "/api/auth/sign-out") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Authentication mutations are disabled in the public demo.",
-          code: "DEMO_SIGNUP_DISABLED",
-        },
-        { status: 403 }
-      );
-    }
+  const missing = secretMissingResponse();
+  if (missing) return missing;
+
+  const pathname = new URL(request.url).pathname;
+  if (pathname === "/api/auth/sign-up/email") {
+    return NextResponse.json(
+      { success: false, error: "Use /api/auth/signup to create an account." },
+      { status: 405 }
+    );
+  }
+  if (pathname === "/api/auth/change-password") {
+    return NextResponse.json(
+      { success: false, error: "Use /api/auth/security to update your password." },
+      { status: 405 }
+    );
+  }
+
+  if (isDemoMode() && pathname !== "/api/auth/sign-out") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Authentication mutations are disabled in the public demo.",
+        code: "DEMO_SIGNUP_DISABLED",
+      },
+      { status: 403 }
+    );
   }
   return handler.POST(request);
 }

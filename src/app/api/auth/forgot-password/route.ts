@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { auth } from "@/lib/auth/better-auth";
+import { auth, hasConfiguredBetterAuthSecret } from "@/lib/auth/better-auth";
 import { ensureAuthUserForLegacyUser } from "@/lib/auth/user-sync";
 import { isDemoMode } from "@/lib/demo-mode";
 import { isAuthEmailAvailable } from "@/lib/email/send-auth-email";
 import { normalizeEmail } from "@/lib/security/passwords";
+import { getTrustedRequestOrigin } from "@/lib/security/session";
 
 const ForgotPasswordSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address.").max(200),
@@ -18,23 +19,19 @@ function resolveResetRedirectOrigin(request: Request): string {
     try {
       return new URL(configured).origin;
     } catch {
-      // Fall back to request headers
+      // Fall back to trusted request origin
     }
   }
-  const forwardedHost = (request.headers.get("x-forwarded-host") || "")
-    .split(",")[0]
-    .trim();
-  const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
-    .split(",")[0]
-    .trim();
-  if (forwardedHost) {
-    const proto = forwardedProto === "https" ? "https" : "http";
-    return `${proto}://${forwardedHost}`;
-  }
-  return new URL(request.url).origin;
+  return getTrustedRequestOrigin(request);
 }
 
 export async function POST(request: Request) {
+  if (process.env.NODE_ENV === "production" && !hasConfiguredBetterAuthSecret()) {
+    return NextResponse.json(
+      { success: false, error: "Server authentication secret is not configured." },
+      { status: 503 }
+    );
+  }
   if (isDemoMode()) {
     return NextResponse.json(
       {

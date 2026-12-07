@@ -10,6 +10,7 @@ import {
   getAppAccessSecret,
 } from "@/lib/security/session";
 import { attachBetterAuthSession } from "@/lib/auth/session-bridge";
+import { isDemoMode } from "@/lib/demo-mode";
 
 const LoginSchema = z.object({
   email: z.string().min(1).max(200).optional(),
@@ -73,7 +74,9 @@ export async function POST(request: Request) {
       data: { id: user.id, email: user.email, username: user.username },
     });
     response.headers.set("Set-Cookie", buildSessionCookie(token, secure));
-    await attachBetterAuthSession(request, response, user, parsed.data.password);
+    if (!isDemoMode()) {
+      await attachBetterAuthSession(request, response, user, parsed.data.password);
+    }
     return response;
   } catch (err) {
     const isDbError = err instanceof Error && (err.message.includes("Can't reach database") || err.message.includes("PrismaClient"));

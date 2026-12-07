@@ -37,8 +37,10 @@ const RATE_LIMITED_AUTH_PATHS = new Set([
   "/api/auth/reset-password",
   "/api/auth/sign-in/magic-link",
   "/api/auth/sign-in/email",
+  "/api/auth/sign-in/social",
   "/api/auth/sign-up/email",
   "/api/auth/send-verification-email",
+  "/api/auth/security",
 ]);
 
 function isFetchFulltextPath(pathname: string): boolean {
@@ -70,7 +72,7 @@ export async function middleware(request: NextRequest) {
           : 10;
       if (
         RATE_LIMITED_AUTH_PATHS.has(pathname) &&
-        !rateLimit(clientKey(request, "auth"), authLimit, 60_000)
+        !rateLimit(`${clientKey(request, "auth")}:${pathname}`, authLimit, 60_000)
       ) {
         return NextResponse.json({ success: false, error: "Too many sign-in attempts" }, { status: 429 });
       }
