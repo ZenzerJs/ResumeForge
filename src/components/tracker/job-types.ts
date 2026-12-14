@@ -20,6 +20,8 @@ export interface JobCoverLetter {
 
 export interface JobItem {
   id: string;
+  userId?: string | null;
+  applicationUpdatedAt?: string | null;
   company?: string | null;
   roleTitle?: string | null;
   rawDescription?: string;

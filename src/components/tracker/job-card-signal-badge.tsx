@@ -22,6 +22,7 @@ interface JobCardSignalBadgeProps {
   scoreResult?: MatchScoreResult | null;
   compatibility?: CompatibilityResult | null;
   compositeScore?: number;
+  blended?: boolean;
   fundingBadge?: string | null;
   h1bBadge?: string | null;
   companyName?: string;
@@ -33,6 +34,7 @@ export function JobCardSignalBadge({
   scoreResult,
   compatibility,
   compositeScore: directScore,
+  blended,
   fundingBadge,
   h1bBadge,
   companyName,
@@ -196,7 +198,12 @@ export function JobCardSignalBadge({
             </span>
           </div>
 
-          {effectiveScoreResult ? (
+          {blended ? (
+            <p className="text-sm leading-relaxed text-text-secondary">
+              Qualifications contribute 55%, recency 20%, location 15% and salary 10%.
+              Select the score dial for the breakdown.
+            </p>
+          ) : effectiveScoreResult ? (
             <div className="space-y-3">
               {/* Component breakdown meters */}
               <div className="space-y-2 rounded-lg bg-inset border border-hairline p-3">
