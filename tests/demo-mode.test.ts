@@ -1,3 +1,4 @@
+import { bindWorkspace } from "@/lib/workspace-storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoAllowsMutation } from "@/lib/demo-mode";
 import { resolveProviderCredentials } from "@/lib/ai/providers/credentials";
@@ -89,34 +90,35 @@ describe("bounded demo mode", () => {
       setItem: (key: string, value: string) => values.set(key, value),
       removeItem: (key: string) => values.delete(key),
     };
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("window", { localStorage: storage });
+    bindWorkspace("demo");
     vi.stubGlobal("localStorage", storage);
 
     initializeDemoSamples();
-    const sampleSource = values.get("resumeforge_typst_source");
-    const sampleEvidence = JSON.parse(values.get("resumeforge_guest_evidence") || "[]");
+    const sampleSource = values.get("rf:v2:demo:resumeforge_typst_source");
+    const sampleEvidence = JSON.parse(values.get("rf:v2:demo:resumeforge_guest_evidence") || "[]");
     expect(sampleSource).toContain("Synthetic sample");
     expect(sampleEvidence[0].id).toBe("demo-sample-evidence-project");
-    expect(values.has("resumeforge_demo_master_facts")).toBe(true);
+    expect(values.has("rf:v2:demo:resumeforge_demo_master_facts")).toBe(true);
 
     clearDemoSamplesForPersonalResume(`${sampleSource}\n// @resumeforge-patched: true`);
-    expect(JSON.parse(values.get("resumeforge_guest_evidence") || "[]")[0].id).toBe("demo-sample-evidence-project");
-    expect(values.has("resumeforge_demo_master_facts")).toBe(true);
+    expect(JSON.parse(values.get("rf:v2:demo:resumeforge_guest_evidence") || "[]")[0].id).toBe("demo-sample-evidence-project");
+    expect(values.has("rf:v2:demo:resumeforge_demo_master_facts")).toBe(true);
 
     sampleEvidence[0].bullets[0].verified = false;
-    values.set("resumeforge_guest_evidence", JSON.stringify(sampleEvidence));
+    values.set("rf:v2:demo:resumeforge_guest_evidence", JSON.stringify(sampleEvidence));
     expect(getDemoContextFromBrowser()?.evidenceItems).toHaveLength(1);
     expect(getDemoContextFromBrowser()?.evidenceItems[0].bullets).toHaveLength(0);
 
     clearDemoSamplesForPersonalResume("= My Personal Resume\n");
-    expect(values.get("resumeforge_guest_evidence")).toBe("[]");
-    expect(values.has("resumeforge_demo_master_facts")).toBe(false);
-    expect(JSON.parse(values.get("resumeforge_guest_jobs") || "[]")).toEqual([]);
+    expect(values.get("rf:v2:demo:resumeforge_guest_evidence")).toBe("[]");
+    expect(values.has("rf:v2:demo:resumeforge_demo_master_facts")).toBe(false);
+    expect(JSON.parse(values.get("rf:v2:demo:resumeforge_guest_jobs") || "[]")).toEqual([]);
 
-    values.set("resumeforge_typst_source", "existing local draft");
-    values.set("resumeforge_guest_evidence", JSON.stringify([{ id: "personal", status: "verified" }]));
+    values.set("rf:v2:demo:resumeforge_typst_source", "existing local draft");
+    values.set("rf:v2:demo:resumeforge_guest_evidence", JSON.stringify([{ id: "personal", status: "verified" }]));
     initializeDemoSamples();
-    expect(values.get("resumeforge_typst_source")).toBe("existing local draft");
-    expect(JSON.parse(values.get("resumeforge_guest_evidence") || "[]")[0].id).toBe("personal");
+    expect(values.get("rf:v2:demo:resumeforge_typst_source")).toBe("existing local draft");
+    expect(JSON.parse(values.get("rf:v2:demo:resumeforge_guest_evidence") || "[]")[0].id).toBe("personal");
   });
 });

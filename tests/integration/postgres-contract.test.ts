@@ -11,7 +11,7 @@ import { backfillIngestedJobs } from "@/lib/connectors/backfill-ingested";
 import { ParsedIngestedRequirementsSchema } from "@/lib/jd-parser/types";
 import { createCoverLetter } from "@/lib/db/cover-letters";
 import { NextRequest } from "next/server";
-import { createTestUser, authedRequest } from "../helpers/auth";
+import { createTestUser, authedRequest, authedNextRequest } from "../helpers/auth";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createPatchCitations, readPatchCitations } from "@/lib/ai/patch-citations";
@@ -452,6 +452,32 @@ describe("real PostgreSQL contracts", () => {
     const additionalBullets = await Promise.all(additionalEvidence.map((item, index) => prisma.bullet.create({
       data: { evidenceId: item.id, text: `Old diagnostic ${index + 2}`, verified: true },
     })));
+    // RF-33-2: both IDs exist and belong to the same owner. The pairing must still match.
+    const batchScope = { userId: owner.id, masterResumeId: master.id, jobId: job.id };
+    const batchCount = () => prisma.patchProposalBatch.count({ where: batchScope });
+    const countBefore = await batchCount();
+    const paired = { ...proposal, evidenceIds: [], citations: [{ evidenceId: evidence.id, bulletId: evidence.bullets[0].id }] };
+    await expect(createProposalBatch({
+      ...batchScope, gaps: [],
+      proposals: [{ ...paired, citations: [{ evidenceId: additionalEvidence[0].id, bulletId: evidence.bullets[0].id }] }],
+    })).rejects.toMatchObject({ category: "evidence_unavailable" });
+    await expect(createProposalBatch({
+      ...batchScope, gaps: [], proposals: [{ ...paired, after: "- Cut API latency by 35%." }],
+    })).rejects.toMatchObject({ category: "evidence_unavailable" });
+    expect(await batchCount()).toBe(countBefore);
+    const preview = await createProposalBatch({ ...batchScope, gaps: [], proposals: [paired] });
+    expect(preview.verified[0].claimReview?.kind).toBe("quote");
+    const id = preview.batch.batchId;
+    const stored = await prisma.patchProposalBatch.findUniqueOrThrow({ where: { id } });
+    expect(JSON.stringify(stored.proposals)).not.toContain("claimReview");
+    await prisma.evidenceItem.update({ where: { id: evidence.id }, data: { status: "archived" } });
+    await expect(applyProposalBatch({
+      userId: owner.id, batchId: id, revisionToken: preview.batch.revisionToken,
+      acceptedPatchIds: [preview.verified[0].id], acknowledgedSkills: [], variantTitle: "Archived source",
+    })).rejects.toMatchObject({ category: "evidence_unavailable" });
+    expect(await prisma.resumeVariant.count({ where: { masterResumeId: master.id, variantTitle: "Archived source" } })).toBe(0);
+    expect(await prisma.patchProposalBatch.findUnique({ where: { id } })).toMatchObject({ status: "OPEN", consumedAt: null });
+    await prisma.evidenceItem.update({ where: { id: evidence.id }, data: { status: "verified" } });
     const diagnosticBase = `// RF_BULLET:${evidence.bullets[0].id}\n- Old diagnostic one\n// RF_BULLET:${additionalBullets[0].id}\n- Old diagnostic two\n// RF_BULLET:${additionalBullets[1].id}\n- Old diagnostic three`;
     await prisma.resume.update({ where: { id: master.id }, data: { typstSource: diagnosticBase } });
     const diagnostic = await createDiagnosticProposalBatch({
@@ -661,15 +687,27 @@ describe("real PostgreSQL contracts", () => {
       ).rejects.toThrow();
     }
 
-    const beforeFeedRes = await connectorsJobsGET(
-      new NextRequest(`http://localhost:3000/api/connectors/jobs?q=${encodeURIComponent(suffix)}&city=toronto`)
-    );
+    // Guests have no personal scores. Compare actual scores for the same verified viewer.
+    const viewer = await createTestUser();
+    userIds.push(viewer.user.id);
+    await prisma.evidenceItem.create({
+      data: {
+        userId: viewer.user.id, title: "API project", type: "project", status: "verified",
+        verifiedSummary: "Used TypeScript and Docker", tags: JSON.stringify(["TypeScript", "Docker"]),
+      },
+    });
+    const scoredFeed = () => connectorsJobsGET(authedNextRequest(
+      `http://localhost:3000/api/connectors/jobs?q=${encodeURIComponent(suffix)}&city=toronto`,
+      { method: "GET" }, viewer.cookie,
+    ));
+    const beforeFeedRes = await scoredFeed();
     expect(beforeFeedRes.status).toBe(200);
     const beforeFeed = await beforeFeedRes.json();
     const beforeLegacy = beforeFeed.data.find((j: { id: string }) => j.id === legacyRow.id);
     const beforePre = beforeFeed.data.find((j: { id: string }) => j.id === preEnriched.id);
     expect(beforeLegacy).toBeDefined();
     expect(beforePre).toBeDefined();
+    expect(beforeLegacy.blendedScore).toEqual(expect.any(Number));
     expect(beforeLegacy.blendedScore).toBe(beforePre.blendedScore);
 
     const drySummary = await backfillIngestedJobs({ prisma, dryRun: true, batchSize: 50 });
@@ -688,9 +726,7 @@ describe("real PostgreSQL contracts", () => {
     expect(refreshedLegacy?.lng).toBe(enriched.lng);
     expect(ParsedIngestedRequirementsSchema.safeParse(refreshedLegacy?.parsedRequirements).success).toBe(true);
 
-    const afterFeedRes = await connectorsJobsGET(
-      new NextRequest(`http://localhost:3000/api/connectors/jobs?q=${encodeURIComponent(suffix)}&city=toronto`)
-    );
+    const afterFeedRes = await scoredFeed();
     expect(afterFeedRes.status).toBe(200);
     const afterFeed = await afterFeedRes.json();
     const afterLegacy = afterFeed.data.find((j: { id: string }) => j.id === legacyRow.id);

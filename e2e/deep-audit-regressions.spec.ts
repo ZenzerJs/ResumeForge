@@ -121,8 +121,8 @@ test.describe("Deep Audit Regression Suite", () => {
       await expect(page.getByTestId("document-type-badge")).toBeVisible({ timeout: 15000 });
 
       const draftState = await page.evaluate(() => ({
-        hasGuestDraft: localStorage.getItem("resumeforge_has_guest_draft"),
-        typstSource: localStorage.getItem("resumeforge_typst_source") || "",
+        hasGuestDraft: localStorage.getItem("rf:v2:guest:resumeforge_has_guest_draft"),
+        typstSource: localStorage.getItem("resumeforge_guest_source_v2") || "",
       }));
       expect(draftState.hasGuestDraft).toBe("true");
       expect(draftState.typstSource).toContain("Alex Rivera");

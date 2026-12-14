@@ -1,3 +1,4 @@
+import { approveReview, mockPatchReview } from "./fixtures/patch-review";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -266,6 +267,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
         await route.continue();
       });
 
+      await page.getByTestId("tailor-guide-toggle").click();
       await page.getByRole("button", { name: "Configure in Settings" }).first().click();
       const retryBtn = page.getByRole("button", { name: /Retry save & continue/i });
       await expect(retryBtn).toBeVisible({ timeout: 10000 });
@@ -279,9 +281,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
       await expect(page.getByTestId("jd-textarea")).toHaveValue(updatedDesc);
 
       // Detour to Evidence Bank via visible Tailor control and return
-      const libraryAction = page
-        .locator('[data-testid="tailor-readiness"] button:has-text("Open Evidence Bank"), button:has-text("Verify evidence")')
-        .first();
+      await page.getByTestId("tailor-guide-toggle").click();
+      const libraryAction = page.getByTestId("tailor-add-evidence");
       await expect(libraryAction).toBeVisible();
       await libraryAction.click();
       await expect(page).toHaveURL(new RegExp(`/library\\?.*jobId=${roleA.id}`));
@@ -291,9 +292,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
       await expect(page.getByTestId("active-job-header-banner")).toContainText("Principal Platform Engineer");
 
       // Detour to Editor via visible Tailor control and return
-      const editorAction = page
-        .locator('button:has-text("Save a master"), button:has-text("Save in Editor"), button:has-text("Open resume draft")')
-        .first();
+      await page.getByTestId("tailor-guide-toggle").click();
+      const editorAction = page.getByTestId("tailor-guide-resume");
       await expect(editorAction).toBeVisible();
       await editorAction.click();
       await expect(page).toHaveURL(new RegExp(`/editor\\?.*jobId=${roleA.id}`));
@@ -441,19 +441,23 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
       });
 
       await page.addInitScript(() => {
-        localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "synthetic-e2e-key" }));
+        localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "ollama", model: "llama3", verifiedProviders: { ollama: true } }));
       });
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(`/tailor?jobId=${job.id}`);
       await expect(page.getByTestId("generate-patches-btn")).toBeVisible({ timeout: 15000 });
+      await mockPatchReview(page);
       await page.getByTestId("generate-patches-btn").click();
+      await approveReview(page);
       await page.getByTestId("tailor-tab-3-pane").click();
 
       // Inspect source citation details before accepting
       await expect.poll(() => verifiedPatchId, { timeout: 15000 }).not.toBe("");
       const patchCard = page.getByTestId(`patch-card-${verifiedPatchId}`);
       await expect(patchCard).toBeVisible({ timeout: 15000 });
-      await expect(patchCard).toContainText("evidence match");
+      const claimReview = patchCard.getByTestId(`claim-review-${verifiedPatchId}`);
+      await expect(claimReview).toContainText("Quoted wording");
+      await expect(claimReview.getByText(DISTINCTIVE_PHRASE)).toBeVisible();
       const citationDetails = page.getByTestId(`citation-details-${verifiedPatchId}`);
       await citationDetails.locator("summary").click();
       await expect(citationDetails).toHaveAttribute("open", "");
@@ -515,7 +519,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
       }
     });
     await page.addInitScript((src) => {
-      localStorage.setItem("resumeforge_typst_source", src);
+      localStorage.setItem("resumeforge_guest_source_v2", src);
     }, twoPageManaged);
 
     // 1440x900 with Tailor return context: 32px toolbar and white-sheet top <= 128px
@@ -602,8 +606,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
     await visualPage.setViewportSize({ width: 1280, height: 800 });
     await visualPage.goto("/editor");
     await visualPage.evaluate((src) => {
-      localStorage.setItem("resumeforge_typst_source", src);
-      localStorage.setItem("resumeforge_migration_dismissed", "true");
+      localStorage.setItem("resumeforge_guest_source_v2", src);
+      localStorage.setItem("rf:v2:guest:resumeforge_migration_dismissed", "true");
     }, onePageManaged);
     await visualPage.goto("/editor?mode=visual");
     await expect(visualPage.getByTestId("managed-resume-form")).toBeVisible({ timeout: 15000 });
@@ -627,7 +631,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
     await expect(visualPage.getByRole("textbox", { name: "Phone", exact: true })).toHaveCount(0);
     await visualPage.getByRole("textbox", { name: "Location", exact: true }).fill("Montreal, QC");
     await visualPage.getByRole("textbox", { name: "Location", exact: true }).blur();
-    await expect.poll(() => visualPage.evaluate(() => localStorage.getItem("resumeforge_typst_source") || "")).toContain("Montreal, QC");
+    await expect.poll(() => visualPage.evaluate(() => localStorage.getItem("resumeforge_guest_source_v2") || "")).toContain("Montreal, QC");
 
     // Reload and verify removal + Location edit survive
     await visualPage.reload();
@@ -647,7 +651,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
 
     // Legacy free-form editor smoke test
     await visualPage.evaluate((src) => {
-      localStorage.setItem("resumeforge_typst_source", src);
+      localStorage.setItem("resumeforge_guest_source_v2", src);
     }, SYNTHETIC_MASTER_SOURCE);
     await visualPage.goto("/editor");
     await expect(visualPage.locator(".cm-content").first()).toBeVisible({ timeout: 15000 });
@@ -839,7 +843,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
     ];
     await page.route("**/api/demo-config", (route) => route.fulfill({ json: { demoMode: true } }));
     await page.addInitScript((list) => {
-      localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list));
+      localStorage.setItem("rf:v2:demo:resumeforge_guest_jobs", JSON.stringify(list));
     }, jobsPayload);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/tracker");
@@ -1042,8 +1046,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
         else await route.continue();
       });
       await edPage.addInitScript((src) => {
-        localStorage.setItem("resumeforge_typst_source", src);
-        localStorage.setItem("resumeforge_migration_dismissed", "true");
+        localStorage.setItem("resumeforge_guest_source_v2", src);
+        localStorage.setItem("rf:v2:guest:resumeforge_migration_dismissed", "true");
       }, fittableTwoPage);
 
       await edPage.setViewportSize({ width: 390, height: 844 });
@@ -1141,7 +1145,7 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
         })
       );
       await demoPage.addInitScript((list) => {
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list));
+        localStorage.setItem("rf:v2:demo:resumeforge_guest_jobs", JSON.stringify(list));
       }, demoJobs);
 
       await demoPage.setViewportSize({ width: 1280, height: 800 });
@@ -1312,8 +1316,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
       await page.route("**/api/demo-config", (route) => route.fulfill({ json: { demoMode: true } }));
       // Exercise existing demo data created before the sample included structured requirements.
       await page.addInitScript(() => {
-        if (localStorage.getItem("resumeforge_guest_jobs")) return;
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify([{
+        if (localStorage.getItem("rf:v2:demo:resumeforge_guest_jobs")) return;
+        localStorage.setItem("rf:v2:demo:resumeforge_guest_jobs", JSON.stringify([{
           id: "demo-sample-job",
           rawDescription: "Synthetic sample job description for a fictional Sample Software Engineer role at Example Lab. Required skills: TypeScript and PostgreSQL. Preferred skills: AWS. Domain: product analytics. This fictional role is for exploring the tailoring workflow only.",
           roleTitle: "Sample Software Engineer",

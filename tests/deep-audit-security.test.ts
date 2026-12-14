@@ -8,6 +8,7 @@ import { saveMasterResume, restoreMasterSnapshot } from "@/lib/db/resumes";
 import { extractResumeFacts } from "@/lib/facts/extract";
 import { POST as coverLettersPOST } from "@/app/api/cover-letters/route";
 import { POST as coverLettersGeneratePOST } from "@/app/api/cover-letters/generate/route";
+import { GET as connectorsJobsGET } from "@/app/api/connectors/jobs/route";
 import { NextRequest } from "next/server";
 import { authedNextRequest, authedRequest, createTestUser } from "./helpers/auth";
 
@@ -67,12 +68,20 @@ describe("Deep Audit Security & Extraction Regressions", () => {
     createdUserIds.push(userA.user.id, userB.user.id);
 
     const suffix = crypto.randomUUID().slice(0, 8);
+    const readSavedLink = async (company: string, cookie?: string) => {
+      const url = `http://localhost/api/connectors/jobs?search=${encodeURIComponent(company)}`;
+      const response = await connectorsJobsGET(cookie ? authedNextRequest(url, {}, cookie) : new NextRequest(url));
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      expect(data).toHaveLength(1);
+      return data[0].trackedJob;
+    };
     const ingested = await prisma.ingestedJob.create({
       data: {
         fingerprint: crypto.createHash("sha256").update(`shared-${suffix}`).digest("hex"),
         externalId: `ext-shared-${suffix}`,
         source: "GREENHOUSE",
-        companyName: "Northwind Telemetry",
+        companyName: `Northwind Telemetry ${suffix}`,
         title: "Staff Platform Engineer",
         location: "Toronto, ON",
         workplaceType: "REMOTE",
@@ -80,12 +89,16 @@ describe("Deep Audit Security & Extraction Regressions", () => {
         description: "TypeScript, PostgreSQL, Kubernetes",
         descriptionHtml: "<p>TypeScript, PostgreSQL, Kubernetes</p>",
         applyUrl: `https://example.com/jobs/shared-${suffix}`,
+        postedAt: new Date(),
       },
     });
     createdIngestedIds.push(ingested.id);
 
     const jobA = await promoteIngestedJobToTrackedJob(ingested.id, userA.user.id);
     createdJobIds.push(jobA.id);
+    expect(await readSavedLink(ingested.companyName, userA.cookie)).toEqual({ id: jobA.id, status: "SAVED" });
+    expect(await readSavedLink(ingested.companyName, userB.cookie)).toBeNull();
+    expect(await readSavedLink(ingested.companyName)).toBeNull();
     const jobB = await promoteIngestedJobToTrackedJob(ingested.id, userB.user.id);
     if (jobB.id !== jobA.id) createdJobIds.push(jobB.id);
 
@@ -97,6 +110,7 @@ describe("Deep Audit Security & Extraction Regressions", () => {
     expect(apps).toHaveLength(2);
     expect(apps.find((a) => a.userId === userA.user.id)?.status).toBe("SAVED");
     expect(apps.find((a) => a.userId === userB.user.id)?.status).toBe("SAVED");
+    expect(await readSavedLink(ingested.companyName, userB.cookie)).toEqual({ id: jobB.id, status: "SAVED" });
 
     // Legacy hijack defense: if trackedJobId already pointed to userA's private Job, userB gets a shared catalog Job
     const privateJob = await prisma.job.create({
@@ -115,7 +129,7 @@ describe("Deep Audit Security & Extraction Regressions", () => {
         fingerprint: crypto.createHash("sha256").update(`legacy-${suffix}`).digest("hex"),
         externalId: `ext-legacy-${suffix}`,
         source: "LEVER",
-        companyName: "Private Legacy Co",
+        companyName: `Private Legacy Co ${suffix}`,
         title: "Legacy Role",
         location: "Remote",
         workplaceType: "REMOTE",
@@ -123,10 +137,13 @@ describe("Deep Audit Security & Extraction Regressions", () => {
         description: "Build TypeScript services",
         descriptionHtml: "<p>Build TypeScript services</p>",
         applyUrl: `https://example.com/jobs/legacy-${suffix}`,
+        postedAt: new Date(),
         trackedJobId: privateJob.id,
       },
     });
     createdIngestedIds.push(legacyIngested.id);
+    expect(await readSavedLink(legacyIngested.companyName, userA.cookie)).toEqual({ id: privateJob.id, status: "SAVED" });
+    expect(await readSavedLink(legacyIngested.companyName, userB.cookie)).toBeNull();
 
     const isolatedSharedJob = await promoteIngestedJobToTrackedJob(legacyIngested.id, userB.user.id);
     createdJobIds.push(isolatedSharedJob.id);

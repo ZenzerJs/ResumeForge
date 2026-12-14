@@ -50,7 +50,9 @@ test.describe("Cross-Page Multi-Workspace E2E Journey Tests (Task B2)", () => {
     await page.waitForSelector("text=Job posting saved successfully!", { timeout: 10000 });
     await page.click("[data-testid='tailor-tab-3-pane']");
     await page.waitForSelector("[data-testid='ats-score-panel']", { timeout: 5000 });
-    const activeJobId = await page.evaluate(() => sessionStorage.getItem("resumeforge_active_job_id"));
+    const { data: viewer } = await (await request.get("/api/auth/me")).json();
+    const activeJobId = await page.evaluate((id: string) =>
+      sessionStorage.getItem("rf:v2:account:" + encodeURIComponent(id) + ":resumeforge_active_job_id"), viewer.id);
 
     // Step 3: Create a verified PatchProposalBatch and apply it via strict POST /api/ai/apply-patches
     const resumesRes = await request.get("/api/resumes");

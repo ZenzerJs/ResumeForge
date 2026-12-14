@@ -122,7 +122,7 @@ test.describe("Phase 4 Polish & WUI Regressions", () => {
       }
     });
     await page.addInitScript((src) => {
-      localStorage.setItem("resumeforge_typst_source", src);
+      localStorage.setItem("resumeforge_guest_source_v2", src);
     }, managedSource);
 
     await page.goto("/editor?mode=visual");
@@ -141,7 +141,7 @@ test.describe("Phase 4 Polish & WUI Regressions", () => {
 
     // Live debounced update commits source and refreshes preview without calling blur()
     await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("resumeforge_typst_source") || ""), {
+      .poll(() => page.evaluate(() => localStorage.getItem("resumeforge_guest_source_v2") || ""), {
         timeout: 5000,
       })
       .toContain("Morgan LiveUpdateCheck");

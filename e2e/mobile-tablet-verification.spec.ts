@@ -110,8 +110,8 @@ async function installMocks(
 
   await page.addInitScript(
     ({ evidence, trackedJobs }) => {
-      localStorage.setItem("resumeforge_guest_evidence", JSON.stringify(evidence));
-      localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(trackedJobs));
+      localStorage.setItem("rf:v2:demo:resumeforge_guest_evidence", JSON.stringify(evidence));
+      localStorage.setItem("rf:v2:demo:resumeforge_guest_jobs", JSON.stringify(trackedJobs));
     },
     { evidence: SAMPLE_EVIDENCE, trackedJobs: SAMPLE_TRACKER_JOBS }
   );

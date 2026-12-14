@@ -1,3 +1,4 @@
+import { approveReview, mockPatchReview } from "./fixtures/patch-review";
 import { test, expect } from "@playwright/test";
 
 test.describe("Task 10.4 & Task 10.5 — Atmospheric Landing & Typst Repair Assist E2E Tests", () => {
@@ -180,7 +181,9 @@ test.describe("Task 10.4 & Task 10.5 — Atmospheric Landing & Typst Repair Assi
       });
     });
 
+    await mockPatchReview(page);
     await aiPanel.getByRole("button", { name: "Generate Suggestions" }).click();
+    await approveReview(page);
     await expect(aiPanel.getByText("Generating suggestions…")).toBeVisible();
     await expect(aiPanel.getByText("− Built backend APIs.")).toBeVisible({ timeout: 10000 });
 
@@ -337,24 +340,27 @@ test.describe("Task 10.4 & Task 10.5 — Atmospheric Landing & Typst Repair Assi
     const waveCanvas = page.locator('[data-testid="ascii-waves-canvas"]');
     await expect(waveCanvas).toBeVisible();
 
+    await waveCanvas.scrollIntoViewIfNeeded();
     await page.mouse.move(360, 260);
     await page.setViewportSize({ width: 1600, height: 900 });
     await expect
       .poll(async () => waveCanvas.evaluate((el: HTMLCanvasElement) => el.width))
       .toBeGreaterThanOrEqual(1600);
 
-    const canvasMetrics = await waveCanvas.evaluate((el: HTMLCanvasElement) => {
-      const ctx = el.getContext("2d");
-      if (!ctx || el.width === 0 || el.height === 0) return { width: 0, height: 0, nonTransparent: 0 };
-      const data = ctx.getImageData(0, 0, Math.min(el.width, 400), Math.min(el.height, 300)).data;
-      let nonTransparent = 0;
-      for (let i = 3; i < data.length; i += 16) {
-        if (data[i] > 0) nonTransparent++;
-      }
-      return { width: el.width, height: el.height, nonTransparent };
-    });
-    expect(canvasMetrics.width).toBeGreaterThanOrEqual(1600);
-    expect(canvasMetrics.nonTransparent).toBeGreaterThan(0);
+    await expect(async () => {
+      const canvasMetrics = await waveCanvas.evaluate((el: HTMLCanvasElement) => {
+        const ctx = el.getContext("2d");
+        if (!ctx || el.width === 0 || el.height === 0) return { width: 0, nonTransparent: 0 };
+        const data = ctx.getImageData(0, 0, Math.min(el.width, 400), Math.min(el.height, 300)).data;
+        let nonTransparent = 0;
+        for (let i = 3; i < data.length; i += 16) {
+          if (data[i] > 0) nonTransparent++;
+        }
+        return { width: el.width, nonTransparent };
+      });
+      expect(canvasMetrics.width).toBeGreaterThanOrEqual(1600);
+      expect(canvasMetrics.nonTransparent).toBeGreaterThan(0);
+    }).toPass({ timeout: 5000 });
   });
 
   test("8. Reduced-motion media query renders static fallback without looping AsciiWaves canvas and transitions dynamically", async ({ page }) => {

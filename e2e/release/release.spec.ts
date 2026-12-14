@@ -1,3 +1,4 @@
+import { approveReview, mockPatchReview } from "../fixtures/patch-review";
 import { test, expect } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -45,7 +46,7 @@ test.describe("@persistent browser-bound proposal flow", () => {
   test("accepts one proposal, rejects another, compiles the exact preview, and reloads citations", async ({ page }) => {
     test.setTimeout(120_000);
     const seeded = await fixture();
-    await page.addInitScript(() => localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "release-test-only-not-a-provider-key" })));
+    await page.addInitScript(() => localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "ollama", model: "llama3", verifiedProviders: { ollama: true } })));
     let generatedPatchIds: string[] = [];
     await page.route("**/api/ai/generate-patches", async (route) => {
       const refreshed = execFileSync(process.execPath, [path.resolve("node_modules/tsx/dist/cli.mjs"), path.resolve("e2e/release/refresh-batch.ts")], {
@@ -76,13 +77,15 @@ test.describe("@persistent browser-bound proposal flow", () => {
     }, seeded.batch);
     expect(safety).toMatchObject({ stale: 409, forged: 409, overwrite: 400 });
     expect(safety.overwriteError).toMatch(/Confirmation required/i);
-    const generateResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/ai/generate-patches") && response.request().method() === "POST");
+    await mockPatchReview(page);
+    const generateResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/ai/generate-patches") && response.request().method() === "POST" && response.request().postDataJSON().review?.mode === "send");
     await page.locator('[data-testid="generate-patches-btn"]').click();
+    await approveReview(page);
     const generateResponse = await generateResponsePromise;
     expect(generateResponse.status()).toBe(200);
     const generated = await generateResponse.json();
     expect(generated.data.verified.map((patch: { id: string }) => patch.id)).toEqual(generatedPatchIds);
-    await page.getByRole("tab", { name: "3-Pane Workspace" }).click();
+    await page.getByTestId("tailor-tab-3-pane").click();
     await expect(page.locator('[data-testid="patch-diff-review"]')).toBeVisible();
     const first = generated.data.verified[0] as { id: string; after: string };
     const second = generated.data.verified[1] as { id: string; after: string };
@@ -137,7 +140,7 @@ test.describe("@persistent browser-bound proposal flow", () => {
     const bundle = await downloadAndRead(page, "export-zip-menu-item");
     expect(bundle.filename.toLowerCase()).toContain(".zip");
     const bundleZip = await JSZip.loadAsync(bundle.bytes);
-    const bundleText = await bundleZip.file("resume.txt")!.async("text");
+    const bundleText = await bundleZip.file(pdf.filename.replace(/\.pdf$/, ".txt"))!.async("text");
     expect(normalizeExportText(bundleText)).toContain(normalizeExportText(first.after));
     expect(normalizeExportText(bundleText)).not.toContain(normalizeExportText(second.after));
     const evidenceFlow = await page.evaluate(async (source) => {
@@ -224,23 +227,23 @@ test.describe("@persistent release import and exports", () => {
     await page.locator('[data-testid="generate-patches-btn"]').click();
     await expect(page.getByText(/No AI provider configured\. Please configure your API key in Settings\./)).toBeVisible();
     const seededLocal = await page.evaluate(() => ({
-      source: localStorage.getItem("resumeforge_typst_source"),
-      evidence: JSON.parse(localStorage.getItem("resumeforge_guest_evidence") || "[]"),
-      jobs: JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]"),
-      facts: localStorage.getItem("resumeforge_demo_master_facts"),
+      source: localStorage.getItem("rf:v2:demo:resumeforge_typst_source"),
+      evidence: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_evidence") || "[]"),
+      jobs: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_jobs") || "[]"),
+      facts: localStorage.getItem("rf:v2:demo:resumeforge_demo_master_facts"),
     }));
     expect(seededLocal.source).toContain("Synthetic sample.");
     expect(seededLocal.evidence.length).toBeGreaterThan(0);
     expect(seededLocal.jobs).toHaveLength(1);
     expect(seededLocal.facts).toBeTruthy();
     await page.reload();
-    await expect.poll(async () => page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Synthetic sample.");
+    await expect.poll(async () => page.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("Synthetic sample.");
     await page.goto("/tracker");
     const sampleStatus = page.getByTestId("job-status-select-demo-sample-job");
     await expect(sampleStatus).toBeVisible();
     await sampleStatus.selectOption("APPLIED");
     await expect.poll(async () => page.evaluate(() => {
-      const jobs = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]");
+      const jobs = JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_jobs") || "[]");
       return jobs.find((job: { id: string }) => job.id === "demo-sample-job")?.status;
     })).toBe("APPLIED");
     await page.reload();
@@ -250,25 +253,25 @@ test.describe("@persistent release import and exports", () => {
     const sourceEditor = page.getByTestId("panel-code").locator(".cm-content");
     await expect(sourceEditor).toBeVisible();
     await sourceEditor.fill("= Personal Resume\n\n== Experience\n- My own draft content.");
-    await expect.poll(async () => page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("My own draft content.");
+    await expect.poll(async () => page.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("My own draft content.");
     const personalState = await page.evaluate(() => ({
-      source: localStorage.getItem("resumeforge_typst_source"),
-      evidence: JSON.parse(localStorage.getItem("resumeforge_guest_evidence") || "[]"),
-      jobs: JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]"),
-      facts: localStorage.getItem("resumeforge_demo_master_facts"),
+      source: localStorage.getItem("rf:v2:demo:resumeforge_typst_source"),
+      evidence: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_evidence") || "[]"),
+      jobs: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_jobs") || "[]"),
+      facts: localStorage.getItem("rf:v2:demo:resumeforge_demo_master_facts"),
     }));
     expect(personalState.source).toContain("My own draft content.");
     expect(personalState.evidence).toHaveLength(0);
     expect(personalState.jobs).toHaveLength(0);
     expect(personalState.facts).toBeNull();
     await page.reload();
-    await expect.poll(async () => page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("My own draft content.");
+    await expect.poll(async () => page.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("My own draft content.");
     const browser = page.context().browser();
     if (!browser) throw new Error("Release test requires a browser context.");
     const importContext = await browser.newContext({ baseURL: process.env.RELEASE_E2E_BASE_URL });
     const importPage = await importContext.newPage();
     await importPage.goto("/tailor");
-    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Synthetic sample.");
+    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("Synthetic sample.");
     await importPage.goto("/");
     await expect(importPage.locator('[data-testid="upload-pdf-hero-btn"]')).toBeVisible();
     const demoImportResponse = importPage.waitForResponse((response) => response.url().endsWith("/api/resumes/upload-pdf") && response.request().method() === "POST");
@@ -279,19 +282,19 @@ test.describe("@persistent release import and exports", () => {
     expect(demoImportBody).toMatchObject({ success: true, persistence: "browser-local" });
     expect(demoImportBody.data).not.toHaveProperty("id");
     expect(demoImportBody.data.typstSource).toContain("Alex Rivera");
-    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Alex Rivera");
+    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("Alex Rivera");
     const importedLocal = await importPage.evaluate(() => ({
-      source: localStorage.getItem("resumeforge_typst_source"),
-      evidence: JSON.parse(localStorage.getItem("resumeforge_guest_evidence") || "[]"),
-      jobs: JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]"),
-      facts: localStorage.getItem("resumeforge_demo_master_facts"),
+      source: localStorage.getItem("rf:v2:demo:resumeforge_typst_source"),
+      evidence: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_evidence") || "[]"),
+      jobs: JSON.parse(localStorage.getItem("rf:v2:demo:resumeforge_guest_jobs") || "[]"),
+      facts: localStorage.getItem("rf:v2:demo:resumeforge_demo_master_facts"),
     }));
     expect(importedLocal.source).toContain("Northwind Health Systems");
     expect(importedLocal.evidence).toHaveLength(0);
     expect(importedLocal.jobs).toHaveLength(0);
     expect(importedLocal.facts).toBeNull();
     await importPage.reload();
-    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Northwind Health Systems");
+    await expect.poll(async () => importPage.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("Northwind Health Systems");
     await importContext.close();
   });
 
@@ -329,27 +332,30 @@ test.describe("@persistent release import and exports", () => {
     });
     await page.goto("/tailor?jobId=demo-sample-job");
     await expect(page.locator('[data-testid="generate-patches-btn"]')).toBeVisible();
-    const generationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST");
+    await mockPatchReview(page);
+    const generationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST" && response.request().postDataJSON().review?.mode === "send");
     await page.locator('[data-testid="generate-patches-btn"]').click();
+    await approveReview(page);
     expect((await generationResponse).status()).toBe(200);
-    await page.getByRole("tab", { name: "3-Pane Workspace" }).click();
+    await page.getByTestId("tailor-tab-3-pane").click();
     await expect(page.locator('[data-testid="patch-diff-review"]')).toBeVisible();
     await page.locator('[data-testid="accept-patch-release-demo-proposal"]').click();
     await page.locator('[data-testid="apply-patches-btn"]').click();
     const localSuccess = page.locator('[data-testid="apply-success"]');
     await expect(localSuccess).toBeVisible();
-    await expect(localSuccess).toContainText("saved in this browser");
+    await expect(localSuccess).toContainText("Saved to your working draft in this browser");
     await expect(localSuccess).not.toContainText("saved to the database");
     await saveWalkthroughScreenshot(page, "demo_patch_applied_locally.png");
-    const applied = await page.evaluate(() => localStorage.getItem("resumeforge_typst_source"));
+    const applied = await page.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"));
     expect(applied).toContain("Built a fictional task board with TypeScript.");
     expect(applied).not.toContain("Built a fictional task board as a sample project using TypeScript.");
     expect(applyApiCalls).toBe(0);
     await page.reload();
-    await expect.poll(async () => page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Built a fictional task board with TypeScript.");
+    await expect.poll(async () => page.evaluate(() => localStorage.getItem("rf:v2:demo:resumeforge_typst_source"))).toContain("Built a fictional task board with TypeScript.");
     expect(applyApiCalls).toBe(0);
-    const secondGenerationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST");
+    const secondGenerationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST" && response.request().postDataJSON().review?.mode === "send");
     await page.locator('[data-testid="generate-patches-btn"]').click();
+    await approveReview(page);
     expect((await secondGenerationResponse).status()).toBe(200);
     expect(secondGenerationSource).toContain("Built a fictional task board with TypeScript.");
     expect(secondGenerationSource).not.toContain("Built a fictional task board as a sample project using TypeScript.");
