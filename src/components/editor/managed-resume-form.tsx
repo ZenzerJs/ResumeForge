@@ -678,7 +678,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
     const currentValue = field.spanKey in drafts ? drafts[field.spanKey] : field.block.text;
     const errorMessage = errors[field.spanKey];
     const isSingleLine = SINGLE_LINE_BLOCK_KINDS.has(field.block.kind);
-    const sharedControlClass = `w-full rounded border px-3 py-2 text-sm text-foreground bg-inset transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+    const sharedControlClass = `w-full rounded-md border px-3 py-2 text-sm text-foreground bg-inset transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
       errorMessage
         ? "border-status-danger focus-visible:border-status-danger"
         : "border-outline/70 focus-visible:border-ring"
@@ -699,7 +699,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
     return (
       <div key={field.key} className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor={inputId} className="text-xs font-medium text-text-secondary">
+          <label htmlFor={inputId} className="text-sm font-semibold text-foreground">
             {field.label}
           </label>
           {field.removable && (
@@ -708,7 +708,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
               onClick={() => setPendingRemoveField(field)}
               aria-label={`Remove ${field.label}`}
               data-testid={`remove-${field.key}`}
-              className="inline-flex min-h-7 shrink-0 items-center rounded border border-outline/70 bg-elevated px-2 py-0.5 text-xs font-medium text-text-secondary hover:border-status-danger/60 hover:text-status-danger transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="inline-flex min-h-7 shrink-0 items-center rounded px-2 py-0.5 text-xs font-medium text-muted-foreground hover:bg-status-danger/10 hover:text-status-danger transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               Remove
             </button>
@@ -793,7 +793,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
         <button
           type="button"
           onClick={() => scrollToSection(`${baseId}-section-header`)}
-          className="rounded-full border border-outline/70 bg-inset px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="border-b border-hairline px-1 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Header
         </button>
@@ -802,7 +802,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
             key={`jump-${sectionIndex}`}
             type="button"
             onClick={() => scrollToSection(`${baseId}-section-${sectionIndex}`)}
-            className="rounded-full border border-outline/70 bg-inset px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="border-b border-hairline px-1 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {headingField.block.text.trim() || `Section ${sectionIndex + 1}`}
           </button>

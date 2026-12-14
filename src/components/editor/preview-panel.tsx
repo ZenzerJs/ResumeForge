@@ -5,8 +5,10 @@ import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } 
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
-import { cleanTypstToText, sanitizeZipFilename } from "@/lib/export/zip";
-import { cn, downloadBlob } from "@/lib/utils";
+import { cleanTypstToText } from "@/lib/export/zip";
+import { useResumeExport } from "@/components/use-resume-export";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import { assertCanExport } from "@/lib/guardrail/policy";
 import { ResumeFacts } from "@/lib/facts/types";
 import { AtsEvaluationResult, type RoleProfile } from "@/lib/ats-evaluator/types";
@@ -19,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+const PdfReadingOrder = dynamic(() => import("./pdf-reading-order"), { ssr: false });
 const AtsScorePanel = dynamic(
   () => import("@/components/tailor/ats-score-panel").then((m) => ({ default: m.AtsScorePanel })),
   {
@@ -113,7 +116,11 @@ interface PreviewPanelProps {
     preferredSkills: string[];
     domainTerms: string[];
   };
+  company?: string;
   roleTitle?: string;
+  documentKey?: string;
+  loadingDocument?: boolean;
+  variantTitle?: string;
   onTriggerRepair?: (context: {
     compileError: string;
     line?: number;
@@ -132,7 +139,11 @@ export function PreviewPanel({
   masterFacts,
   allowUnfrozenMasterSelfExport,
   extractedRequirements,
+  company,
   roleTitle,
+  documentKey,
+  loadingDocument,
+  variantTitle,
   onTriggerRepair,
 }: PreviewPanelProps) {
   const [isExporting, setIsExporting] = useState(false);
@@ -143,6 +154,7 @@ export function PreviewPanel({
   const [measurement, setMeasurement] = useState<{ source: string; pages: number; pdf: Uint8Array } | null>(null);
   const [pageImages, setPageImages] = useState<{ source: string; pages: Record<number, string> } | null>(null);
   const [visiblePages, setVisiblePages] = useState<number[]>([1]);
+  const [view, setView] = useState("paper");
   const settledCacheRef = useRef<Map<string, { source: string; pages: number; pdf: Uint8Array }>>(new Map());
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pageSlotRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -297,7 +309,7 @@ export function PreviewPanel({
     }
 
     return () => observer.disconnect();
-  }, [v2, measurement, source]);
+  }, [v2, measurement, source, view]);
 
   useEffect(() => {
     if (!v2 || !measurement || measurement.source !== source) return;
@@ -559,6 +571,13 @@ export function PreviewPanel({
     }
   }, [masterFacts, allowUnfrozenMasterSelfExport]);
 
+  const [exportOpen, setExportOpen] = useState(false);
+  const { nameFields, exportName, versionLabel, filenames, saveExport } = useResumeExport({
+    source, documentKey, company, roleTitle, variantTitle,
+    suggest: exportOpen || Boolean(exportError),
+    unavailable: loadingDocument,
+  });
+
   const handleExportPdf = async () => {
     evaluateCanDirectExport();
     try {
@@ -573,7 +592,7 @@ export function PreviewPanel({
       const pdfBytes = resolvedExport?.pdf || await compileTypstToPdf(source, { mode: "export" });
       if (sourceRef.current !== source) throw new Error("The document changed during export. Try again.");
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
-      downloadBlob(blob, "resume.pdf");
+      saveExport(blob, "pdf");
     } catch (err) {
       evaluateCanDirectExport();
       setExportError(err instanceof Error ? err.message : "Failed to export PDF");
@@ -596,7 +615,7 @@ export function PreviewPanel({
       const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       });
-      downloadBlob(blob, "resume.docx");
+      saveExport(blob, "docx");
     } catch (err) {
       evaluateCanDirectExport();
       setExportError(err instanceof Error ? err.message : "Failed to export DOCX");
@@ -608,7 +627,7 @@ export function PreviewPanel({
   const handleExportTypst = () => {
     try {
       const blob = new Blob([source], { type: "text/plain;charset=utf-8" });
-      downloadBlob(blob, "resume.typ");
+      saveExport(blob, "typst");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to export Typst source");
     }
@@ -619,7 +638,7 @@ export function PreviewPanel({
       const cleanTxt = cleanTypstToText(source);
 
       const blob = new Blob([cleanTxt], { type: "text/plain;charset=utf-8" });
-      downloadBlob(blob, "resume.txt");
+      saveExport(blob, "txt");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to export Text resume");
     }
@@ -645,7 +664,7 @@ export function PreviewPanel({
       const blob = new Blob([JSON.stringify(jsonResume, null, 2)], {
         type: "application/json;charset=utf-8",
       });
-      downloadBlob(blob, "resume.json");
+      saveExport(blob, "json");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to export JSON resume");
     }
@@ -667,9 +686,11 @@ export function PreviewPanel({
         reviewApproval: resolvedExport ? resolvedExport.reviewApproval : reviewApproval,
         masterFacts: masterFacts || undefined,
         allowUnfrozenMasterSelfExport,
-        job: roleTitle
+        exportName,
+        versionLabel,
+        job: company || roleTitle
           ? {
-              company: "Target Company",
+              company,
               roleTitle: roleTitle,
               requirements: extractedRequirements,
             }
@@ -680,7 +701,7 @@ export function PreviewPanel({
       const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
         type: "application/zip",
       });
-      downloadBlob(blob, sanitizeZipFilename("Target_Company", roleTitle || "Resume"));
+      saveExport(blob, "zip");
     } catch (err) {
       evaluateCanDirectExport();
       setExportError(
@@ -710,12 +731,13 @@ export function PreviewPanel({
             type="button"
             data-testid="preview-mode-pdf"
             onClick={() => {
+              setView("paper");
               if (gradeView === "full") {
                 setGradeView(returnToSummaryRef.current ? "summary" : "closed");
                 returnToSummaryRef.current = false;
               }
             }}
-            aria-pressed={!showGrade}
+            aria-pressed={!showGrade && view === "paper"}
             className="font-semibold text-foreground shrink-0 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
             title="Show live paper preview"
           >
@@ -786,6 +808,7 @@ export function PreviewPanel({
             type="button"
             onClick={() => setPreviewView((v) => (v === "fit" ? "actual" : "fit"))}
             data-testid="preview-view-toggle-btn"
+            disabled={view === "text"}
             aria-label={previewView === "fit" ? "Fit width preview zoom" : "100% preview zoom"}
             aria-pressed={previewView === "actual"}
             className="inline-flex h-7 lg:h-6 items-center rounded border border-outline/70 bg-elevated px-1.5 sm:px-2 text-xs font-mono tabular-nums text-text-secondary hover:bg-muted hover:text-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -810,11 +833,14 @@ export function PreviewPanel({
             Grade
           </button>
 
-          <DropdownMenu onOpenChange={(open) => { if (open) evaluateCanDirectExport(); }}>
-            <DropdownMenuTrigger asChild>
+          <Popover open={exportOpen} onOpenChange={(open) => {
+            setExportOpen(open);
+            if (open) evaluateCanDirectExport();
+          }}>
+            <PopoverTrigger asChild>
               <button
                 type="button"
-                disabled={isExporting}
+                disabled={isExporting || loadingDocument}
                 data-testid="export-dropdown-btn"
                 className="inline-flex h-7 lg:h-6 items-center gap-1 rounded bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -826,58 +852,29 @@ export function PreviewPanel({
                 Export
                 <ChevronDown className="h-3 w-3 opacity-80" />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48 bg-popover border-outline/70 text-popover-foreground">
-              <DropdownMenuItem
-                onClick={handleExportPdf}
-                data-testid="export-pdf-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <Download className="size-3.5 text-primary" />
-                <span>Compiled PDF (.pdf)</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportDocx}
-                data-testid="export-docx-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <FileText className="size-3.5 text-status-info" />
-                <span>Word ATS (.docx)</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportTypst}
-                data-testid="export-typst-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <FileText className="size-3.5 text-primary" />
-                <span>Typst Source (.typ)</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportTxt}
-                data-testid="export-txt-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <FileText className="size-3.5 text-status-success" />
-                <span>Plain Text ATS (.txt)</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportJson}
-                data-testid="export-json-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <FileText className="size-3.5 text-text-secondary" />
-                <span>JSON Resume (.json)</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={handleExportZip}
-                data-testid="export-zip-menu-item"
-                className="cursor-pointer text-xs flex items-center gap-2"
-              >
-                <Package className="size-3.5 text-primary" />
-                <span>Application Package (.zip)</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </PopoverTrigger>
+            <PopoverContent align="end" aria-label="Export resume" className="max-h-[var(--radix-popover-content-available-height)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-3 text-xs">
+              {nameFields}
+              {([
+                ["pdf", "Compiled PDF", Download, handleExportPdf],
+                ["docx", "Word ATS", FileText, handleExportDocx],
+                ["typst", "Typst Source", FileText, handleExportTypst],
+                ["txt", "Plain Text ATS", FileText, handleExportTxt],
+                ["json", "JSON Resume", FileText, handleExportJson],
+                ["zip", "Application Package", Package, handleExportZip],
+              ] as const).map(([format, label, Icon, run]) => (
+                <button key={format} type="button" data-testid={`export-${format}-menu-item`}
+                  disabled={loadingDocument || isExporting}
+                  onClick={() => { setExportOpen(false); setExportError(null); void run(); }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring">
+                  <Icon className="size-4 shrink-0 text-primary" />
+                  <span className="min-w-0">{label}
+                    <span data-testid={`export-${format}-filename`} className="block break-all text-text-secondary">{filenames[format]}</span>
+                  </span>
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
 
           <DropdownMenu onOpenChange={(open) => { if (open) evaluateCanDirectExport(); }}>
             <DropdownMenuTrigger asChild>
@@ -903,6 +900,27 @@ export function PreviewPanel({
           </DropdownMenu>
         </div>
       </div>
+
+      <label className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-hairline px-3 py-1 text-xs text-text-secondary">
+        Document view
+        <select id="readability-mode" name="readability-mode"
+          data-testid="readability-mode"
+          className="min-h-9 min-w-0 max-w-full rounded-md border border-outline bg-inset px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          value={view}
+          onChange={event => {
+            setView(event.target.value);
+            setPreviewView("fit");
+            setGradeView("closed");
+            returnToSummaryRef.current = false;
+            scrollContainerRef.current?.scrollTo(0, 0);
+          }}
+        >
+          <option value="paper">Paper</option>
+          <option value="text">PDF text</option>
+          <option value="phone">Phone width</option>
+          <option value="grayscale">Grayscale</option>
+        </select>
+      </label>
 
       {/* Main Preview Body: Paper Stage + Docked Ember Ink ATS Grade Column */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -1055,9 +1073,14 @@ export function PreviewPanel({
         )}
 
         {/* White Paper Sheet Preview Container (1px edge + 1 restrained shadow) */}
-        {v2 && measurement?.source === source ? (
+        {view === "text" ? (
+          error ? <p role="status">Fix the compilation error to inspect the current PDF.</p>
+            : v2 && measurement?.source !== source ? <p role="status">{measurementError ? "PDF measurement unavailable." : "Waiting for the current PDF…"}</p>
+            : <PdfReadingOrder source={source} pdf={measurement?.source === source ? measurement.pdf : undefined} />
+        ) : v2 && measurement?.source === source ? (
           <div
-            className={previewView === "actual" ? "w-[816px] shrink-0 space-y-5" : "w-full max-w-[850px] space-y-5"}
+            className={cn("mx-auto shrink-0 space-y-5", previewView === "actual" ? "w-[816px] self-start" : "w-full max-w-[850px]",
+              view === "phone" && previewView === "fit" && "max-w-[390px]", view === "grayscale" && "grayscale")}
             data-testid="layout-page-preview"
           >
             {Array.from({ length: measurement.pages }, (_, index) => {
@@ -1102,6 +1125,8 @@ export function PreviewPanel({
           ) : sanitizedSvg?.raw === svg && sanitizedSvg.clean ? (
             <div
               data-testid="typst-paper-sheet"
+              style={{ maxWidth: view === "phone" && previewView === "fit" ? 390 : undefined,
+                filter: view === "grayscale" ? "grayscale(1)" : undefined, alignSelf: "flex-start", marginInline: "auto" }}
               className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} rounded-[2px] bg-paper text-paper-ink p-4 sm:p-8 border border-hairline shadow-[0_4px_16px_rgba(0,0,0,0.45)]`}
             >
               <div

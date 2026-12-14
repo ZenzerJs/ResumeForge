@@ -91,4 +91,33 @@ describe("Task 9.2 — Resizable & Collapsible Editor Panels Unit Tests", () => 
   it("6. Storage key constant matches resumeforge_editor_layout", () => {
     expect(EDITOR_LAYOUT_STORAGE_KEY).toBe("resumeforge_editor_layout");
   });
+
+  it("round-trips separate desktop splits and reads valid unversioned data", () => {
+    const sizes = { "panel-code": 36, "panel-preview": 44, "panel-ai": 20 };
+    const twoPane = { "panel-code": 48, "panel-preview": 52 };
+    const raw = serializeLayoutState(sizes, false, twoPane);
+    expect(JSON.parse(raw).version).toBe(1);
+    expect(parsePersistedLayout(raw)).toEqual({ sizes, twoPane, isAiCollapsed: false });
+    expect(parsePersistedLayout(JSON.stringify({ sizes, isAiCollapsed: false })).sizes).toEqual(sizes);
+  });
+
+  it.each([
+    { version: 0 }, { version: 2 }, { isAiCollapsed: "true" },
+    { sizes: { "panel-code": -10, "panel-preview": 90, "panel-ai": 20 } },
+    { sizes: { "panel-code": 70, "panel-preview": 50, "panel-ai": 20 } },
+    { sizes: { "panel-code": 30, "panel-preview": 70, "panel-ai": 0 } },
+    { sizes: { "panel-code": 30, "panel-preview": 70 } },
+  ])("rejects unsafe or incompatible layout %j", override => {
+    const raw = JSON.stringify({ ...DEFAULT_EDITOR_LAYOUT, isAiCollapsed: false, ...override });
+    expect(parsePersistedLayout(raw)).toEqual(DEFAULT_EDITOR_LAYOUT);
+  });
+
+  it("recovers the valid split when the other breakpoint is corrupted", () => {
+    const twoPane = { "panel-code": 45, "panel-preview": 55 };
+    expect(parsePersistedLayout(serializeLayoutState({}, false, twoPane))).toEqual({
+      ...DEFAULT_EDITOR_LAYOUT, twoPane,
+    });
+    expect(parsePersistedLayout(serializeLayoutState(DEFAULT_EDITOR_LAYOUT.sizes, false, {})))
+      .toEqual({ ...DEFAULT_EDITOR_LAYOUT, isAiCollapsed: false });
+  });
 });
