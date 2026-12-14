@@ -169,9 +169,12 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           toRevoke.push(existingUrl);
         }
       }
-      activeBlobUrlsRef.current = new Set(
-        Array.from(nextUrls).filter((url) => url.startsWith("blob:")),
-      );
+      activeBlobUrlsRef.current.clear();
+      for (const url of nextUrls) {
+        if (url.startsWith("blob:")) {
+          activeBlobUrlsRef.current.add(url);
+        }
+      }
       if (toRevoke.length > 0 && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
         for (const url of toRevoke) {
           URL.revokeObjectURL(url);
