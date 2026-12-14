@@ -14,12 +14,50 @@ env:
   JOB_SYNC_SECRET: ci-sync-secret
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      workflows: ${{ steps.filter.outputs.workflows }}
+      render: ${{ steps.filter.outputs.render }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/
+          sparse-checkout-cone-mode: false
+      - name: Filter paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            workflows:
+              - '.github/**'
+            render:
+              - 'src/lib/typst/**'
+              - 'src/components/editor/**'
+              - 'src/lib/export/**'
+              - 'src/lib/guardrail/**'
+              - 'public/wasm/**'
+              - 'public/fonts/typst/**'
+              - 'e2e/resume-layout-v2-verification.spec.ts'
+              - 'playwright.demo.config.ts'
+              - 'package-lock.json'
+              - 'next.config.*'
+
   actionlint:
     name: Lint GitHub Workflows
+    needs: [changes]
+    if: github.event_name == 'push' || needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/
+          sparse-checkout-cone-mode: false
       - name: Run actionlint
         uses: docker://rhysd/actionlint:1.7.4
 
@@ -34,6 +72,7 @@ jobs:
             /*
             !/docs/
             !/public/wasm/
+            !/public/landing/
           sparse-checkout-cone-mode: false
 
       - name: Reject conflict markers
@@ -49,17 +88,37 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install
-        run: npm ci
+      - name: Cache node_modules
+        id: node-modules-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
 
-      - name: Generate Prisma Client
-        run: npx prisma generate
+      - name: Install
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Generate Prisma Client & PDF worker
+        run: |
+          npx prisma generate
+          npx tsx scripts/copy-pdf-worker.ts
+
+      - name: Cache TypeScript & ESLint incremental state
+        uses: actions/cache@v4
+        with:
+          path: |
+            tsconfig.tsbuildinfo
+            .next/cache/eslint
+          key: ${{ runner.os }}-static-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-static-${{ hashFiles('package-lock.json') }}-
 
       - name: Env parity
         run: npm run check:env
 
       - name: Typecheck
-        run: npm run typecheck
+        run: npx tsc --noEmit --incremental --tsBuildInfoFile tsconfig.tsbuildinfo
 
       - name: Lint
         run: npm run lint
@@ -90,6 +149,8 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/
+            !/public/wasm/
+            !/public/landing/
           sparse-checkout-cone-mode: false
 
       - name: Setup Node
@@ -98,8 +159,21 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Cache node_modules
+        id: node-modules-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
       - name: Install
-        run: npm ci
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Generate Prisma Client & PDF worker
+        run: |
+          npx prisma generate
+          npx tsx scripts/copy-pdf-worker.ts
 
       - name: Migrate
         run: npx prisma migrate deploy
@@ -112,6 +186,7 @@ jobs:
 
   build-and-render:
     name: Build & Resume Render Gate
+    needs: [changes]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -144,8 +219,21 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Cache node_modules
+        id: node-modules-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
       - name: Install
-        run: npm ci
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Generate Prisma Client & PDF worker
+        run: |
+          npx prisma generate
+          npx tsx scripts/copy-pdf-worker.ts
 
       - name: Cache Next.js build
         uses: actions/cache@v4
@@ -156,6 +244,7 @@ jobs:
             ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
 
       - name: Cache Playwright browsers
+        if: github.event_name == 'push' || needs.changes.outputs.render == 'true'
         id: playwright-cache
         uses: actions/cache@v4
         with:
@@ -163,26 +252,27 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium system dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
 
       - name: Install Chromium for resume render checks
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
 
       - name: Migrate
         run: npx prisma migrate deploy
 
       - name: Build
-        run: npm run build
+        run: npx next build --no-lint
         env:
           NEXT_PUBLIC_RESUME_LAYOUT_V2: "true"
 
       - name: Resume rendering and export gates
+        if: github.event_name == 'push' || needs.changes.outputs.render == 'true'
         run: npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts
 
       - name: Preserve resume render evidence
-        if: always()
+        if: always() && (github.event_name == 'push' || needs.changes.outputs.render == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: resume-layout-v2-renders
