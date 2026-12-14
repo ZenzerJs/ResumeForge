@@ -9,7 +9,8 @@ import {
   FileText,
   Loader2,
   MoreHorizontal,
-  Trash2,
+  Archive,
+  Undo2,
   DownloadCloud,
   Clock,
 } from "lucide-react";
@@ -62,7 +63,7 @@ interface JobListRowProps {
   onSelect: (jobId: string) => void;
   onStatusChange: (jobId: string, status: JobStatus) => void;
   onFetchFullText: (jobId: string) => void;
-  onDelete: (jobId: string) => void;
+  onArchive: (jobId: string) => void;
   onToggleNotes: (jobId: string) => void;
   rowRef?: React.Ref<HTMLDivElement>;
 }
@@ -77,7 +78,7 @@ export function JobListRow({
   onSelect,
   onStatusChange,
   onFetchFullText,
-  onDelete,
+  onArchive,
   onToggleNotes,
   rowRef,
 }: JobListRowProps) {
@@ -292,12 +293,16 @@ export function JobListRow({
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
-                  data-testid={`delete-job-btn-${job.id}`}
-                  onSelect={() => onDelete(job.id)}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-xs text-destructive focus:bg-destructive/15 focus:text-destructive"
+                  data-testid={job.status === "ARCHIVED" ? `restore-job-btn-${job.id}` : `archive-job-btn-${job.id}`}
+                  onSelect={() => onArchive(job.id)}
+                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-xs text-popover-foreground focus:bg-card focus:text-popover-foreground"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Delete
+                  {job.status === "ARCHIVED" ? (
+                    <Undo2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  ) : (
+                    <Archive className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  )}
+                  {job.status === "ARCHIVED" ? "Restore" : "Archive"}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
