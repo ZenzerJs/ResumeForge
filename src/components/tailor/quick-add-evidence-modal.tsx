@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Plus, Loader2, Database } from "lucide-react";
 import { fetchDemoConfig } from "@/components/auth/session-user";
+import { invalidateEvidenceCache } from "@/lib/client-cache";
 import { readApiResponse } from "@/lib/api-error";
 import {
   Dialog,
@@ -180,6 +181,7 @@ export function QuickAddEvidenceModal({
         throw new Error(apiError || "Failed to create evidence item");
       }
 
+      invalidateEvidenceCache();
       onEvidenceCreated();
       onClose();
     } catch (err) {

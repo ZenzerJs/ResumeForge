@@ -31,6 +31,7 @@ import {
   usernameInitial,
   type SessionUser,
 } from "@/components/auth/session-user";
+import { useInitialSession } from "@/components/auth/session-bootstrap";
 import { BYOK_UPDATED_EVENT, getActiveConfig } from "@/lib/byok-vault";
 import {
   buildSettingsHref,
@@ -245,10 +246,17 @@ function NavUtilities({
 export function TopNav({ actions, badge, compact = false }: TopNavProps) {
   const pathname = usePathname();
   const currentPath = pathname ?? "";
+  const { initialSession, initialDemoConfig } = useInitialSession();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
-  const [demoMode, setDemoMode] = useState<boolean | undefined>(undefined);
-  const [signupEnabled, setSignupEnabled] = useState(true);
+  const [user, setUser] = useState<SessionUser | null | undefined>(
+    () => (initialSession ? (initialSession.data ?? null) : undefined)
+  );
+  const [demoMode, setDemoMode] = useState<boolean | undefined>(
+    () => (initialDemoConfig ? initialDemoConfig.demoMode === true : undefined)
+  );
+  const [signupEnabled, setSignupEnabled] = useState(
+    () => initialDemoConfig?.signupEnabled !== false
+  );
   const [tailorHref, setTailorHref] = useState<string>("/tailor");
   const isOnTailor = currentPath === "/tailor" || currentPath.startsWith("/tailor/");
   const [aiSettingsHref, setAiSettingsHref] = useState<string>(

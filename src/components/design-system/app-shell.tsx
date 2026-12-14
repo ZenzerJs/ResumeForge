@@ -8,6 +8,8 @@ import { TopNav } from "@/components/navigation/top-nav";
 import { WorkspaceAtmosphere } from "@/components/design-system/workspace-atmosphere";
 import { evaluateGuestMigrationState } from "@/lib/auth/guest-migration-check";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
+import { useInitialSession } from "@/components/auth/session-bootstrap";
+import { fetchResumesCached } from "@/lib/client-cache";
 import { cn } from "@/lib/utils";
 
 const GuestMigrationModal = dynamic(
@@ -41,8 +43,11 @@ interface AppShellProps {
 }
 
 function GuestBanner({ inline = false }: { inline?: boolean }) {
-  const [guest, setGuest] = useState(false);
-  const [demoMode, setDemoMode] = useState(false);
+  const { initialSession, initialDemoConfig } = useInitialSession();
+  const [guest, setGuest] = useState(
+    () => (initialSession ? Boolean(initialSession.guest) || !initialSession.data : false)
+  );
+  const [demoMode, setDemoMode] = useState(() => initialDemoConfig?.demoMode === true);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
@@ -178,15 +183,17 @@ export function AppShell({
 
           let existingMaster = false;
           try {
-            const res = await fetch("/api/resumes");
-            const resJson = await res.json();
+            const resJson = await fetchResumesCached<{
+              success?: boolean;
+              data?: Array<{ isMaster?: boolean; typstSource: string }>;
+            }>();
             if (cancelled) return;
             if (resJson.success && Array.isArray(resJson.data)) {
-              existingMaster = resJson.data.some((r: { isMaster?: boolean }) => Boolean(r.isMaster));
+              existingMaster = resJson.data.some((r) => Boolean(r.isMaster));
               const stored = localStorage.getItem("resumeforge_typst_source");
               if (evaluation.hasCustomResumeDraft && !evaluation.hasGuestEvidence && stored) {
                 const alreadyExists = resJson.data.some(
-                  (r: { typstSource: string }) => r.typstSource?.trim() === stored.trim()
+                  (r) => r.typstSource?.trim() === stored.trim()
                 );
                 if (alreadyExists) {
                   localStorage.removeItem("resumeforge_has_guest_draft");

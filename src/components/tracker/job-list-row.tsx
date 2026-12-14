@@ -64,7 +64,7 @@ interface JobListRowProps {
   rowRef?: React.Ref<HTMLDivElement>;
 }
 
-export function JobListRow({
+export const JobListRow = React.memo(function JobListRow({
   job,
   isSelected,
   isUpdatingStatus,
@@ -101,7 +101,7 @@ export function JobListRow({
           : undefined
       }
       className={cn(
-        "relative flex gap-3 border-b border-border px-4 py-3.5 card-lift hover:z-10",
+        "cv-card relative flex gap-3 border-b border-border px-4 py-3.5 card-lift hover:z-10",
         isSelected
           ? "bg-card shadow-[var(--shadow-2)]"
           : "bg-panel/60 hover:bg-panel",
@@ -302,4 +302,4 @@ export function JobListRow({
       </div>
     </div>
   );
-}
+});

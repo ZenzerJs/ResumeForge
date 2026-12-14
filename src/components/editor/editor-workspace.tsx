@@ -55,6 +55,11 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { clearDemoSamplesForPersonalResume, getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import {
+  fetchEvidenceCached,
+  fetchResumesCached,
+  invalidateResumesCache,
+} from "@/lib/client-cache";
+import {
   hasPendingGuestDraftInStorage,
   isCustomGuestDraftSource,
 } from "@/lib/auth/guest-migration-check";
@@ -472,16 +477,14 @@ export function EditorWorkspace() {
         return;
       }
 
-      let resumesJson = prefetchedResumesJson ?? null;
-      const evidResPromise = fetch("/api/evidence").catch(() => null);
+      let resumesJson: unknown = prefetchedResumesJson ?? null;
+      const evidJsonPromise = fetchEvidenceCached<{ data?: Parameters<typeof extractResumeFacts>[1] }>().catch(() => null);
 
       if (!resumesJson) {
-        const resumesRes = await fetch("/api/resumes").catch(() => null);
-        resumesJson = resumesRes && resumesRes.ok ? await resumesRes.json().catch(() => null) : null;
+        resumesJson = await fetchResumesCached().catch(() => null);
       }
 
-      const evidRes = await evidResPromise;
-      const evidJson = evidRes && evidRes.ok ? await evidRes.json().catch(() => null) : null;
+      const evidJson = await evidJsonPromise;
 
       const resumesList = Array.isArray((resumesJson as { data?: unknown[] })?.data) ? (resumesJson as { data: Array<{ isMaster?: boolean; typstSource?: string }> }).data : [];
       const frozenMaster = resumesList.find((r) => r.isMaster && r.typstSource);
@@ -597,14 +600,19 @@ export function EditorWorkspace() {
         }
       }
 
-      // Priority 3: No param -> fetch canonical PostgreSQL master resume
-      const res = await fetch("/api/resumes");
-      const json = await res.json();
+      // Priority 3: No param -> fetch canonical PostgreSQL master resume & evidence in parallel
+      const [json] = await Promise.all([
+        fetchResumesCached<{
+          success?: boolean;
+          data?: Array<{ id: string; isMaster: boolean; title?: string; typstSource: string }>;
+        }>(),
+        fetchEvidenceCached().catch(() => null),
+      ]);
       // Share the response with loadFrozenMasterSnapshot to avoid a duplicate fetch
       void loadFrozenMasterSnapshot(json && Array.isArray(json.data) ? json : { data: [] });
-      if (res.ok && json.success && Array.isArray(json.data) && json.data.length > 0) {
+      if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
         if (!current()) return;
-        const master = json.data.find((r: { isMaster: boolean }) => r.isMaster) || json.data[0];
+        const master = json.data.find((r) => r.isMaster) || json.data[0];
         setSource(master.typstSource);
         setDocMetadata({
           type: master.isMaster ? "MASTER_RESUME" : "LOCAL_FALLBACK",
@@ -1075,6 +1083,7 @@ export function EditorWorkspace() {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json?.success) {
+        invalidateResumesCache();
         setSaveSuccess(true);
         setSource(cleanMasterSource);
         setBaselineSource(cleanMasterSource);
@@ -1145,6 +1154,7 @@ export function EditorWorkspace() {
       const json = await res.json();
 
       if (res.ok && json.success) {
+        invalidateResumesCache();
         const restoredSource = json.data.typstSource;
         setSource(restoredSource);
         setBaselineSource(restoredSource);

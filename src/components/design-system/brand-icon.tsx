@@ -1,204 +1,6 @@
 import React from "react";
-import {
-  siAngular,
-  siAnthropic,
-  siApachekafka,
-  siApachespark,
-  siApple,
-  siAtlassian,
-  siBun,
-  siCloudflare,
-  siCodemirror,
-  siCoinbase,
-  siCplusplus,
-  siCss,
-  siCypress,
-  siDatabricks,
-  siDatadog,
-  siDeno,
-  siDjango,
-  siDocker,
-  siElastic,
-  siExpress,
-  siFastapi,
-  siFigma,
-  siFirebase,
-  siFlask,
-  siGit,
-  siGithub,
-  siGitlab,
-  siGo,
-  siGoogle,
-  siGooglegemini,
-  siGraphql,
-  siHtml5,
-  siHubspot,
-  siHuggingface,
-  siJavascript,
-  siJest,
-  siJupyter,
-  siKeras,
-  siKotlin,
-  siKubernetes,
-  siLangchain,
-  siLinear,
-  siLinux,
-  siMeta,
-  siMlflow,
-  siMongodb,
-  siMysql,
-  siNestjs,
-  siNetflix,
-  siNextdotjs,
-  siNginx,
-  siNodedotjs,
-  siNotion,
-  siNumpy,
-  siNvidia,
-  siOllama,
-  siOnnx,
-  siOpencv,
-  siOpenjdk,
-  siPandas,
-  siPnpm,
-  siPostgresql,
-  siPrisma,
-  siPython,
-  siPytorch,
-  siRay,
-  siReact,
-  siRedis,
-  siRedux,
-  siRuby,
-  siRust,
-  siScikitlearn,
-  siSentry,
-  siShopify,
-  siSnowflake,
-  siSpotify,
-  siSpringboot,
-  siSqlite,
-  siStripe,
-  siSupabase,
-  siSvelte,
-  siSwift,
-  siTailwindcss,
-  siTensorflow,
-  siTerraform,
-  siTrpc,
-  siTypescript,
-  siTypst,
-  siUber,
-  siVercel,
-  siVite,
-  siVitest,
-  siVuedotjs,
-  siWeightsandbiases,
-  siZod,
-  type SimpleIcon,
-} from "simple-icons";
+import { BRAND_ICON_PATHS } from "./brand-icon-paths";
 import { cn } from "@/lib/utils";
-
-const BRAND_ICONS: Record<string, SimpleIcon> = {
-  // Tech / stack / ML / Evidence Bank
-  angular: siAngular,
-  apachekafka: siApachekafka,
-  apachespark: siApachespark,
-  bun: siBun,
-  codemirror: siCodemirror,
-  cplusplus: siCplusplus,
-  css: siCss,
-  cypress: siCypress,
-  deno: siDeno,
-  django: siDjango,
-  docker: siDocker,
-  express: siExpress,
-  fastapi: siFastapi,
-  firebase: siFirebase,
-  flask: siFlask,
-  git: siGit,
-  go: siGo,
-  graphql: siGraphql,
-  html5: siHtml5,
-  huggingface: siHuggingface,
-  javascript: siJavascript,
-  jest: siJest,
-  jupyter: siJupyter,
-  keras: siKeras,
-  kotlin: siKotlin,
-  kubernetes: siKubernetes,
-  langchain: siLangchain,
-  linux: siLinux,
-  mlflow: siMlflow,
-  mysql: siMysql,
-  nestjs: siNestjs,
-  nextdotjs: siNextdotjs,
-  nginx: siNginx,
-  nodedotjs: siNodedotjs,
-  numpy: siNumpy,
-  onnx: siOnnx,
-  opencv: siOpencv,
-  openjdk: siOpenjdk,
-  pandas: siPandas,
-  pnpm: siPnpm,
-  postgresql: siPostgresql,
-  prisma: siPrisma,
-  python: siPython,
-  pytorch: siPytorch,
-  ray: siRay,
-  react: siReact,
-  redis: siRedis,
-  redux: siRedux,
-  ruby: siRuby,
-  rust: siRust,
-  scikitlearn: siScikitlearn,
-  sentry: siSentry,
-  snowflake: siSnowflake,
-  springboot: siSpringboot,
-  sqlite: siSqlite,
-  supabase: siSupabase,
-  svelte: siSvelte,
-  swift: siSwift,
-  tailwindcss: siTailwindcss,
-  tensorflow: siTensorflow,
-  terraform: siTerraform,
-  trpc: siTrpc,
-  typescript: siTypescript,
-  typst: siTypst,
-  vite: siVite,
-  vitest: siVitest,
-  vuedotjs: siVuedotjs,
-  weightsandbiases: siWeightsandbiases,
-  zod: siZod,
-
-  // AI providers & companies
-  anthropic: siAnthropic,
-  apple: siApple,
-  atlassian: siAtlassian,
-  cloudflare: siCloudflare,
-  coinbase: siCoinbase,
-  databricks: siDatabricks,
-  datadog: siDatadog,
-  elastic: siElastic,
-  figma: siFigma,
-  github: siGithub,
-  gitlab: siGitlab,
-  google: siGoogle,
-  googlegemini: siGooglegemini,
-  hubspot: siHubspot,
-  linear: siLinear,
-  meta: siMeta,
-  mongodb: siMongodb,
-  netflix: siNetflix,
-  notion: siNotion,
-  nvidia: siNvidia,
-  ollama: siOllama,
-  shopify: siShopify,
-  spotify: siSpotify,
-  stripe: siStripe,
-  uber: siUber,
-  vercel: siVercel,
-};
 
 const BRAND_ALIASES: Record<string, string> = {
   golang: "go",
@@ -259,20 +61,20 @@ function resolveBrandKey(name?: string | null): string | null {
   if (!trimmed) return null;
 
   const direct = BRAND_ALIASES[trimmed] ?? trimmed;
-  if (direct in BRAND_ICONS) return direct;
+  if (direct in BRAND_ICON_PATHS) return direct;
 
   const stripped = trimmed.replace(CORP_SUFFIX_RE, "").trim();
   const strippedAlias = BRAND_ALIASES[stripped] ?? stripped;
-  if (strippedAlias in BRAND_ICONS) return strippedAlias;
+  if (strippedAlias in BRAND_ICON_PATHS) return strippedAlias;
 
   const compact = stripped.replace(/[\s._-]+/g, "");
   const compactAlias = BRAND_ALIASES[compact] ?? compact;
-  if (compactAlias in BRAND_ICONS) return compactAlias;
+  if (compactAlias in BRAND_ICON_PATHS) return compactAlias;
 
   return null;
 }
 
-export const SUPPORTED_BRAND_ICON_SLUGS = Object.keys(BRAND_ICONS);
+export const SUPPORTED_BRAND_ICON_SLUGS = Object.keys(BRAND_ICON_PATHS);
 
 export function hasBrandIcon(name?: string | null): boolean {
   return resolveBrandKey(name) !== null;
@@ -285,7 +87,7 @@ export interface BrandIconProps extends Omit<React.SVGProps<SVGSVGElement>, "nam
 export function BrandIcon({ name, className, ...props }: BrandIconProps) {
   const key = resolveBrandKey(name);
   if (!key) return null;
-  const icon = BRAND_ICONS[key];
+  const path = BRAND_ICON_PATHS[key];
 
   return (
     <svg
@@ -295,7 +97,7 @@ export function BrandIcon({ name, className, ...props }: BrandIconProps) {
       className={cn("h-3.5 w-3.5 shrink-0", className)}
       {...props}
     >
-      <path d={icon.path} />
+      <path d={path} />
     </svg>
   );
 }
