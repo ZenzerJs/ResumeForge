@@ -181,8 +181,13 @@ export async function GET(req: NextRequest) {
 
     const candidateOrderBy: Prisma.IngestedJobOrderByWithRelationInput[] =
       sort === "salary"
-        ? [{ salaryMax: "desc" }, { salaryMin: "desc" }, { postedAt: "desc" }, { createdAt: "desc" }]
-        : [{ postedAt: "desc" }, { createdAt: "desc" }];
+        ? [
+            { salaryMax: { sort: "desc", nulls: "last" } },
+            { salaryMin: { sort: "desc", nulls: "last" } },
+            { postedAt: { sort: "desc", nulls: "last" } },
+            { createdAt: "desc" },
+          ]
+        : [{ postedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }];
 
     // Pass 1: Fetch filtering/scoring inputs for the 500-candidate window in parallel with user scoring evidence
     const [candidateJobs, authEvidence] = await Promise.all([
