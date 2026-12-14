@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Edit,
   Database,
@@ -17,6 +17,9 @@ import {
 import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/design-system/brand-mark";
 import { AiProviderIcon, hasAiProviderIcon } from "@/components/design-system/ai-provider-icon";
+import dynamic from "next/dynamic";
+import type { LeaveGuard } from "./command-search";
+import { Search } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -55,8 +58,10 @@ export const SETTINGS_NAV_LINK = {
 } as const;
 
 const MOBILE_NAV_LINKS = [...PRIMARY_NAV_LINKS, SETTINGS_NAV_LINK] as const;
+const CommandMenu = dynamic(() => import("./command-menu"), { ssr: false });
 
 interface TopNavProps {
+  leaveGuard?: LeaveGuard;
   actions?: React.ReactNode;
   badge?: React.ReactNode;
   compact?: boolean;
@@ -89,13 +94,13 @@ function SignOutButton({ className }: { className?: string }) {
 function GuestAuthLinks({ className, signupEnabled }: { className?: string; signupEnabled: boolean }) {
   return (
     <div className={cn("hidden lg:flex items-center gap-2", className)}>
-      <Link
+      <Link prefetch={false}
         href="/login"
         className="inline-flex min-h-9 items-center rounded-[7px] border border-outline/80 bg-transparent px-3.5 text-body-dense font-body-dense font-medium text-foreground/90 transition-colors hover:border-outline hover:bg-elevated/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         Sign In
       </Link>
-      {signupEnabled ? <Link
+      {signupEnabled ? <Link prefetch={false}
         href="/login?mode=signup"
         className="inline-flex min-h-9 items-center rounded-[7px] bg-primary px-3.5 text-body-dense font-body-dense font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
@@ -165,7 +170,7 @@ function AiStatusPill({
   const isConnected = aiStatus.hasKey && !aiStatus.keyless;
 
   return (
-    <Link
+    <Link prefetch={false}
       href={settingsHref}
       data-testid={testId}
       onClick={onClick}
@@ -222,7 +227,7 @@ function NavUtilities({
           testId="nav-ai-status-pill"
         />
       )}
-      <Link
+      <Link prefetch={false}
         href={SETTINGS_NAV_LINK.href}
         aria-label={SETTINGS_NAV_LINK.label}
         title={SETTINGS_NAV_LINK.label}
@@ -242,8 +247,29 @@ function NavUtilities({
   );
 }
 
-export function TopNav({ actions, badge, compact = false }: TopNavProps) {
+export function TopNav({ actions, badge, compact = false, leaveGuard }: TopNavProps) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const opener = React.useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    function open(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey || event.altKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+      if (searchOpen) { event.preventDefault(); return; }
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')) return;
+      event.preventDefault();
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setSearchOpen(true);
+    }
+    const reset = () => setSearchOpen(false);
+    window.addEventListener("keydown", open);
+    window.addEventListener("resumeforge:leaving-workspace", reset);
+    return () => {
+      window.removeEventListener("keydown", open);
+      window.removeEventListener("resumeforge:leaving-workspace", reset);
+    };
+  }, [searchOpen]);
   const pathname = usePathname();
+  const router = useRouter();
   const currentPath = pathname ?? "";
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
@@ -360,7 +386,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
       )}
     >
       <div className={cn("flex items-center min-w-0", compact ? "gap-3 sm:gap-6" : "gap-4 sm:gap-8")}>
-        <Link
+        <Link prefetch={false}
           href="/"
           className="flex min-w-0 items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-[6px]"
           aria-label="ResumeForge home"
@@ -380,22 +406,25 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
         className="hidden lg:flex flex-1 items-center justify-center gap-1 xl:gap-2 text-body-dense"
         aria-label="Primary navigation"
       >
-        {PRIMARY_NAV_LINKS.map(({ href, label }) => {
+        {PRIMARY_NAV_LINKS.map(({ href, label, icon: Icon }) => {
           const isActive = currentPath === href || currentPath.startsWith(`${href}/`);
           const resolvedHref = href === "/tailor" ? tailorHref : href;
           return (
-            <Link
+            <Link prefetch={false}
               key={href}
               href={resolvedHref}
+              onMouseEnter={() => router.prefetch(resolvedHref)}
+              onFocus={() => router.prefetch(resolvedHref)}
               title={label}
               aria-current={isActive ? "page" : undefined}
               className={`text-body-dense ${cn(
-                "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                "inline-flex items-center gap-2 whitespace-nowrap rounded-[6px] px-2 xl:px-2.5 py-1.5 font-body-dense transition-colors border border-transparent hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                 isActive
-                  ? "bg-primary/10 text-primary border-primary/30 font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "bg-primary/10 text-primary border-primary/20 font-semibold"
+                  : "text-text-secondary hover:text-foreground"
               )}`}
             >
+              <Icon className="hidden size-4 2xl:block" aria-hidden />
               {label}
             </Link>
           );
@@ -403,6 +432,17 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
       </nav>
 
       <div className="flex items-center gap-2 shrink-0 min-w-0">
+        <button type="button" aria-label="Search workspace" aria-haspopup="dialog"
+          aria-keyshortcuts="Control+k Meta+k" title="Search workspace (Ctrl or ⌘ K)"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-elevated hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={event => { opener.current = event.currentTarget; setSearchOpen(true); }}>
+          <Search className="size-4" aria-hidden />
+        </button>
+        {searchOpen && <CommandMenu key={user?.id ?? "local"} signedIn={Boolean(user?.id)}
+          opener={opener.current} close={() => setSearchOpen(false)} guard={leaveGuard}
+          pages={[...MOBILE_NAV_LINKS, { href: "/", label: "Home" }].map(({ label, href }) => ({
+            title: label, href: href === "/tailor" ? tailorHref : href, group: "Pages",
+          }))} />}
         <button
           ref={mobileMenuTriggerRef}
           type="button"
@@ -470,7 +510,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
               const isActive = currentPath === href || currentPath.startsWith(`${href}/`);
               const resolvedHref = href === "/tailor" ? tailorHref : href;
               return (
-                <Link
+                <Link prefetch={false}
                   key={href}
                   href={resolvedHref}
                   aria-current={isActive ? "page" : undefined}
@@ -516,14 +556,14 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
               </>
             ) : (
               <>
-                <Link
+                <Link prefetch={false}
                   href="/login"
                   onClick={() => setMobileOpen(false)}
                   className="mt-2 flex min-h-11 items-center gap-3 rounded-[6px] px-3 py-2 text-body-dense font-body-dense text-on-surface-variant hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   Sign In
                 </Link>
-                {signupEnabled ? <Link
+                {signupEnabled ? <Link prefetch={false}
                   href="/login?mode=signup"
                   onClick={() => setMobileOpen(false)}
                   className="flex min-h-11 items-center gap-3 rounded-[6px] px-3 py-2 text-body-dense font-body-dense text-primary hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"

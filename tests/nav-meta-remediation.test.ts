@@ -275,6 +275,20 @@ describe("HomeLanding entry points (new posting, sample experience, saved role)"
     expect(completedWithRoleHtml).toContain("Open Tailor · Staff Backend Engineer");
   });
 
+  it("keeps the guest tab only while its saved role still exists", () => {
+    const storage = createMemoryStorage();
+    const scope = { userId: null, scopeResolved: true };
+    writeActiveApplicationContext({ jobId: "job-2", tab: "3-pane", roleTitle: "Old" }, scope, storage);
+    const first = { id: "job-1", roleTitle: "Other" };
+    const current = { id: "job-2", roleTitle: "Renamed" };
+    const resolve = (...jobs: unknown[]) => resolveHomeSavedRole(scope, JSON.stringify(jobs), storage);
+    expect(resolve(first, current)).toEqual({ href: "/tailor?jobId=job-2&tab=3-pane", roleLabel: "Renamed" });
+    expect(resolve(first, { ...current, status: "ARCHIVED" })).toEqual({
+      href: "/tailor?jobId=job-1&tab=job-info", roleLabel: "Other",
+    });
+    expect(resolve()).toBeNull();
+  });
+
   it("resolves saved role for a named resume action only for current scoped account/guest and ignores demo samples", () => {
     const storage = createMemoryStorage();
     writeActiveApplicationContext(

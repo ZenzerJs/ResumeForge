@@ -18,6 +18,7 @@ interface ShortcutItem {
 }
 
 const SHORTCUTS: ShortcutItem[] = [
+  { keys: ["Ctrl / Cmd", "K"], description: "Search workspace pages and saved titles", category: "Global" },
   { keys: ["Ctrl / Cmd", "S"], description: "Save & recompile Typst resume", category: "Editor" },
   { keys: ["Ctrl / Cmd", "/"], description: "Open keyboard shortcuts guide", category: "Global" },
   { keys: ["?"], description: "Open shortcuts guide (when not in text input)", category: "Global" },
