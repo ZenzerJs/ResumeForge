@@ -1,4 +1,4 @@
-﻿import { parseManagedResume } from "@/lib/typst/resume-document";
+import { parseManagedResume } from "@/lib/typst/resume-document";
 import { z } from "zod";
 
 export interface ExportResumeSections {
@@ -52,10 +52,10 @@ function visibleManagedExport(source: string): { text: string; sections: ExportR
         i += end + 1; continue;
       }
       const symMap: [string, string][] = [
-        ["#sym.dot", "â€¢"],
-        ["#sym.bullet", "â€¢"],
-        ["#sym.dash.en", "â€“"],
-        ["#sym.dash.em", "â€”"],
+        ["#sym.dot", "•"],
+        ["#sym.bullet", "•"],
+        ["#sym.dash.en", "–"],
+        ["#sym.dash.em", "—"],
         ["#sym.arrow.r", "->"],
       ];
       const sym = symMap.find(([prefix]) => input.startsWith(prefix, i));
@@ -234,7 +234,7 @@ function isValidExtractedCandidateName(candidate: string): boolean {
   const clean = candidate.replace(/\\+/g, "").trim();
   if (clean.length < 2 || clean.length > 60) return false;
   if (PLACEHOLDER_CANDIDATE_NAMES.has(clean.toLowerCase())) return false;
-  if (/@|https?:\/\/|mailto:|\d{3}[-.)]\s*\d{3}|[|Â·â€¢]/.test(clean)) return false;
+  if (/@|https?:\/\/|mailto:|\d{3}[-.)]\s*\d{3}|[|·•]/.test(clean)) return false;
   if (/^(experience|work history|education|projects|skills|technical skills|summary|certifications|awards)$/i.test(clean)) {
     return false;
   }
@@ -894,10 +894,10 @@ export function cleanTypstToText(source: string): string {
     .replace(/#(?:resume-)?section\s*\[([^\]]*)\]/g, "\n--- $1 ---\n")
     .replace(/^==+\s*(.+?)$/gm, "\n--- $1 ---\n")
     .replace(/^=+\s*(.+?)$/gm, "\n=== $1 ===\n")
-    .replace(/#sym\.dot\b/g, "Â·")
-    .replace(/#sym\.bullet\b/g, "â€¢")
-    .replace(/#sym\.dash\.en\b/g, "â€“")
-    .replace(/#sym\.dash\.em\b/g, "â€”")
+    .replace(/#sym\.dot\b/g, "·")
+    .replace(/#sym\.bullet\b/g, "•")
+    .replace(/#sym\.dash\.en\b/g, "–")
+    .replace(/#sym\.dash\.em\b/g, "—")
     .replace(/#sym\.arrow\.r\b/g, "->");
 
   text = unwrapTypstCallsWithBody(text);
@@ -913,3 +913,4 @@ export function cleanTypstToText(source: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+

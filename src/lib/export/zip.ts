@@ -1,4 +1,4 @@
-﻿import { ResumeFacts, TailoringValidationContext } from "@/lib/facts/types";
+import { ResumeFacts, TailoringValidationContext } from "@/lib/facts/types";
 import { resolveValidationFacts } from "@/lib/facts/extract";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
 import { assertCanExport } from "@/lib/guardrail/policy";
