@@ -15,6 +15,10 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
   let cookie: string;
   let userId: string;
 
+  const addEvidence = () => prisma.evidenceItem.create({
+    data: { type: "project", title: "API", verifiedSummary: "Built a Node.js API.", status: "verified", userId },
+  });
+
   beforeEach(async () => {
     const auth = await createTestUser();
     cookie = auth.cookie;
@@ -59,6 +63,7 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
     await prisma.resumeVariant.deleteMany({ where: { id: testVariantId } });
     await prisma.job.deleteMany({ where: { id: testJobId } });
     await prisma.resume.deleteMany({ where: { id: testMasterResumeId } });
+    await prisma.evidenceItem.deleteMany({ where: { userId } });
     vi.restoreAllMocks();
   });
 
@@ -98,6 +103,7 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
       }),
     }, cookie);
 
+    await addEvidence();
     // Mock AI gateway to return valid HTTP 200 response with malformed non-JSON LLM text content
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       new Response(
@@ -291,6 +297,7 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
   });
 
   it("8. Existing master-resume isolation remains intact after cover letter generation", async () => {
+    const evidence = await addEvidence();
     const masterBefore = await prisma.resume.findUnique({ where: { id: testMasterResumeId } });
     expect(masterBefore?.isMaster).toBe(true);
     expect(masterBefore?.isProtected).toBe(true);
@@ -298,11 +305,11 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
     const mockLlmOutput = JSON.stringify({
       title: "Cover Letter — Acme Corp",
       salutation: "Dear Hiring Team,",
-      openingParagraph: "Opening hook...",
-      bodyParagraphs: ["Body paragraph..."],
-      closingParagraph: "Closing...",
-      fullMarkdown: "# Cover Letter...",
-      evidenceCitations: [],
+      openingParagraph: "I am applying to join Acme Corp.",
+      bodyParagraphs: [`One example of my work is the following. ${evidence.verifiedSummary}`],
+      closingParagraph: "Thank you for considering my application.",
+      fullMarkdown: `Dear Hiring Team,\n\nI am applying to join Acme Corp.\n\nOne example of my work is the following. ${evidence.verifiedSummary}\n\nThank you for considering my application.`,
+      evidenceCitations: [evidence.id],
       gapsAddressed: [],
     });
 
@@ -327,7 +334,7 @@ describe("Task 8.5: Cover Letter Data Model & Evidence-Backed Drafting", () => {
       }),
     }, cookie);
 
-    await generateRoute(req);
+    expect((await generateRoute(req)).status).toBe(200);
 
     const masterAfter = await prisma.resume.findUnique({ where: { id: testMasterResumeId } });
     expect(masterAfter?.isMaster).toBe(true);

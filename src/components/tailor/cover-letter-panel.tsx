@@ -1,5 +1,9 @@
 "use client";
 
+import { fetchWithUsage, UsageLimitError } from "@/lib/ai/usage";
+
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useState } from "react";
 import {
   FileText,
@@ -13,7 +17,10 @@ import {
   CheckCircle2,
   FileCode2,
 } from "lucide-react";
-import type { CoverLetterResponse } from "@/lib/ai/cover-letter-schema";
+import { CoverLetterResponseSchema, type CoverLetterResponse } from "@/lib/ai/cover-letter-schema";
+import { buildCoverLetterTemplate, type LetterEvidence } from "@/lib/ai/cover-letter-template";
+import { coverLetterFailure, isCoverLetterFailureKind } from "@/lib/ai/cover-letter-failure";
+import { subscribeAiChanges } from "@/lib/ai/client-changes";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import { fetchDemoConfig } from "@/components/auth/session-user";
@@ -24,6 +31,7 @@ import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
 
 interface CoverLetterPanelProps {
   jobId: string;
+  evidence?: LetterEvidence[];
   variantId?: string;
   company?: string;
   roleTitle?: string;
@@ -46,6 +54,7 @@ function resolveSignatureName(fullMarkdown: string, fallbackName?: string | null
 
 export function CoverLetterPanel({
   jobId,
+  evidence = [],
   variantId,
   company,
   roleTitle,
@@ -58,7 +67,10 @@ export function CoverLetterPanel({
   onDraftCoverLetterChange,
 }: CoverLetterPanelProps) {
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isLoadingDraft, setIsLoadingDraft] = useState(true);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  const [cancelledGeneration, setCancelledGeneration] = useState(false);
+  const [manualDraft, setManualDraft] = useState<string | null>(null);
   const [internalCoverLetter, setInternalCoverLetter] = useState<CoverLetterResponse | null>(null);
   const coverLetter = draftCoverLetter !== undefined ? draftCoverLetter : internalCoverLetter;
   const setCoverLetter = onDraftCoverLetterChange ?? setInternalCoverLetter;
@@ -67,10 +79,12 @@ export function CoverLetterPanel({
     activeFormat === "markdown" ? 0 : 1
   );
   const generateAbortRef = React.useRef<AbortController | null>(null);
+  const saveAbortRef = React.useRef<AbortController | null>(null);
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const isGuestJob = jobId.startsWith("guest-job-");
   const [demoMode, setDemoMode] = useState(false);
   const [resolvedCandidateName, setResolvedCandidateName] = useState<string | null>(() => {
     const provided = candidateName?.trim();
@@ -80,6 +94,7 @@ export function CoverLetterPanel({
   const [pendingRegenerateJob, setPendingRegenerateJob] = useState<{
     jobId: string;
     label: string;
+    mode: "template" | "ai";
   } | null>(null);
   const prevJobIdRef = React.useRef<string | undefined>(jobId);
   const draftCoverLetterRef = React.useRef(draftCoverLetter);
@@ -91,14 +106,21 @@ export function CoverLetterPanel({
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      generateAbortRef.current?.abort();
     };
   }, []);
 
   // Task 8.6: Load existing cover letter draft for jobId on mount or job switch
   React.useEffect(() => {
+    setManualDraft(null);
+    setIsSaving(false);
+    setCancelledGeneration(false);
     setPendingRegenerateJob(null);
+    setGenerateError(null);
+    setIsGenerating(false);
+    setIsLoadingDraft(true);
+    setSaveSuccess(false);
     const jobChanged = prevJobIdRef.current !== jobId;
+    if (jobChanged) setCoverLetter(null);
     prevJobIdRef.current = jobId;
     if (!jobId) return;
     let cancelled = false;
@@ -108,6 +130,13 @@ export function CoverLetterPanel({
         const config = await fetchDemoConfig();
         if (cancelled) return;
         setDemoMode(config.demoMode === true);
+        if (isGuestJob && !config.demoMode) {
+          const jobs = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") ?? "[]");
+          const job = Array.isArray(jobs) ? jobs.find(row => row?.id === jobId) : null;
+          const draft = CoverLetterResponseSchema.safeParse(job?.coverLetterDraft);
+          if (draft.success && (jobChanged || !draftCoverLetterRef.current)) setCoverLetter(draft.data);
+          return;
+        }
         if (config.demoMode) {
           const demoCtx = getDemoContextFromBrowser();
           const demoName = extractCandidateNameFromTypst(demoCtx?.masterTypst);
@@ -124,18 +153,19 @@ export function CoverLetterPanel({
                 const resumes = Array.isArray(resumesJson?.data) ? resumesJson.data : [];
                 const master = resumes.find((r: { isMaster?: boolean }) => r?.isMaster) ?? resumes[0];
                 const extracted = extractCandidateNameFromTypst(master?.typstSource);
-                if (extracted) setResolvedCandidateName(extracted);
+                if (!cancelled && extracted) setResolvedCandidateName(extracted);
               }
             } catch {
               // Non-fatal
             }
           }
         }
-        if (!jobChanged && draftCoverLetterRef.current) return;
+        if (cancelled || (!jobChanged && draftCoverLetterRef.current)) return;
         if (config.demoMode) {
-          const local = localStorage.getItem(`resumeforge_demo_cover_letter_${jobId}`);
+          const local = workspaceStorage.getItem(`resumeforge_demo_cover_letter_${jobId}`);
           if (local) {
-            setCoverLetter(JSON.parse(local) as CoverLetterResponse);
+            const draft = CoverLetterResponseSchema.safeParse(JSON.parse(local));
+            if (draft.success) setCoverLetter(draft.data);
           } else if (jobChanged) {
             setCoverLetter(null);
           }
@@ -161,30 +191,54 @@ export function CoverLetterPanel({
         }
       } catch {
         // Non-fatal
+      } finally {
+        if (!cancelled) setIsLoadingDraft(false);
       }
     }
     void loadExistingDraft();
     return () => {
       cancelled = true;
+      generateAbortRef.current?.abort();
+      generateAbortRef.current = null;
+      saveAbortRef.current?.abort();
+      saveAbortRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId]);
+  }, [jobId, isGuestJob]);
 
-  const performGenerateCoverLetter = async () => {
+  const cancelGeneration = () => {
     generateAbortRef.current?.abort();
+    generateAbortRef.current = null;
+    setIsGenerating(false);
+    setCancelledGeneration(true);
+  };
+
+  const invalidateGeneration = React.useCallback(() => {
+    if (!generateAbortRef.current) return;
+    generateAbortRef.current.abort();
+    generateAbortRef.current = null;
+    setIsGenerating(false);
+    setGenerateError("The job, résumé, evidence or AI settings changed. Review the current inputs before generating again.");
+  }, []);
+  React.useEffect(() => subscribeAiChanges(invalidateGeneration), [invalidateGeneration]);
+  React.useLayoutEffect(invalidateGeneration, [
+    invalidateGeneration, jobId, variantId, company, roleTitle, rawDescription, activeRoleProfile, masterTypstSource,
+  ]);
+
+  const performGenerateCoverLetter = async (mode: "template" | "ai") => {
+    if (generateAbortRef.current || isLoadingDraft) return;
     const controller = new AbortController();
     generateAbortRef.current = controller;
 
     setIsGenerating(true);
+    setCancelledGeneration(false);
     setGenerateError(null);
-    setCoverLetter(null);
+    setSaveSuccess(false);
 
     try {
-      const providerConfig = (await resolveClientProviderConfig()) || undefined;
-      const demoConfig = await fetchDemoConfig();
-      if (controller.signal.aborted) return;
-      const demoContext = demoConfig.demoMode ? getDemoContextFromBrowser() : undefined;
-      if (demoConfig.demoMode && !demoContext) {
+      const demoContext = demoMode ? getDemoContextFromBrowser() : undefined;
+      if (demoMode && !demoContext) {
+        setManualDraft(previous => previous ?? "");
         setGenerateError("Add a local resume and verified evidence before generating a cover letter.");
         return;
       }
@@ -196,7 +250,41 @@ export function CoverLetterPanel({
         setResolvedCandidateName(effectiveCandidateName);
       }
 
-      const res = await fetch(demoConfig.demoMode ? "/api/demo/generate-cover-letter" : "/api/ai/generate-cover-letter", {
+      if (mode === "template") {
+        const draft = buildCoverLetterTemplate({
+          evidence: demoContext?.evidenceItems ?? evidence,
+          company, roleTitle, candidateName: effectiveCandidateName,
+          requirements: extractedRequirements,
+        });
+        if (!draft) {
+          setManualDraft(previous => previous ?? "");
+          setGenerateError("Add a verified summary in the Evidence Bank to draft without AI.");
+          return;
+        }
+        if (demoMode) workspaceStorage.setItem(`resumeforge_demo_cover_letter_${jobId}`, JSON.stringify(draft));
+        if (isGuestJob && !demoMode) {
+          // Keep the draft with its posting so removing the posting clears both.
+          const jobs = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") ?? "[]");
+          const job = Array.isArray(jobs) ? jobs.find(row => row?.id === jobId) : null;
+          if (!job) {
+            setGenerateError("Save the job in this browser before drafting a letter.");
+            return;
+          }
+          job.coverLetterDraft = draft;
+          workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(jobs));
+        }
+        setCoverLetter(draft);
+        return;
+      }
+
+      const providerConfig = await resolveClientProviderConfig();
+      if (controller.signal.aborted) return;
+      if (!providerConfig) {
+        setGenerateError("Choose Draft without AI or connect an AI provider in Settings.");
+        return;
+      }
+
+      const res = await fetchWithUsage(providerConfig, demoMode ? "/api/demo/generate-cover-letter" : "/api/ai/generate-cover-letter", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -210,44 +298,57 @@ export function CoverLetterPanel({
           activeRoleProfile,
           ...(effectiveCandidateName ? { candidateName: effectiveCandidateName } : {}),
           providerConfig,
-          ...(demoConfig.demoMode ? { masterTypst: demoContext?.masterTypst, evidenceItems: demoContext?.evidenceItems } : {}),
+          ...(demoMode ? { masterTypst: demoContext?.masterTypst, evidenceItems: demoContext?.evidenceItems } : {}),
         }),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => null);
       if (controller.signal.aborted) return;
 
-      if (!res.ok || !json.success) {
-        setGenerateError(json.error || json.reason || "Failed to generate cover letter.");
+      if (!res.ok || !json?.success) {
+        const kind = isCoverLetterFailureKind(json?.failureKind) ? json.failureKind :
+          res.status === 429 ? "rate_limit" : res.status === 401 || res.status === 403 ? "configuration" :
+          res.status === 504 || res.status === 408 ? "connectivity" : res.status >= 500 ? "service" : "validation";
+        if (kind === "evidence") setManualDraft(previous => previous ?? "");
+        setGenerateError(coverLetterFailure(kind).error);
         return;
       }
 
+      const result = CoverLetterResponseSchema.safeParse(json.data);
+      if (!result.success) {
+        setGenerateError(coverLetterFailure("validation").error);
+        return;
+      }
       const generatedDraft: CoverLetterResponse = {
-        ...json.data,
-        fullMarkdown: replacePlaceholderSignature(json.data.fullMarkdown, effectiveCandidateName),
+        ...result.data,
+        fullMarkdown: replacePlaceholderSignature(result.data.fullMarkdown, effectiveCandidateName),
       };
+      if (demoMode) workspaceStorage.setItem(`resumeforge_demo_cover_letter_${jobId}`, JSON.stringify(generatedDraft));
       setCoverLetter(generatedDraft);
-      if (demoConfig.demoMode) localStorage.setItem(`resumeforge_demo_cover_letter_${jobId}`, JSON.stringify(generatedDraft));
     } catch (err) {
       if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
-      setGenerateError(`Generation error: ${err instanceof Error ? err.message : String(err)}`);
+      setGenerateError(err instanceof UsageLimitError ? err.message
+        : mode === "template" ? "Could not prepare the local draft. Check browser storage or write your own letter."
+        : coverLetterFailure("connectivity").error);
+      if (mode === "template") setManualDraft(previous => previous ?? "");
     } finally {
       if (!controller.signal.aborted) {
+        generateAbortRef.current = null;
         setIsGenerating(false);
       }
     }
   };
 
-  const handleGenerateCoverLetter = () => {
+  const handleGenerateCoverLetter = (mode: "template" | "ai") => {
     if (coverLetter) {
       const targetName =
         roleTitle || company
           ? `${roleTitle || "this role"}${company ? ` at ${company}` : ""}`
           : "this job";
-      setPendingRegenerateJob({ jobId, label: targetName });
+      setPendingRegenerateJob({ jobId, label: targetName, mode });
       return;
     }
-    void performGenerateCoverLetter();
+    void performGenerateCoverLetter(mode);
   };
 
   const getFullContent = () => {
@@ -294,7 +395,9 @@ export function CoverLetterPanel({
   };
 
   const handleSaveToDatabase = async () => {
-    if (!coverLetter) return;
+    if (!coverLetter || saveAbortRef.current) return;
+    const controller = new AbortController();
+    saveAbortRef.current = controller;
 
     setIsSaving(true);
     setSaveSuccess(false);
@@ -302,6 +405,7 @@ export function CoverLetterPanel({
 
     try {
       const res = await fetch("/api/cover-letters", {
+        signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -318,25 +422,22 @@ export function CoverLetterPanel({
         }),
       });
 
-      const json = await res.json().catch(() => null);
+      if (controller.signal.aborted) return;
       if (res.ok) {
+        setGenerateError(null);
         setSaveSuccess(true);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => setSaveSuccess(false), 3000);
       } else {
-        setActionError(
-          (typeof json?.error === "string" && json.error) ||
-            (typeof json?.message === "string" && json.message) ||
-            `Failed to save cover letter (HTTP ${res.status}).`
-        );
+        setActionError("Could not save this cover letter. Your draft is still here. Try again.");
       }
-    } catch (err) {
-      console.error("Failed to save cover letter:", err);
-      setActionError(
-        err instanceof Error && err.message ? err.message : "Network error saving cover letter."
-      );
+    } catch {
+      if (!controller.signal.aborted) setActionError("Could not save this cover letter. Check your connection and retry.");
     } finally {
-      setIsSaving(false);
+      if (saveAbortRef.current === controller) {
+        saveAbortRef.current = null;
+        setIsSaving(false);
+      }
     }
   };
 
@@ -346,7 +447,7 @@ export function CoverLetterPanel({
       data-testid="cover-letter-panel"
     >
       {/* Top Banner Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
             <FileText className="h-5 w-5 text-signal" />
@@ -356,29 +457,48 @@ export function CoverLetterPanel({
             </span>
           </h3>
           <p className="text-sm text-muted-foreground">
-            Generate an evidence-backed cover letter grounded strictly in candidate Evidence Bank achievements.
+            Draft without AI uses up to two verified summaries as written. Review the wording and signature before sending.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleGenerateCoverLetter}
-          disabled={isGenerating}
-          data-testid="generate-cover-letter-btn"
-          className="px-4 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-xs rounded-lg flex items-center justify-center gap-2 shadow-lg shadow-primary/20 transition shrink-0"
-        >
-          {isGenerating ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Generating Cover Letter...
-            </>
-          ) : (
-            <>
-              <Sparkles className="h-4 w-4" />
-              {coverLetter ? "Regenerate Cover Letter" : "Generate Tailored Cover Letter"}
-            </>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => handleGenerateCoverLetter("template")}
+            disabled={isLoadingDraft || isGenerating || isSaving}
+            data-testid="draft-without-ai-btn"
+            className="px-4 py-2.5 rounded-lg border border-control bg-elevated text-foreground text-xs font-semibold hover:bg-control/30 disabled:opacity-50"
+          >
+            Draft without AI
+          </button>
+          {isGuestJob && !demoMode ? (
+            <p className="self-center text-sm text-muted-foreground">AI drafting requires a job saved to your account.</p>
+          ) : <button
+            type="button"
+            onClick={() => handleGenerateCoverLetter("ai")}
+            disabled={isLoadingDraft || isGenerating || isSaving}
+            data-testid="generate-cover-letter-btn"
+            className="px-4 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-xs rounded-lg flex items-center justify-center gap-2 shadow-lg shadow-primary/20 transition shrink-0"
+          >
+            {isGenerating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Generating Cover Letter...
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" />
+                {coverLetter ? "Regenerate with AI" : "Generate with AI"}
+              </>
+            )}
+          </button>}
+          {isGenerating && (
+            <button type="button" data-testid="cancel-letter-generation" onClick={cancelGeneration}
+              className="min-h-11 px-3 text-sm font-semibold text-foreground hover:underline">
+              Cancel generation
+            </button>
           )}
-        </button>
+        </div>
       </div>
 
       {/* Action Error state (save / copy) */}
@@ -402,6 +522,9 @@ export function CoverLetterPanel({
           </button>
         </div>
       )}
+      {cancelledGeneration && <p role="status" className="text-sm text-text-secondary">
+        Generation cancelled. A request already sent may still count toward your provider quota.
+      </p>}
 
       {/* Error state */}
       {generateError && (
@@ -412,10 +535,31 @@ export function CoverLetterPanel({
         >
           <AlertTriangle className="h-5 w-5 shrink-0 text-status-danger mt-0.5" />
           <div className="space-y-1">
-            <span className="font-semibold block text-status-danger">Generation Error</span>
             <span>{generateError}</span>
+            {coverLetter && <p>Your current draft is unchanged.</p>}
+            {manualDraft === null && !coverLetter && <p>Choose Draft without AI to use your verified summaries.</p>}
           </div>
         </div>
+      )}
+
+      {manualDraft !== null && (
+        <section className="space-y-3 border-t border-hairline pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label htmlFor="manual-letter" className="font-semibold">Write your own letter</label>
+            <a href="/library" target="_blank" rel="noopener noreferrer" data-testid="letter-evidence-link"
+              className="text-sm font-semibold text-primary underline underline-offset-4">Add evidence in a new tab</a>
+          </div>
+          <p id="manual-letter-note" className="text-sm text-text-secondary">
+            This text stays in this panel. Download a copy before leaving or switching jobs.
+          </p>
+          <textarea name="manual-letter" id="manual-letter" data-testid="manual-letter-input" aria-describedby="manual-letter-note"
+            className="min-h-52 w-full rounded-md border border-control bg-inset p-3 leading-relaxed text-foreground"
+            value={manualDraft} onChange={event => setManualDraft(event.target.value)} />
+          <button type="button" disabled={!manualDraft.trim()} className="min-h-11 text-sm font-semibold text-primary disabled:opacity-50"
+            onClick={() => downloadBlob(new Blob([manualDraft], { type: "text/plain;charset=utf-8" }), "Cover_Letter.txt")}>
+            Download letter (.txt)
+          </button>
+        </section>
       )}
 
       {/* Generated Cover Letter Workspace */}
@@ -487,7 +631,7 @@ export function CoverLetterPanel({
                 Download ({activeFormat === "markdown" ? ".md" : ".txt"})
               </button>
 
-              {demoMode ? (
+              {demoMode || isGuestJob ? (
                 <span className="px-3 py-1.5 text-xs text-muted-foreground" data-testid="cover-letter-local-only">
                   Saved in this browser
                 </span>
@@ -495,7 +639,7 @@ export function CoverLetterPanel({
                 <button
                   type="button"
                   onClick={handleSaveToDatabase}
-                  disabled={isSaving}
+                  disabled={isSaving || isGenerating}
                   data-testid="save-cover-letter-btn"
                   className="px-3 py-1.5 bg-status-success hover:bg-status-success/90 disabled:opacity-50 text-contrast-ink text-xs rounded-md font-semibold transition-colors flex items-center gap-1.5"
                 >
@@ -573,7 +717,7 @@ export function CoverLetterPanel({
         title="Regenerate Cover Letter"
         description={
           pendingRegenerateJob
-            ? `Regenerate the cover letter for ${pendingRegenerateJob.label}? This creates a new evidence-grounded draft and replaces the current draft in view.`
+            ? `Regenerate the cover letter for ${pendingRegenerateJob.label}? ${pendingRegenerateJob.mode === "ai" ? "This sends a full letter request and may incur another provider charge." : "This uses verified summaries without an AI request."} Only a successful draft replaces the current one.`
             : ""
         }
         confirmLabel="Regenerate"
@@ -587,7 +731,7 @@ export function CoverLetterPanel({
             return;
           }
           setPendingRegenerateJob(null);
-          await performGenerateCoverLetter();
+          await performGenerateCoverLetter(pendingRegenerateJob.mode);
         }}
       />
     </div>

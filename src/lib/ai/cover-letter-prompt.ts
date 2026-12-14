@@ -1,6 +1,7 @@
 import type { GenerateCoverLetterInput } from "./cover-letter-schema";
 import type { EvidenceItemForPrompt } from "./types";
 import { buildComposedSystemPrompt } from "./master-prompt";
+import { verifiedLetterEvidence } from "./cover-letter-verifier";
 
 export function buildCoverLetterSystemPrompt(): string {
   const taskInstructions = `## TASK-SPECIFIC: TAILORED COVER LETTER SPECIALIST
@@ -54,9 +55,7 @@ export function buildCoverLetterUserPrompt(
   const roleTitle = input.roleTitle || "Target Position";
   const candidateName = input.candidateName || "Candidate";
 
-  const verified = evidenceItems.filter((item) => item.status === "verified");
-  const drafts = evidenceItems.filter((item) => item.status === "draft");
-  const preferred = verified.length > 0 ? verified : evidenceItems;
+  const verified = verifiedLetterEvidence(evidenceItems);
 
   const formatEvidence = (items: EvidenceItemForPrompt[], label: string) => {
     if (items.length === 0) return `${label}: (none)\n`;
@@ -89,10 +88,6 @@ ${masterTypstSource.slice(0, 8000)}
 `
     : "CANDIDATE MASTER RESUME: (not available — ground exclusively in Evidence Bank)\n";
 
-  const availableIds = preferred
-    .flatMap((item) => [item.id, ...(item.bullets || []).map((b) => b.id)])
-    .filter(Boolean);
-
   return `TARGET JOB DETAILS:
 - Company: ${company}
 - Role Title: ${roleTitle}
@@ -104,16 +99,12 @@ ${jdExcerpt}
 ${reqBlock}
 
 ${masterBlock}
-${formatEvidence(preferred, "CANDIDATE EVIDENCE BANK (prefer verified)")}
-${drafts.length > 0 && verified.length > 0 ? formatEvidence(drafts, "DRAFT EVIDENCE (use sparingly; label as unverified if used)") : ""}
-
-AVAILABLE CITATION IDS (use only these in evidenceCitations):
-${availableIds.length > 0 ? availableIds.map((id) => `- ${id}`).join("\n") : "- (none)"}
+${formatEvidence(verified, "CANDIDATE EVIDENCE BANK (verified only)")}
 
 INSTRUCTIONS:
 Write a 3–4 paragraph cover letter for ${candidateName} applying to ${roleTitle} at ${company}.
 - Return ONE raw JSON object matching the canonical schema (no markdown fences).
-- Cite real Evidence Bank IDs in evidenceCitations (required when IDs are listed above).
+- Use only IDs marked [ID: ...] in the Evidence Bank above for evidenceCitations.
 - Do not invent experience. Unsupported JD requirements go in gapsAddressed.
 - fullMarkdown must be the complete letter signed "${candidateName}".
 - Meet minimum lengths: opening≥20, each body≥30, closing≥20, fullMarkdown≥100.`;

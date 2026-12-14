@@ -2,26 +2,35 @@
  * Cover Letter Evidence Grounding Verifier Service
  *
  * Verifies that all evidenceIds cited in a generated cover letter correspond to valid,
- * active (non-archived) EvidenceItem or Bullet records in the candidate's Evidence Bank.
+ * verified EvidenceItem or Bullet records in the candidate's Evidence Bank.
  */
 
 import { CoverLetterResponseSchema, type CoverLetterResponse } from "./cover-letter-schema";
-import { extractJsonObject, normalizeCoverLetterPayload } from "./json-response";
-import { sanitizeError } from "./redact";
+import { extractJsonObject } from "./json-response";
+import { coverLetterFailure } from "./cover-letter-failure";
 import { extractCandidateNameFromTypst, replacePlaceholderSignature } from "../export/resume-text";
+import { hasUnverifiedMarker } from "../matching/matcher";
+import type { EvidenceItemForPrompt } from "./types";
 
-export function buildCoverLetterEvidenceContext<
-  T extends { id: string; status: string; bullets?: Array<{ id: string }> }
->(
-  evidenceItems: T[],
+export function verifiedLetterEvidence(items: EvidenceItemForPrompt[]) {
+  return items
+    .filter((item) => item.status === "verified" && !hasUnverifiedMarker(item.title) && !hasUnverifiedMarker(item.verifiedSummary))
+    .map((item) => ({
+      ...item,
+      bullets: item.bullets.filter((bullet) => bullet.verified && !hasUnverifiedMarker(bullet.text)),
+    }));
+}
+
+export function buildCoverLetterEvidenceContext(
+  evidenceItems: EvidenceItemForPrompt[],
   masterTypstSource?: string | null,
   providedCandidateName?: unknown
 ): {
-  activeEvidenceItems: T[];
+  activeEvidenceItems: EvidenceItemForPrompt[];
   activeEvidenceIds: string[];
   resolvedCandidateName: string;
 } {
-  const activeEvidenceItems = evidenceItems.filter((e) => e.status !== "archived");
+  const activeEvidenceItems = verifiedLetterEvidence(evidenceItems);
   const activeEvidenceIds: string[] = [];
   for (const item of activeEvidenceItems) {
     activeEvidenceIds.push(item.id);
@@ -66,7 +75,7 @@ export type ValidatedCoverLetterOutput =
   | {
       ok: false;
       status: 422;
-      body: Record<string, unknown>;
+      body: ReturnType<typeof coverLetterFailure>;
     };
 
 export function parseAndVerifyCoverLetterOutput(
@@ -81,31 +90,25 @@ export function parseAndVerifyCoverLetterOutput(
     return {
       ok: false,
       status: 422,
-      body: {
-        success: false,
-        error: "AI provider returned malformed non-JSON output for cover letter.",
-        rawOutput: sanitizeError(rawJson.slice(0, 300)),
-      },
+      body: { ...coverLetterFailure("validation"), error: "AI provider returned malformed non-JSON output for cover letter." },
     };
   }
 
-  const normalized = normalizeCoverLetterPayload(parsedResponse, resolvedCandidateName);
-  if (normalized && typeof normalized === "object" && "fullMarkdown" in normalized) {
-    const record = normalized as Record<string, unknown>;
-    if (typeof record.fullMarkdown === "string") {
-      record.fullMarkdown = replacePlaceholderSignature(record.fullMarkdown, resolvedCandidateName);
-    }
+  // Do not pad missing paragraphs or coerce invalid citations into a saveable draft.
+  if (parsedResponse && typeof parsedResponse === "object" && "error" in parsedResponse) {
+    return { ok: false, status: 422, body: coverLetterFailure("validation") };
   }
-  const schemaValidation = CoverLetterResponseSchema.safeParse(normalized);
+  if (parsedResponse && typeof parsedResponse === "object" &&
+    "fullMarkdown" in parsedResponse && typeof parsedResponse.fullMarkdown === "string") {
+    parsedResponse.fullMarkdown = replacePlaceholderSignature(parsedResponse.fullMarkdown, resolvedCandidateName);
+  }
+  const schemaValidation = CoverLetterResponseSchema.safeParse(parsedResponse);
   if (!schemaValidation.success) {
     return {
       ok: false,
       status: 422,
-      body: {
-        success: false,
-        error: "Generated cover letter output failed schema validation.",
-        details: schemaValidation.error.flatten().fieldErrors,
-      },
+      body: coverLetterFailure(schemaValidation.error.issues.every(issue => issue.path[0] === "evidenceCitations")
+        ? "citations" : "validation"),
     };
   }
 
@@ -115,13 +118,7 @@ export function parseAndVerifyCoverLetterOutput(
     return {
       ok: false,
       status: 422,
-      body: {
-        success: false,
-        error:
-          "SECURITY CONTRACT REJECTION: Generated cover letter contained unverified or hallucinated evidence citations.",
-        reason: groundingVerification.reason,
-        invalidCitations: groundingVerification.invalidCitations,
-      },
+      body: coverLetterFailure("citations"),
     };
   }
 
@@ -155,13 +152,13 @@ export function verifyCoverLetterGrounding(
     };
   }
 
-  if (activeEvidenceIds.length > 0 && citations.length === 0) {
+  if (citations.length === 0) {
     return {
       verified: false,
       validCitations: [],
       invalidCitations: [],
       reason:
-        "Cover letter must cite at least one Evidence Bank ID when evidence items exist. Generic ungrounded letters are rejected.",
+        "Cover letter must cite at least one Evidence Bank ID. Verify an evidence item before drafting.",
     };
   }
 
