@@ -23,6 +23,32 @@ import { upsertApplication } from "@/lib/db/applications";
 import { sanitizeError } from "@/lib/ai/redact";
 import { computeIngestedJobEnrichment } from "./enrichment";
 
+function deepJsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null || typeof a !== typeof b) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepJsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    if (Array.isArray(b)) return false;
+    const objA = a as Record<string, unknown>;
+    const objB = b as Record<string, unknown>;
+    const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+    const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) {
+      if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+      if (!deepJsonEqual(objA[key], objB[key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 export const CONNECTORS: Record<SourceConnector, ConnectorClient> = {
   greenhouse: new GreenhouseConnector(),
   lever: new LeverConnector(),
@@ -145,8 +171,7 @@ export async function syncSingleConnector(
           (existing.postedAt ? new Date(existing.postedAt).getTime() : null);
 
         const nextRawMetadata = (item.metadata || {}) as Prisma.InputJsonValue;
-        const rawMetadataChanged =
-          JSON.stringify(existing.rawMetadata ?? {}) !== JSON.stringify(nextRawMetadata);
+        const rawMetadataChanged = !deepJsonEqual(existing.rawMetadata ?? {}, nextRawMetadata);
 
         const hasChanged =
           needsEnrichment ||
