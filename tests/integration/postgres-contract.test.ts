@@ -16,10 +16,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createPatchCitations, readPatchCitations } from "@/lib/ai/patch-citations";
 import { DELETE as evidenceDELETE } from "@/app/api/evidence/[id]/route";
-import { PATCH as jobByIdPATCH, DELETE as jobByIdDELETE } from "@/app/api/jobs/[id]/route";
+import { GET as jobByIdGET, PATCH as jobByIdPATCH, DELETE as jobByIdDELETE } from "@/app/api/jobs/[id]/route";
+import { GET as jobsGET } from "@/app/api/jobs/route";
 import { createProposalBatch, createDiagnosticProposalBatch, applyProposalBatch } from "@/lib/ai/patch-batches";
 import { applyPatchProposals } from "@/lib/ai/patch-application";
 import { getVariantById } from "@/lib/db/variants";
+import { getEvidenceUsage } from "@/lib/db/evidence-usage";
 
 describe("real PostgreSQL contracts", () => {
   const userIds: string[] = [];
@@ -36,12 +38,11 @@ describe("real PostgreSQL contracts", () => {
     // the generated table in the runner-verified disposable schema, then run
     // the authored SQL statements there to exercise the actual PostgreSQL contract.
     await prisma.$executeRawUnsafe('DROP TABLE "PatchCitation"');
-    const migration = readFileSync(
-      path.resolve(process.cwd(), "prisma/migrations/20261023000000_patch_citations/migration.sql"),
-      "utf8"
-    );
-    for (const statement of migration.split(";").map((part) => part.trim()).filter(Boolean)) {
-      await prisma.$executeRawUnsafe(statement);
+    for (const name of ["20261023000000_patch_citations", "20261213210000_citation_source_excerpt"]) {
+      const migration = readFileSync(path.resolve(process.cwd(), "prisma/migrations", name, "migration.sql"), "utf8");
+      for (const statement of migration.split(";").map((part) => part.trim()).filter(Boolean)) {
+        await prisma.$executeRawUnsafe(statement);
+      }
     }
   });
 
@@ -184,6 +185,19 @@ describe("real PostgreSQL contracts", () => {
     const purgeBody = await purge.json();
     expect(purgeBody.code).toBe("EVIDENCE_CITATION_RESTRICTED");
     expect(purgeBody.error).toContain("Archive it instead.");
+    // RF-18: pending, rejected and another account's edits cannot inflate a shared job.
+    await prisma.patch.update({ where: { id: legacyPatch.id }, data: { status: "REJECTED" } });
+    await prisma.patch.update({
+      where: { id: foreignPatch.id },
+      data: { status: "ACCEPTED", evidenceCitations: JSON.stringify([evidence.id]) },
+    });
+    expect(await getEvidenceUsage(owner.id)).toEqual([]);
+    expect(await getEvidenceUsage(other.id)).toEqual([]);
+    await prisma.patch.update({ where: { id: citationPatch.id }, data: { status: "ACCEPTED" } });
+    const usage = await getEvidenceUsage(owner.id);
+    expect(usage).toMatchObject([{
+      id: evidence.id, accepted: [{ id: job.id, versions: [{ id: variant.id }] }], suggested: [],
+    }]);
     const archive = await evidenceDELETE(
       new Request(`http://localhost/api/evidence/${evidence.id}`, {
         method: "DELETE",
@@ -195,6 +209,7 @@ describe("real PostgreSQL contracts", () => {
     expect(await prisma.evidenceItem.findUnique({ where: { id: evidence.id } })).toMatchObject({
       status: "archived",
     });
+    expect(await getEvidenceUsage(owner.id)).toEqual(usage);
   });
 
   afterAll(async () => {
@@ -202,6 +217,51 @@ describe("real PostgreSQL contracts", () => {
     await prisma.ingestedJob.deleteMany({ where: { id: { in: ingestedJobIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.job.deleteMany({ where: { id: { in: jobIds } } });
+  });
+
+  it("RF-04-2 scopes dates per viewer and filters before paginating without changing outcomes", async () => {
+    const suffix = crypto.randomUUID();
+    const first = await createTestUser(`dates-a-${suffix}@test.invalid`);
+    const second = await createTestUser(`dates-b-${suffix}@test.invalid`);
+    userIds.push(first.user.id, second.user.id);
+    const shared = await prisma.job.create({ data: { company: "Shared", rawDescription: "Calendar test" } });
+    const personal = await prisma.job.create({ data: {
+      userId: first.user.id, company: "Personal", rawDescription: "Personal calendar test",
+    } });
+    jobIds.push(shared.id, personal.id);
+    const patch = (id: string, cookie: string, body: unknown) => jobByIdPATCH(
+      authedRequest("http://localhost/api/jobs/" + id, { method: "PATCH", body: JSON.stringify(body) }, cookie),
+      { params: Promise.resolve({ id }) }
+    );
+    const list = async (cookie: string, due: string) => (await jobsGET(authedRequest(
+      "http://localhost/api/jobs?scope=tracked&limit=1&today=2028-02-29&due=" + due,
+      { method: "GET" }, cookie
+    ))).json();
+    const firstSave = await patch(shared.id, first.cookie, { deadline: "2028-02-29", followUp: "2028-03-01" });
+    expect(firstSave.status).toBe(200);
+    expect((await firstSave.json()).data).toMatchObject({ deadline: "2028-02-29", followUp: "2028-03-01" });
+    expect((await patch(personal.id, second.cookie, { deadline: "2028-02-29" })).status).toBe(404);
+    expect((await patch(shared.id, second.cookie, { company: "Forbidden", deadline: "2028-02-29" })).status).toBe(404);
+    expect((await list(first.cookie, "today"))).toMatchObject({
+      data: [{ id: shared.id, deadline: "2028-02-29" }], meta: { total: 1, totalPages: 1 },
+    });
+    expect((await list(second.cookie, "today")).meta.total).toBe(0);
+    const summary = async (cookie: string) => (await jobsGET(authedRequest(
+      "http://localhost/api/jobs?summary=schedule&today=2028-02-29", { method: "GET" }, cookie
+    ))).json();
+    expect((await summary(first.cookie)).data).toEqual({ today: 1, overdue: 0, upcoming: 0, undated: 1 });
+    expect((await summary(second.cookie)).data).toEqual({ today: 0, overdue: 0, upcoming: 0, undated: 0 });
+    const otherDetail = await jobByIdGET(authedRequest("http://localhost/api/jobs/" + shared.id,
+      { method: "GET" }, second.cookie), { params: Promise.resolve({ id: shared.id }) });
+    expect((await otherDetail.json()).data).toMatchObject({ deadline: null, followUp: null, company: "Shared" });
+    const application = await prisma.jobApplication.findFirstOrThrow({ where: { userId: first.user.id, jobId: shared.id } });
+    await prisma.jobApplication.update({ where: { id: application.id }, data: { status: "APPLIED", appliedAt: null } });
+    const cleared = await patch(shared.id, first.cookie, { deadline: null });
+    expect((await cleared.json()).data).toMatchObject({
+      status: "APPLIED", appliedAt: null, deadline: null, followUp: "2028-03-01",
+    });
+    expect(await prisma.applicationEvent.count({ where: { applicationId: application.id } })).toBe(0);
+    expect(await prisma.job.findUnique({ where: { id: shared.id } })).toEqual(shared);
   });
 
   it("searches nonempty roleTitle and keeps shared application state private per user", async () => {
@@ -432,6 +492,11 @@ describe("real PostgreSQL contracts", () => {
 
     const stale = await createProposalBatch({ userId: owner.id, masterResumeId: master.id, jobId: job.id, proposals: [proposal], gaps: [] });
     await prisma.evidenceItem.update({ where: { id: evidence.id }, data: { verifiedSummary: "Edited evidence after proposal generation." } });
+    const history = await getVariantById(applied.variantId, owner.id);
+    expect(history?.patches[0].citations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ bulletId: null, sourceTitle: evidence.title, sourceExcerpt: evidence.verifiedSummary }),
+      expect.objectContaining({ bulletId: evidence.bullets[0].id, sourceExcerpt: evidence.bullets[0].text }),
+    ]));
     await expect(applyProposalBatch({ userId: owner.id, batchId: stale.batch.batchId, revisionToken: stale.batch.revisionToken, acceptedPatchIds: [stale.verified[0].id], acknowledgedSkills: [], variantTitle: "Stale" })).rejects.toThrow("Cited evidence changed");
 
     await prisma.evidenceItem.update({ where: { id: evidence.id }, data: { verifiedSummary: "Built payment API with reliable transaction processing." } });
