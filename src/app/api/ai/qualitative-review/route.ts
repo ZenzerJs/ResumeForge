@@ -92,6 +92,7 @@ export async function POST(req: NextRequest) {
     const reviewCacheKey = hashAiCacheKey([
       "qualitative-review",
       cacheUserScope,
+      hashAiCacheKey([input.providerConfig.apiKey ?? ""]),
       input.providerConfig.provider,
       input.providerConfig.model ?? "",
       input.providerConfig.baseUrl ?? "",
@@ -101,64 +102,75 @@ export async function POST(req: NextRequest) {
       input.deterministicResult,
     ]);
 
-    const gatewayResult = await shareAiResponse(
+    type SharedQualitativeOutcome =
+      | { ok: true; data: ReturnType<typeof AtsQualitativeReviewSchema.parse> }
+      | { ok: false; status: number; error: string };
+
+    const outcome = await shareAiResponse<SharedQualitativeOutcome>(
       reviewCacheKey,
-      () =>
-        generateQualitativeReview({
+      async (): Promise<SharedQualitativeOutcome> => {
+        const gatewayResult = await generateQualitativeReview({
           providerConfig: input.providerConfig,
           typstContent: input.typstContent,
           jobRequirements: input.jobRequirements,
           rawDescription: input.rawDescription,
           deterministicResult: input.deterministicResult as any,
-        }),
+        });
+
+        if (!gatewayResult.success || !gatewayResult.rawJson) {
+          return {
+            ok: false,
+            status: 502,
+            error: sanitizeError(gatewayResult.error || "Failed to generate qualitative review."),
+          };
+        }
+
+        let parsedJson: unknown;
+        try {
+          parsedJson = extractJsonObject(gatewayResult.rawJson);
+        } catch {
+          return {
+            ok: false,
+            status: 502,
+            error:
+              "AI provider returned malformed JSON payload. Please retry — the model must return a single raw JSON object.",
+          };
+        }
+
+        const normalized = normalizeQualitativeReviewPayload(parsedJson);
+        const schemaValidation = AtsQualitativeReviewSchema.safeParse(normalized);
+        if (!schemaValidation.success) {
+          const details = schemaValidation.error.issues
+            .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+            .join("; ");
+          return {
+            ok: false,
+            status: 502,
+            error: `AI qualitative output failed schema validation: ${details}`,
+          };
+        }
+
+        return { ok: true, data: schemaValidation.data };
+      },
       {
         ttlMs: demoMode ? 0 : QUALITATIVE_REVIEW_CACHE_TTL_MS,
-        shouldCache: (res) => Boolean(res.success && res.rawJson),
+        shouldCache: (res) => res.ok,
       }
     );
 
-    if (!gatewayResult.success || !gatewayResult.rawJson) {
+    if (!outcome.ok) {
       return NextResponse.json(
         {
           success: false,
-          error: sanitizeError(gatewayResult.error || "Failed to generate qualitative review."),
+          error: outcome.error,
         },
-        { status: 502 }
-      );
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = extractJsonObject(gatewayResult.rawJson);
-    } catch {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "AI provider returned malformed JSON payload. Please retry — the model must return a single raw JSON object.",
-        },
-        { status: 502 }
-      );
-    }
-
-    const normalized = normalizeQualitativeReviewPayload(parsedJson);
-    const schemaValidation = AtsQualitativeReviewSchema.safeParse(normalized);
-    if (!schemaValidation.success) {
-      const details = schemaValidation.error.issues
-        .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
-        .join("; ");
-      return NextResponse.json(
-        {
-          success: false,
-          error: `AI qualitative output failed schema validation: ${details}`,
-        },
-        { status: 502 }
+        { status: outcome.status }
       );
     }
 
     return NextResponse.json({
       success: true,
-      data: schemaValidation.data,
+      data: outcome.data,
     });
   } catch (err) {
     return NextResponse.json(

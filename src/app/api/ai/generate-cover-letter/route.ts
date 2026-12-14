@@ -72,12 +72,13 @@ export async function POST(request: Request) {
     const coverLetterKey = hashAiCacheKey([
       "generate-cover-letter",
       userId,
+      hashAiCacheKey([resolvedConfig.apiKey ?? ""]),
       resolvedConfig.provider,
       resolvedConfig.model ?? "",
       resolvedConfig.baseUrl ?? "",
       coverLetterInputForKey,
       resolvedCandidateName,
-      Array.from(activeEvidenceIds).sort(),
+      activeEvidenceItems,
       master?.typstSource ?? "",
     ]);
     const gatewayResult = await shareAiResponse(coverLetterKey, () =>
