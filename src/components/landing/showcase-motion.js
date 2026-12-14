@@ -839,15 +839,15 @@ export function mountShowcase(container, demoMode, X, Y) {
     whenNear(book, () =>
       Promise.all(
         [
-          "/landing/book-19.webp",
-          "/landing/book-20.webp",
-          "/landing/book-21.webp",
-          "/landing/book-22.webp",
-          "/landing/book-23.webp",
-          "/landing/book-24.webp",
-          "/landing/book-25.webp",
-          "/landing/book-26.webp",
-          "/landing/book-27.webp",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
+          ".avif",
         ].map((src) => {
           let p = new Image();
           p.src = src;

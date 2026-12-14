@@ -1,7 +1,6 @@
 "use client";
 import React, { useEffect, useRef } from "react";
 import Link from "next/link";
-import { mountShowcase } from "./showcase-motion";
 import "./showcase.css";
 const WORKSPACE_LINKS = [
   {
@@ -73,7 +72,20 @@ export function LandingShowcase({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => mountShowcase(ref.current!, demoMode, X, Y), [demoMode]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
+    void import("./showcase-motion").then(({ mountShowcase }) => {
+      if (cancelled) return;
+      cleanup = mountShowcase(el, demoMode, X, Y);
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, [demoMode]);
   return (
     <div ref={ref} className="rfShowcase">
       <div className="studio">
@@ -182,7 +194,7 @@ export function LandingShowcase({
                   id="im1"
                   width="2048"
                   height="2048"
-                  href="/landing/hero-1.webp"
+                  href=".avif"
                 />
               </g>
               <g id="layer-3-document-2-bottom-right" className="part p2">
@@ -191,7 +203,7 @@ export function LandingShowcase({
                   id="im2"
                   width="2048"
                   height="2048"
-                  href="/landing/hero-2.webp"
+                  href=".avif"
                 />
               </g>
               <g id="layer-4-document-1-front-center" className="part p3">
@@ -200,7 +212,7 @@ export function LandingShowcase({
                   id="im3"
                   width="2048"
                   height="2048"
-                  href="/landing/hero-3.webp"
+                  href=".avif"
                 />
               </g>
               <g id="layer-5-paperclip" className="part p4">
@@ -209,7 +221,7 @@ export function LandingShowcase({
                   id="im4"
                   width="2048"
                   height="2048"
-                  href="/landing/hero-4.webp"
+                  href=".avif"
                 />
               </g>
               <g id="layer-6-annotation-sheet" className="part p5">
@@ -218,7 +230,7 @@ export function LandingShowcase({
                   id="im5"
                   width="2048"
                   height="2048"
-                  href="/landing/hero-5.webp"
+                  href=".avif"
                 />
               </g>
               <g filter="url(#heroCast)" opacity=".47">
@@ -259,43 +271,43 @@ export function LandingShowcase({
                   id="asset0"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-6.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset1"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-7.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset2"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-8.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset3"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-9.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset4"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-10.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset5"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-11.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="asset6"
                   width="2048"
                   height="2048"
-                  data-src="/landing/folder-12.webp"
+                  data-src=".avif"
                 />
                 <clipPath id="pocket">
                   <path d="M50 -100H1850L1670 1450 420 1735Z" />
@@ -749,37 +761,37 @@ export function LandingShowcase({
                   id="scan0"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-13.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="scan1"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-14.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="scan2"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-15.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="scan3"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-16.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="scan4"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-17.webp"
+                  data-src=".avif"
                 />
                 <image
                   id="scan5"
                   width="2048"
                   height="2048"
-                  data-src="/landing/match-18.webp"
+                  data-src=".avif"
                 />
                 <clipPath id="optics">
                   <ellipse rx="246" ry="235" />
