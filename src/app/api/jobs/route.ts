@@ -3,6 +3,7 @@ import { CreateJobSchema } from "@/lib/jd-parser/types";
 import { createJob, getJobsList, type JobStatus } from "@/lib/db/jobs";
 import { sanitizeError } from "@/lib/ai/redact";
 import { isPostedWithinParam } from "@/lib/jobs/posted-within";
+import { isCalendarDate } from "@/lib/jobs/application-dates";
 import { isWorkplaceFilter } from "@/lib/ingestion/helpers";
 import { getRequestUserId, requireUserId } from "@/lib/security/auth-request";
 
@@ -34,7 +35,23 @@ export async function GET(request: Request) {
     const postedRaw = url.searchParams.get("postedWithin");
     const workplaceRaw = url.searchParams.get("workplace");
     const scopeRaw = url.searchParams.get("scope");
+    const due = url.searchParams.get("due") ?? "all";
+    const today = url.searchParams.get("today");
+    if (url.searchParams.get("summary") === "schedule") {
+      if (!viewerUserId || !isCalendarDate(today)) {
+        return NextResponse.json({ success: false }, { status: viewerUserId ? 400 : 401 });
+      }
+      const result = await getJobsList({ scope: "tracked", userId: viewerUserId, scheduleDay: today });
+      return NextResponse.json({ success: true, data: result.meta.schedule }, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+    const filterDates = due !== "all";
+    if (filterDates && (!["today", "overdue", "upcoming", "undated"].includes(due) || !isCalendarDate(today))) {
+      return NextResponse.json({ success: false, error: "Invalid due filter or local date." }, { status: 400 });
+    }
     const result = await getJobsList({
+      ...(filterDates && today ? { due, today } : {}),
       page: Number.isFinite(page) ? page : 1,
       limit: Number.isFinite(limit) ? limit : 40,
       q,

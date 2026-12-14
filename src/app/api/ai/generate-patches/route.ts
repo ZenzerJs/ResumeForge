@@ -15,6 +15,10 @@ import { getEvidenceItems } from "@/lib/db/evidence";
 import { preparePatchRequest } from "@/lib/ai/patch-review";
 import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
 import { readReviewBody } from "@/lib/ai/review-response";
+import {
+  parseWritingPreferences,
+  writingPreferencesVersion,
+} from "@/lib/ai/writing-preferences";
 import { providerFailure } from "@/lib/ai/providers/response-error";
 import { requireUserId } from "@/lib/security/auth-request";
 import {
@@ -52,6 +56,7 @@ const GeneratePatchesRequestSchema = z.object({
       nextStepsAdvice: z.array(z.string().max(500)).max(12).optional(),
     })
     .optional(),
+  writingPreferences: z.unknown().optional(),
 });
 
 /**
@@ -85,7 +90,10 @@ async function handlePost(request: Request) {
       );
     }
 
-    const { providerConfig, jobRequirements, tailorFeedback, jobId } = parseResult.data;
+    const { providerConfig, jobRequirements, tailorFeedback, jobId, writingPreferences: rawPreferences } = parseResult.data;
+    const resolvedPreferences =
+      rawPreferences !== undefined ? parseWritingPreferences(rawPreferences) : undefined;
+    const preferencesVersion = writingPreferencesVersion(parseWritingPreferences(rawPreferences));
 
     const contextPromise = jobId
       ? captureProposalContext(userId, jobId).then(
@@ -168,12 +176,14 @@ async function handlePost(request: Request) {
       jobRequirements,
       evidenceItems: activeEvidence,
       tailorFeedback,
+      writingPreferences: resolvedPreferences,
     }, userId);
     if (input instanceof Response) return input;
     const { providerConfig: destination, ...fields } = input;
     const review = body && typeof body === "object" && "review" in body ? body.review : null;
     const revisions = {
       fields, jobId, jobRequirements, tailorFeedback,
+      writingPreferencesVersion: preferencesVersion,
       masterId: masterResume.id,
       master: context?.masterFingerprint ?? masterResume.typstSource,
       job: context?.jobFingerprint,

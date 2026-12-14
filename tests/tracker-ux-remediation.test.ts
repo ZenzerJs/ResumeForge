@@ -136,7 +136,7 @@ describe("Tracker UX Remediation & Deduplication", () => {
           onSelect: () => {},
           onStatusChange: () => {},
           onFetchFullText: () => {},
-          onDelete: () => {},
+          onArchive: () => {},
           onToggleNotes: () => {},
         })
       );
@@ -150,7 +150,7 @@ describe("Tracker UX Remediation & Deduplication", () => {
           onSelect: () => {},
           onStatusChange: () => {},
           onFetchFullText: () => {},
-          onDelete: () => {},
+          onArchive: () => {},
           onToggleNotes: () => {},
         })
       );

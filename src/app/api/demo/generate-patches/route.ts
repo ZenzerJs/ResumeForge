@@ -7,6 +7,7 @@ import { PatchResponseSchema, createVerifiedEvidenceRegistry, verifyEvidenceCita
 import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
 import { preparePatchRequest } from "@/lib/ai/patch-review";
 import { readReviewBody } from "@/lib/ai/review-response";
+import { parseWritingPreferences } from "@/lib/ai/writing-preferences";
 import { providerFailure } from "@/lib/ai/providers/response-error";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
@@ -43,6 +44,7 @@ const DemoPatchRequestSchema = z.object({
     overviewCommentary: z.string().max(4000),
     nextStepsAdvice: z.array(z.string().max(500)).max(12).optional(),
   }).optional(),
+  writingPreferences: z.unknown().optional(),
 });
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -74,12 +76,21 @@ async function handlePost(request: Request) {
     if (!parsed.success) {
       return NextResponse.json({ success: false, error: "Invalid demo tailoring payload." }, { status: 400 });
     }
-    const input = parsed.data;
+    const { writingPreferences: rawPreferences, ...input } = parsed.data;
     const activeEvidence = input.evidenceItems;
     if (activeEvidence.length === 0) {
       return NextResponse.json({ success: false, error: "Add verified local evidence before generating patches." }, { status: 422 });
     }
-    const prepared = preparePatchRequest(body, input, "demo");
+    const prepared = preparePatchRequest(
+      body,
+      {
+        ...input,
+        ...(rawPreferences !== undefined
+          ? { writingPreferences: parseWritingPreferences(rawPreferences) }
+          : {}),
+      },
+      "demo"
+    );
     if (prepared instanceof Response) return prepared;
     const result = await generatePatchProposals(prepared);
     if (!result.success || !result.rawJson) {

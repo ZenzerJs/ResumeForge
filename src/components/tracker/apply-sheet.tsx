@@ -42,7 +42,10 @@ import type { PatchProposal } from "@/lib/ai/patch-schema";
 import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
 import { generateAtsDocx } from "@/lib/export/docx";
-import { generateApplicationPackageZip } from "@/lib/export/zip";
+import { computeSha256, generateApplicationPackageZip } from "@/lib/export/zip";
+import { ApplicationTimeline } from "@/components/tracker/application-timeline";
+import { recordClientApplicationEvent } from "@/lib/applications/event-history-client";
+import type { ApplicationEventSnapshotRef } from "@/lib/applications/event-history";
 import { useApplicationChecks } from "./use-application-checks";
 import { isSafeHref } from "@/lib/security/safe-url";
 import { ResumeFacts } from "@/lib/facts/types";
@@ -74,6 +77,13 @@ export interface TrackerJobItem {
   } | null;
 }
 
+export interface ApplicationConfirmationUpdate {
+  status: "APPLIED";
+  appliedAt: string;
+  variantId: string | null;
+  updatedAt: string;
+}
+
 interface ApplySheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -81,6 +91,7 @@ interface ApplySheetProps {
   masterTypst?: string;
   masterFacts?: ResumeFacts | null;
   onVariantChange?: (jobId: string, variantId: string | null) => void;
+  onApplicationConfirmed?: (jobId: string, update: ApplicationConfirmationUpdate) => void;
 }
 
 type ApplyStep = "load" | "tailor" | "guardrail" | "score" | "export";
@@ -136,6 +147,7 @@ export function ApplySheet({
   masterTypst = "",
   masterFacts,
   onVariantChange,
+  onApplicationConfirmed,
 }: ApplySheetProps) {
   const [currentStep, setCurrentStep] = useState<ApplyStep>("load");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -146,6 +158,11 @@ export function ApplySheet({
   const [includedPosting, setIncludedPosting] = useState<string | null>(null);
   const [appliedReferences, setAppliedReferences] = useState<string[]>([]);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [lastExportSnapshot, setLastExportSnapshot] = useState<ApplicationEventSnapshotRef | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const submissionTime = React.useRef<string | null>(null);
+  const [isConfirmingSubmission, setIsConfirmingSubmission] = useState(false);
+  const [submissionMessage, setSubmissionMessage] = useState<string | null>(null);
   const [variantError, setVariantError] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(job?.appliedVariantId ?? null);
   const [patchBatch, setPatchBatch] = useState<{ batchId: string; revisionToken: string; baseTypstSource: string; jobId: string } | null>(null);
@@ -158,73 +175,101 @@ export function ApplySheet({
   const [acknowledgedSkills, setAcknowledgedSkills] = useState<string[]>([]);
   const [skillsNeedingAck, setSkillsNeedingAck] = useState<string[]>([]);
 
-  useEffect(() => {
-    if (open && job) {
-      setCurrentStep("load");
-      setTailoredTypst(masterTypst);
-      setAppliedPatchCount(0);
-      setIncludedPosting(null);
-      setAppliedReferences([]);
-      setGuardrailResult(null);
-      setAtsScore(null);
-      setExportError(null);
-      setVariantError(null);
-      setPatchBatch(null);
-      setDemoLocalPatches(false);
-      setDemoPatchBaseSource(null);
-      setPendingPatches([]);
-      setPatchGaps([]);
-      setTailoringNotice(null);
-      setPatchDecisions({});
-      setAcknowledgedSkills([]);
-      setSkillsNeedingAck([]);
-      setSelectedVariantId(job.appliedVariantId ?? null);
+  const sheetInitializationRef = React.useRef<{ jobId: string; masterTypst: string } | null>(null);
 
-      if (!masterTypst) {
-        let cancelled = false;
-        (async () => {
-          try {
-            const demoConfig = await fetchDemoConfig();
-            if (cancelled) return;
-            if (!demoConfig?.demoMode) {
-              const res = await fetch("/api/resumes");
-              const { ok, data: json } = await readApiResponse<{
-                success?: boolean;
-                data?: { isMaster?: boolean; typstSource?: string }[];
-              }>(res);
-              if (!cancelled && ok && json?.success && Array.isArray(json.data) && json.data.length > 0) {
-                const master = json.data.find((r) => r.isMaster) || json.data[0];
-                if (master?.typstSource) {
-                  setTailoredTypst(master.typstSource);
-                  return;
-                }
+  useEffect(() => {
+    if (!open || !job) {
+      sheetInitializationRef.current = null;
+      return;
+    }
+    if (
+      sheetInitializationRef.current?.jobId === job.id &&
+      sheetInitializationRef.current.masterTypst === masterTypst
+    ) return;
+    sheetInitializationRef.current = { jobId: job.id, masterTypst };
+
+    setCurrentStep("load");
+    setTailoredTypst(masterTypst);
+    setAppliedPatchCount(0);
+    setIncludedPosting(null);
+    setAppliedReferences([]);
+    setGuardrailResult(null);
+    setAtsScore(null);
+    setExportError(null);
+    setLastExportSnapshot(null);
+    setSubmissionMessage(null);
+    setVariantError(null);
+    setPatchBatch(null);
+    setDemoLocalPatches(false);
+    setDemoPatchBaseSource(null);
+    setPendingPatches([]);
+    setPatchGaps([]);
+    setTailoringNotice(null);
+    setPatchDecisions({});
+    setAcknowledgedSkills([]);
+    setSkillsNeedingAck([]);
+    setSelectedVariantId(job.appliedVariantId ?? null);
+
+    if (!masterTypst) {
+      let cancelled = false;
+      (async () => {
+        try {
+          const demoConfig = await fetchDemoConfig();
+          if (cancelled) return;
+          if (!demoConfig?.demoMode) {
+            const res = await fetch("/api/resumes");
+            const { ok, data: json } = await readApiResponse<{
+              success?: boolean;
+              data?: { isMaster?: boolean; typstSource?: string }[];
+            }>(res);
+            if (!cancelled && ok && json?.success && Array.isArray(json.data) && json.data.length > 0) {
+              const master = json.data.find((r) => r.isMaster) || json.data[0];
+              if (master?.typstSource) {
+                setTailoredTypst(master.typstSource);
+                return;
               }
             }
-          } catch {}
-          if (typeof window !== "undefined") {
-            const localSource = workspaceStorage.getItem("resumeforge_typst_source");
-            if (!cancelled && localSource) {
-              setTailoredTypst(localSource);
-            }
           }
-        })();
-        return () => {
-          cancelled = true;
-        };
-      }
+        } catch {}
+        if (typeof window !== "undefined") {
+          const localSource = workspaceStorage.getItem("resumeforge_typst_source");
+          if (!cancelled && localSource) {
+            setTailoredTypst(localSource);
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [open, job, masterTypst]);
 
   const workingTypst = tailoredTypst || masterTypst;
   const checks = useApplicationChecks(open, job?.id ?? "", job?.company ?? "", workingTypst, job?.missingProof ?? []);
   const postingText = includedPosting === job?.rawDescription ? includedPosting : null;
+  const jobMetadata = JSON.stringify([job?.roleTitle, job?.location, job?.salarySnippet, job?.requirements]);
   const packageRevision = React.useMemo(() => ({
-    documents: checks.revision, postingText, appliedReferences, role: job?.roleTitle,
-  }), [checks.revision, postingText, appliedReferences, job?.roleTitle]);
+    documents: checks.revision, postingText, appliedReferences, jobMetadata, selectedVariantId, atsScore, masterTypst,
+  }), [checks.revision, postingText, appliedReferences, jobMetadata, selectedVariantId, atsScore, masterTypst]);
   const { nameFields, exportName, versionLabel, filenames, saveExport } = useResumeExport({
     source: workingTypst, documentKey: job?.id, company: job?.company, roleTitle: job?.roleTitle,
     suggest: open && !!guardrailResult, unavailable: !open || checks.blocked, packageRevision, active: open,
   });
+
+  // A change and subsequent undo must still invalidate an in-flight export.
+  const exportRevision = React.useMemo(() => ({ packageRevision, exportName, versionLabel, blocked: checks.blocked }),
+    [packageRevision, exportName, versionLabel, checks.blocked]);
+  const activeRevision = React.useRef<typeof exportRevision | null>(null);
+  React.useLayoutEffect(() => {
+    activeRevision.current = exportRevision;
+    submissionTime.current = null;
+    setLastExportSnapshot(null);
+    setSubmissionMessage(null);
+    setIsExporting(false);
+    setIsConfirmingSubmission(false);
+    return () => { activeRevision.current = null; };
+  }, [exportRevision]);
+  const isCurrent = () => activeRevision.current === exportRevision;
 
   const privacy = useServerReview();
   const patchInputRevision = React.useRef(0);
@@ -544,74 +589,124 @@ export function ApplySheet({
     }
   };
 
-  const handleDownloadPdf = async () => {
-    try {
-      setExportError(null);
-      assertCanExport(workingTypst, masterFacts);
+  const buildSnapshotRef = async (packageHash: string): Promise<ApplicationEventSnapshotRef> => {
+    const sourceHash = (await computeSha256(workingTypst)).slice(0, 16);
+    const revisionParts = [
+      versionLabel.trim() || null,
+      `source:${sourceHash}`,
+    ].filter((part): part is string => Boolean(part));
+    return {
+      ...(selectedVariantId ? { variantId: selectedVariantId } : {}),
+      packageHash,
+      revision: revisionParts.join(" · ").slice(0, 256),
+    };
+  };
 
-      const pdfBytes = checks.requireMeasurement().compiledPdf;
-      const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
-      saveExport(blob, "pdf");
+  const recordExportEvent = async (bytes: Uint8Array) => {
+    const packageHash = await computeSha256(bytes);
+    const snapshotRef = await buildSnapshotRef(packageHash);
+    if (!isCurrent()) return;
+    try {
+      await recordClientApplicationEvent(job.id, {
+        eventType: "exported",
+        occurredAt: new Date().toISOString(),
+        snapshotRef,
+      });
+      if (isCurrent()) setLastExportSnapshot(snapshotRef);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Failed to download PDF");
+      throw new Error(err instanceof Error
+        ? `Download completed, but the export could not be added to the application timeline: ${err.message}`
+        : "Download completed, but the export could not be added to the application timeline.");
     }
   };
 
-  const handleDownloadDocx = async () => {
+  const handleConfirmSubmission = async () => {
+    if (isConfirmingSubmission || isExporting || !isCurrent() || !lastExportSnapshot?.packageHash || checks.blocked || guardrailResult?.hasHardViolations) return;
+    setIsConfirmingSubmission(true);
+    setExportError(null);
+    setSubmissionMessage(null);
     try {
-      setExportError(null);
-      assertCanExport(workingTypst, masterFacts);
-
-      checks.requireMeasurement();
-      const docxBytes = await generateAtsDocx(workingTypst, {
-        facts: masterFacts || undefined,
+      const snapshotRef = lastExportSnapshot;
+      const snapshotIdentity = [snapshotRef.variantId, snapshotRef.packageHash, snapshotRef.revision]
+        .filter((part): part is string => Boolean(part))
+        .join(":");
+      const snapshotFingerprint = (await computeSha256(snapshotIdentity)).slice(0, 24);
+      if (!isCurrent()) return;
+      submissionTime.current ??= new Date().toISOString();
+      const result = await recordClientApplicationEvent(job.id, {
+        eventType: "applied",
+        occurredAt: submissionTime.current,
+        snapshotRef,
+        idempotencyKey: `applied-confirmation:${job.id}:${snapshotFingerprint}`.slice(0, 128),
       });
-      const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
-        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      if (!isCurrent()) return;
+      onApplicationConfirmed?.(job.id, {
+        status: "APPLIED",
+        appliedAt: result.event.occurredAt,
+        variantId: result.application?.variantId !== undefined ? result.application.variantId ?? null : selectedVariantId,
+        updatedAt: result.application?.updatedAt ? new Date(result.application.updatedAt).toISOString() : new Date().toISOString(),
       });
-      saveExport(blob, "docx");
+      setSubmissionMessage(result.replayed
+        ? "Submission was already recorded for this snapshot; the timeline was not duplicated."
+        : `Submission recorded at ${new Date(result.event.occurredAt).toLocaleString()} with its snapshot reference.`);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Failed to download DOCX");
+      if (isCurrent()) setExportError(err instanceof Error ? err.message : "Failed to confirm submission.");
+    } finally {
+      if (isCurrent()) setIsConfirmingSubmission(false);
     }
   };
 
-  const handleDownloadZip = async () => {
+  const handleDownload = async (format: "pdf" | "docx" | "zip") => {
+    if (!isCurrent() || isExporting || isConfirmingSubmission) return;
+    setIsExporting(true);
+    setLastExportSnapshot(null);
+    setSubmissionMessage(null);
+    submissionTime.current = null;
     try {
       setExportError(null);
       assertCanExport(workingTypst, masterFacts);
-
-      const zipBytes = await generateApplicationPackageZip({
-        ...checks.requireMeasurement(),
-        coverLetter: checks.letter,
-        postingText,
-        citationReferences: appliedReferences,
-        typstSource: workingTypst,
-        exportName,
-        versionLabel,
-        masterFacts: masterFacts || undefined,
-        job: job
-          ? {
+      const measurement = checks.requireMeasurement();
+      const bytes = format === "pdf" ? measurement.compiledPdf
+        : format === "docx" ? await generateAtsDocx(workingTypst, { facts: masterFacts || undefined })
+        : await generateApplicationPackageZip({
+            ...measurement,
+            coverLetter: checks.letter,
+            postingText,
+            citationReferences: appliedReferences,
+            typstSource: workingTypst,
+            exportName,
+            versionLabel,
+            masterFacts: masterFacts || undefined,
+            job: {
               company: job.company,
               roleTitle: job.roleTitle,
               location: job.location,
               salarySnippet: job.salarySnippet,
               requirements: job.requirements,
-            }
-          : null,
-        atsScore: atsScore || undefined,
-      });
-      const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
-        type: "application/zip",
-      });
-      saveExport(blob, "zip");
+            },
+            atsScore: atsScore || undefined,
+          });
+      if (!isCurrent()) return;
+      const type = {
+        pdf: "application/pdf", zip: "application/zip",
+        docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }[format];
+      saveExport(new Blob([new Uint8Array(bytes)], { type }), format);
+      await recordExportEvent(bytes);
     } catch (err) {
-      setExportError(
+      if (isCurrent()) setExportError(
         err instanceof Error
           ? err.message
           : "Package creation failed. You can try again or download individual PDF / DOCX files below."
       );
+    } finally {
+      if (isCurrent()) setIsExporting(false);
     }
   };
+
+  const handleDownloadPdf = () => handleDownload("pdf");
+  const handleDownloadDocx = () => handleDownload("docx");
+  const handleDownloadZip = () => handleDownload("zip");
 
   const stepIndex = {
     load: 1,
@@ -622,6 +717,7 @@ export function ApplySheet({
   }[currentStep];
 
   const hasHardViolations = Boolean(guardrailResult?.hasHardViolations);
+  const downloadDisabled = hasHardViolations || checks.blocked || isExporting || isConfirmingSubmission;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -654,6 +750,7 @@ export function ApplySheet({
                 name="sentVariantId"
                 className="mt-1 w-full rounded border border-hairline bg-inset px-2 py-1.5 text-xs text-foreground"
                 value={selectedVariantId ?? ""}
+                disabled={isConfirmingSubmission}
                 aria-label="Sent variant"
                 data-testid="apply-sheet-variant-select"
                 onChange={(e) => {
@@ -672,6 +769,7 @@ export function ApplySheet({
           )}
 
           {checks.checklist}
+          <ApplicationTimeline jobId={job.id} compact />
           {job.rawDescription?.trim() && (
             <label className="flex min-h-11 items-center gap-2 text-sm">
               <input id="attach-posting" name="attach-posting" type="checkbox" checked={!!postingText}
@@ -823,6 +921,7 @@ export function ApplySheet({
                 <button
                   type="button"
                   onClick={handleDownloadPdf}
+                  disabled={downloadDisabled}
                   data-testid="fallback-apply-pdf-btn"
                   className="px-2 py-0.5 rounded bg-status-danger/10 hover:bg-status-danger/20 text-status-danger border border-status-danger/30 font-medium"
                 >
@@ -831,6 +930,7 @@ export function ApplySheet({
                 <button
                   type="button"
                   onClick={handleDownloadDocx}
+                  disabled={downloadDisabled}
                   data-testid="fallback-apply-docx-btn"
                   className="px-2 py-0.5 rounded bg-status-danger/10 hover:bg-status-danger/20 text-status-danger border border-status-danger/30 font-medium"
                 >
@@ -873,7 +973,7 @@ export function ApplySheet({
                   type="button"
                   variant="outline"
                   onClick={handleDownloadPdf}
-                  disabled={hasHardViolations || checks.blocked}
+                  disabled={downloadDisabled}
                   data-testid="apply-download-pdf-btn"
                   className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
                 >
@@ -884,7 +984,7 @@ export function ApplySheet({
                   type="button"
                   variant="outline"
                   onClick={handleDownloadDocx}
-                  disabled={hasHardViolations || checks.blocked}
+                  disabled={downloadDisabled}
                   data-testid="apply-download-docx-btn"
                   className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
                 >
@@ -897,7 +997,7 @@ export function ApplySheet({
                 type="button"
                 variant="outline"
                 onClick={handleDownloadZip}
-                disabled={hasHardViolations || checks.blocked}
+                disabled={downloadDisabled}
                 data-testid="apply-download-zip-btn"
                 className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
               >
@@ -917,6 +1017,29 @@ export function ApplySheet({
                   Open Employer Application
                 </a>
               )}
+
+              <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/10 p-3">
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  {lastExportSnapshot
+                    ? "Confirm only after you submit this download to the employer or recruiter."
+                    : isExporting ? "Recording your export…" : "Download the current version before confirming submission."}
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => void handleConfirmSubmission()}
+                  disabled={downloadDisabled || !lastExportSnapshot?.packageHash}
+                  data-testid="confirm-submission-btn"
+                  className="w-full text-xs font-semibold"
+                >
+                  {isConfirmingSubmission ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                  Confirm submission as applied
+                </Button>
+                {submissionMessage && (
+                  <p role="status" data-testid="submission-confirmation-message" className="text-xs text-text-secondary">
+                    {submissionMessage}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </SheetFooter>

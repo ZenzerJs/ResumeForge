@@ -1,8 +1,8 @@
 "use client";
 
-import { guestMigrationStorage } from "@/lib/workspace-storage";
+import { guestMigrationStorage, workspaceInvalidated } from "@/lib/workspace-storage";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -12,33 +12,28 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { CloudUpload, X, CheckCircle2, Loader2, FileText, AlertTriangle, RefreshCw, ShieldAlert } from "lucide-react";
+import { CloudUpload, CheckCircle2, Loader2, FileText, AlertTriangle, RefreshCw, ShieldAlert, Briefcase, Database, NotebookPen, Mail, History } from "lucide-react";
 import {
   GuestEvidenceOrderIndexSchema,
   GuestEvidenceStatusSchema,
   type GuestEvidenceItemPayload,
 } from "@/lib/guest-evidence";
-
 import {
-  evaluateGuestMigrationState,
-  hasPendingGuestDraftInStorage,
-  hasPendingGuestEvidence,
-  isCustomGuestDraftSource,
-  type StorageReadOnlyLike,
-  type StorageReadWriteLike,
-} from "@/lib/auth/guest-migration-check";
-export {
-  evaluateGuestMigrationState,
-  hasPendingGuestDraftInStorage,
-  hasPendingGuestEvidence,
-  isCustomGuestDraftSource,
-  type StorageReadOnlyLike,
-  type StorageReadWriteLike,
-};
+  GUEST_EVIDENCE_MIGRATION_BATCH_SIZE,
+} from "@/lib/guest-migration";
+import {
+  readGuestMigrationInventory,
+  type GuestMigrationInventory,
+} from "@/lib/guest-migration-inventory";
+import { executeGuestMigrationBatches } from "@/lib/guest-migration-client";
+
+export { executeGuestMigrationBatches } from "@/lib/guest-migration-client";
+import { hasPendingGuestDraftInStorage } from "@/lib/auth/guest-migration-check";
+export * from "@/lib/auth/guest-migration-check";
 
 export type ConflictStrategy = "IMPORT_AS_DRAFT" | "REPLACE_MASTER" | "DISCARD";
 
-export const GUEST_EVIDENCE_BATCH_SIZE = 50;
+export const GUEST_EVIDENCE_BATCH_SIZE = GUEST_EVIDENCE_MIGRATION_BATCH_SIZE;
 
 export interface ParsedGuestEvidenceEntries {
   items: GuestEvidenceItemPayload[];
@@ -103,175 +98,55 @@ export function parseGuestEvidenceItems(
   return parseGuestEvidenceEntries(rawEvidence).items;
 }
 
-export async function executeGuestMigrationBatches(params: {
-  storage: StorageReadWriteLike | null | undefined;
-  fetchFn: typeof fetch;
-  draftSource: string | null | undefined;
-  hasCustomResumeDraft: boolean;
-  evidenceItems: GuestEvidenceItemPayload[];
-  rawEvidenceEntries?: unknown[];
-  strategy: ConflictStrategy;
-  confirmReplaceMaster: boolean;
-  migrationId: string;
-  onResumeMigrated?: () => void;
-  onRemainingEvidenceChange?: (remaining: GuestEvidenceItemPayload[], remainingRaw: unknown[]) => void;
-}): Promise<
-  | { ok: true; remainingEvidence: GuestEvidenceItemPayload[] }
-  | { ok: false; error: string; remainingEvidence: GuestEvidenceItemPayload[] }
-> {
-  const {
-    storage,
-    fetchFn,
-    draftSource,
-    hasCustomResumeDraft,
-    evidenceItems,
-    rawEvidenceEntries,
-    strategy,
-    confirmReplaceMaster,
-    migrationId,
-    onResumeMigrated,
-    onRemainingEvidenceChange,
-  } = params;
-
-  const hasValidDraft = hasCustomResumeDraft && Boolean(draftSource && draftSource.trim().length > 0);
-
-  if (strategy === "DISCARD") {
-    const res = await fetchFn("/api/auth/migrate-guest-drafts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        conflictStrategy: "DISCARD",
-        migrationId,
-        ...(hasValidDraft ? { title: "Imported Guest Resume", typstSource: draftSource } : { evidenceOnly: true }),
-      }),
-    });
-    const json = await res.json().catch(() => null);
-    if (res.ok && json?.success) {
-      return { ok: true, remainingEvidence: [] };
-    }
-    return {
-      ok: false,
-      error: json?.message || json?.error || "Failed to discard guest draft.",
-      remainingEvidence: evidenceItems,
-    };
-  }
-
-  if (evidenceItems.length === 0) {
-    if (!hasValidDraft) {
-      return { ok: true, remainingEvidence: [] };
-    }
-    const res = await fetchFn("/api/auth/migrate-guest-drafts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "Imported Guest Resume",
-        typstSource: draftSource,
-        conflictStrategy: strategy,
-        confirmReplaceMaster: strategy === "REPLACE_MASTER" ? confirmReplaceMaster : undefined,
-        migrationId,
-      }),
-    });
-    const json = await res.json().catch(() => null);
-    if (res.ok && json?.success) {
-      storage?.removeItem("resumeforge_typst_source");
-      storage?.removeItem("resumeforge_has_guest_draft");
-      onResumeMigrated?.();
-      return { ok: true, remainingEvidence: [] };
-    }
-    return {
-      ok: false,
-      error: json?.message || json?.error || "Failed to import guest draft to account.",
-      remainingEvidence: [],
-    };
-  }
-
-  let remaining = [...evidenceItems];
-  let remainingRaw =
-    rawEvidenceEntries && rawEvidenceEntries.length === evidenceItems.length
-      ? [...rawEvidenceEntries]
-      : [...evidenceItems];
-  let sentResume = false;
-
-  while (remaining.length > 0) {
-    const batch = remaining.slice(0, GUEST_EVIDENCE_BATCH_SIZE);
-    const includeResume = !sentResume && hasValidDraft;
-    const payload = includeResume
-      ? {
-          title: "Imported Guest Resume",
-          typstSource: draftSource,
-          conflictStrategy: strategy,
-          confirmReplaceMaster: strategy === "REPLACE_MASTER" ? confirmReplaceMaster : undefined,
-          evidenceItems: batch,
-          migrationId,
-        }
-      : {
-          evidenceOnly: true,
-          conflictStrategy: strategy,
-          evidenceItems: batch,
-          migrationId,
-        };
-
-    const res = await fetchFn("/api/auth/migrate-guest-drafts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.success) {
+export function getGuestMigrationCopy(
+  hasResumeDraft: boolean,
+  hasGuestEvidence: boolean,
+  counts?: { jobs: number; coverLetters: number; notes: number },
+) {
+  if (!counts) {
+    if (!hasResumeDraft) {
       return {
-        ok: false,
-        error: json?.message || json?.error || "Failed to import guest draft to account.",
-        remainingEvidence: remaining,
+        title: "Unsaved Guest Evidence Detected",
+        description:
+          "We found guest Evidence Bank items in this browser. Choose whether to import or discard them.",
+        importLabel: "Import Guest Evidence (Recommended)",
+        importDescription:
+          "Adds your browser Evidence Bank items to your account without touching your Master Resume.",
+        discardLabel: "Discard Local Evidence",
+        discardDescription:
+          "Clear local browser evidence items without importing to your account.",
+        discardButtonLabel: "Discard Evidence",
       };
     }
-
-    if (includeResume) {
-      sentResume = true;
-      storage?.removeItem("resumeforge_typst_source");
-      storage?.removeItem("resumeforge_has_guest_draft");
-      onResumeMigrated?.();
-    }
-
-    remaining = remaining.slice(batch.length);
-    remainingRaw = remainingRaw.slice(batch.length);
-    if (remaining.length > 0) {
-      storage?.setItem("resumeforge_guest_evidence", JSON.stringify(remainingRaw));
-    } else {
-      storage?.removeItem("resumeforge_guest_evidence");
-    }
-    onRemainingEvidenceChange?.(remaining, remainingRaw);
-  }
-
-  return { ok: true, remainingEvidence: [] };
-}
-
-export function getGuestMigrationCopy(hasResumeDraft: boolean, hasGuestEvidence: boolean) {
-  if (!hasResumeDraft) {
     return {
-      title: "Unsaved Guest Evidence Detected",
+      title: "Unsaved Guest Draft Detected",
       description:
-        "We found guest Evidence Bank items in this browser. Choose whether to import or discard them.",
-      importLabel: "Import Guest Evidence (Recommended)",
+        "We found a resume draft in this browser from your unauthenticated session. Choose how to synchronize it with your account.",
+      importLabel: "Import as Draft Resume (Recommended)",
       importDescription:
-        "Adds your browser Evidence Bank items to your account without touching your Master Resume.",
-      discardLabel: "Discard Local Evidence",
-      discardDescription:
-        "Clear local browser evidence items without importing to your account.",
-      discardButtonLabel: "Discard Evidence",
+        "Saves draft safely without overwriting your existing Master Resume.",
+      discardLabel: hasGuestEvidence ? "Discard Local Draft & Evidence" : "Discard Local Draft",
+      discardDescription: hasGuestEvidence
+        ? "Clear this local draft and evidence items without importing to your account."
+        : "Clear this local draft without importing to your account.",
+      discardButtonLabel: hasGuestEvidence ? "Discard Draft & Evidence" : "Discard Draft",
     };
   }
+
+  const workspaceLabel = counts.jobs > 0 && !hasResumeDraft && !hasGuestEvidence
+    ? "Guest Jobs"
+    : "Guest Workspace";
   return {
-    title: "Unsaved Guest Draft Detected",
+    title: `Unsaved ${workspaceLabel} Detected`,
     description:
-      "We found a resume draft in this browser from your unauthenticated session. Choose how to synchronize it with your account.",
-    importLabel: "Import as Draft Resume (Recommended)",
+      "We found guest workspace data in this browser. Review the inventory and conflicts before synchronizing it with your account.",
+    importLabel: "Import Guest Workspace (Recommended)",
     importDescription:
-      "Saves draft safely without overwriting your existing Master Resume.",
-    discardLabel: hasGuestEvidence ? "Discard Local Draft & Evidence" : "Discard Local Draft",
-    discardDescription: hasGuestEvidence
-      ? "Clear this local draft and evidence items without importing to your account."
-      : "Clear this local draft without importing to your account.",
-    discardButtonLabel: hasGuestEvidence ? "Discard Draft & Evidence" : "Discard Draft",
+      "Adds eligible jobs, notes, statuses, cover letters, evidence, and resumes to your account without touching your existing Master Resume by default.",
+    discardLabel: "Discard Guest Workspace",
+    discardDescription:
+      "Clear local browser guest data without importing it to your account.",
+    discardButtonLabel: "Discard Workspace",
   };
 }
 
@@ -281,7 +156,41 @@ export interface GuestMigrationModalProps {
   draftSource?: string | null;
   hasCustomResumeDraft?: boolean;
   hasExistingMaster?: boolean;
+  accountUserId?: string;
   onSuccess?: () => void;
+}
+
+function readInventorySafely(): GuestMigrationInventory {
+  if (typeof window === "undefined") {
+    return {
+      resumes: [],
+      evidenceItems: [],
+      jobs: [],
+      counts: { resumes: 0, evidence: 0, jobs: 0, notes: 0, statuses: 0, coverLetters: 0, events: 0 },
+      referenceIssues: [],
+      conflicts: {
+        hasLocalMasterResume: false,
+        duplicateEvidenceTitleCount: 0,
+        duplicateRequisitionCount: 0,
+        unresolvedReferenceCount: 0,
+        reviewItemCount: 0,
+      },
+      hasInventory: false,
+    };
+  }
+  return readGuestMigrationInventory(guestMigrationStorage);
+}
+
+function inventoryRow(label: string, value: number, testId: string, icon: React.ReactNode) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-md border border-hairline bg-inset px-2.5 py-1.5" data-testid={testId}>
+      <span className="flex items-center gap-2 text-text-secondary">
+        {icon}
+        {label}
+      </span>
+      <span className="font-mono-data font-semibold text-foreground">{value}</span>
+    </div>
+  );
 }
 
 export function GuestMigrationModal({
@@ -290,6 +199,7 @@ export function GuestMigrationModal({
   draftSource,
   hasCustomResumeDraft,
   hasExistingMaster = false,
+  accountUserId,
   onSuccess,
 }: GuestMigrationModalProps) {
   const [strategy, setStrategy] = useState<ConflictStrategy>("IMPORT_AS_DRAFT");
@@ -297,6 +207,7 @@ export function GuestMigrationModal({
   const [isMigrating, setIsMigrating] = useState(false);
   const [hasMigratedResume, setHasMigratedResume] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [inventory, setInventory] = useState<GuestMigrationInventory>(() => readInventorySafely());
 
   const [migrationId] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -317,12 +228,6 @@ export function GuestMigrationModal({
     if (typeof window === "undefined") return { items: [], rawEntries: [] };
     return parseGuestEvidenceEntries(guestMigrationStorage.getItem("resumeforge_guest_evidence"));
   });
-
-  useEffect(() => {
-    if (!isOpen || typeof window === "undefined") return;
-    setGuestEvidenceState(parseGuestEvidenceEntries(guestMigrationStorage.getItem("resumeforge_guest_evidence")));
-  }, [isOpen]);
-
   const guestEvidenceItems = guestEvidenceState.items;
 
   if (!isOpen) return null;
@@ -330,30 +235,48 @@ export function GuestMigrationModal({
   const hasResumeDraft =
     !hasMigratedResume &&
     (hasCustomResumeDraft ?? Boolean(draftSource && draftSource.trim().length > 0));
-  const copy = getGuestMigrationCopy(hasResumeDraft, guestEvidenceItems.length > 0);
+  const copy = getGuestMigrationCopy(hasResumeDraft, inventory.counts.evidence > 0, inventory.counts);
+  const hasInventoryData = inventory.counts.resumes + inventory.counts.evidence + inventory.counts.jobs > 0;
+  const unresolvedReferenceCount = inventory.referenceIssues.length;
+  const masterConflict = inventory.conflicts.hasLocalMasterResume && hasExistingMaster;
+
+  const clearDiscardedWorkspace = () => {
+    guestMigrationStorage.removeItem("resumeforge_typst_source");
+    guestMigrationStorage.removeItem("resumeforge_has_guest_draft");
+    guestMigrationStorage.removeItem("resumeforge_guest_evidence");
+    guestMigrationStorage.removeItem("resumeforge_guest_jobs");
+    guestMigrationStorage.removeItem("resumeforge_application_events");
+    guestMigrationStorage.removeItem("resumeforge_workspace_backup_state");
+  };
 
   const handleMigrate = async () => {
     if (hasResumeDraft && strategy === "REPLACE_MASTER" && !confirmReplaceMaster) {
       setError("Explicit confirmation is required to replace your active Master Resume.");
       return;
     }
+    if (!accountUserId) {
+      setError("Unable to verify the active account. Refresh the page before migrating guest data.");
+      return;
+    }
 
     const lockKey = "resumeforge_migration_lock";
+    let lockToken: string | null = null;
 
     try {
       setIsMigrating(true);
       setError(null);
 
-      // Cross-tab concurrency lock (15s TTL)
       if (typeof window !== "undefined") {
         const now = Date.now();
         const existingLock = guestMigrationStorage.getItem(lockKey);
-        if (existingLock && now - parseInt(existingLock, 10) < 15000) {
+        const existingLockTime = Number.parseInt(existingLock?.split(":").pop() ?? "", 10);
+        if (existingLock && Number.isFinite(existingLockTime) && now - existingLockTime < 15000) {
           setError("A migration is already in progress in another tab. Please wait a moment.");
           setIsMigrating(false);
           return;
         }
-        guestMigrationStorage.setItem(lockKey, String(now));
+        lockToken = `${migrationId}:${now}`;
+        guestMigrationStorage.setItem(lockKey, lockToken);
       }
 
       const result = await executeGuestMigrationBatches({
@@ -363,24 +286,26 @@ export function GuestMigrationModal({
         hasCustomResumeDraft: hasResumeDraft,
         evidenceItems: guestEvidenceItems,
         rawEvidenceEntries: guestEvidenceState.rawEntries,
+        inventory,
         strategy: !hasResumeDraft && strategy === "REPLACE_MASTER" ? "IMPORT_AS_DRAFT" : strategy,
         confirmReplaceMaster,
         migrationId,
+        accountUserId,
+        shouldAbort: () => workspaceInvalidated(),
         onResumeMigrated: () => setHasMigratedResume(true),
         onRemainingEvidenceChange: (remaining, remainingRaw) =>
           setGuestEvidenceState({ items: remaining, rawEntries: remainingRaw }),
       });
 
       if (result.ok) {
-        // Strict cleanup ONLY after all batches succeed
         if (typeof window !== "undefined") {
-          guestMigrationStorage.removeItem("resumeforge_typst_source");
-          guestMigrationStorage.removeItem("resumeforge_has_guest_draft");
-          guestMigrationStorage.removeItem("resumeforge_guest_evidence");
+          if (strategy === "DISCARD") clearDiscardedWorkspace();
           guestMigrationStorage.removeItem("resumeforge_migration_id");
           guestMigrationStorage.removeItem("resumeforge_migration_dismissed");
           guestMigrationStorage.removeItem(lockKey);
-          guestMigrationStorage.setItem("resumeforge_draft_migrated", "true");
+          if (!hasPendingGuestDraftInStorage(guestMigrationStorage)) {
+            guestMigrationStorage.setItem("resumeforge_draft_migrated", "true");
+          }
           window.dispatchEvent(
             new CustomEvent("resumeforge:guest-draft-migrated", { detail: { strategy } })
           );
@@ -388,12 +313,13 @@ export function GuestMigrationModal({
         onSuccess?.();
         onClose();
       } else {
+        setInventory(readInventorySafely());
         setError(result.error);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error during draft import.");
+      setError(err instanceof Error ? err.message : "Network error during guest workspace import.");
     } finally {
-      if (typeof window !== "undefined") {
+      if (typeof window !== "undefined" && lockToken && guestMigrationStorage.getItem(lockKey) === lockToken) {
         guestMigrationStorage.removeItem(lockKey);
       }
       setIsMigrating(false);
@@ -408,13 +334,15 @@ export function GuestMigrationModal({
   };
 
   const isConfirmDisabled =
-    isMigrating || (hasResumeDraft && strategy === "REPLACE_MASTER" && !confirmReplaceMaster);
+    isMigrating ||
+    (strategy !== "DISCARD" && !hasInventoryData) ||
+    (hasResumeDraft && strategy === "REPLACE_MASTER" && !confirmReplaceMaster);
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleDismiss()}>
       <DialogContent
         data-testid="guest-migration-modal"
-        className="max-w-lg bg-elevated border-hairline text-foreground shadow-2xl"
+        className="max-w-2xl bg-elevated border-hairline text-foreground shadow-2xl"
       >
         <DialogHeader>
           <div className="flex items-center gap-2 text-primary">
@@ -428,8 +356,64 @@ export function GuestMigrationModal({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3.5 py-2 text-xs">
-          {/* Draft Preview (or Evidence-Only Summary) */}
+        <div className="max-h-[68vh] space-y-3.5 overflow-y-auto py-2 pr-1 text-xs">
+          <div className="space-y-2" data-testid="guest-migration-inventory">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-primary">Guest workspace inventory</span>
+              {unresolvedReferenceCount > 0 ? (
+                <span className="rounded-full border border-status-warning/40 bg-status-warning/10 px-2 py-0.5 font-mono-data text-xs text-status-warning" data-testid="guest-migration-review-badge">
+                  {unresolvedReferenceCount} reference{unresolvedReferenceCount === 1 ? "" : "s"} need review
+                </span>
+              ) : (
+                <span className="rounded-full border border-status-success/30 bg-status-success/10 px-2 py-0.5 font-mono-data text-xs text-status-success">
+                  Ready to review
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {inventoryRow("Resumes", inventory.counts.resumes, "inventory-resumes", <FileText className="size-3.5 text-signal" />)}
+              {inventoryRow("Evidence", inventory.counts.evidence, "inventory-evidence", <Database className="size-3.5 text-signal" />)}
+              {inventoryRow("Jobs", inventory.counts.jobs, "inventory-jobs", <Briefcase className="size-3.5 text-signal" />)}
+              {inventoryRow("Notes", inventory.counts.notes, "inventory-notes", <NotebookPen className="size-3.5 text-signal" />)}
+              {inventoryRow("Job statuses", inventory.counts.statuses, "inventory-statuses", <CheckCircle2 className="size-3.5 text-signal" />)}
+              {inventoryRow("Cover letters", inventory.counts.coverLetters, "inventory-cover-letters", <Mail className="size-3.5 text-signal" />)}
+              {inventoryRow("Status events", inventory.counts.events, "inventory-events", <History className="size-3.5 text-signal" />)}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 rounded-md border border-hairline bg-inset p-2.5" data-testid="guest-migration-conflict-preview">
+            <span className="font-semibold text-primary">Conflict preview</span>
+            <ul className="space-y-1 text-text-secondary">
+              <li data-testid="master-conflict-preview">
+                {masterConflict
+                  ? "Master conflict: your account already has a master resume. The guest master will import as a separate draft unless you explicitly confirm replacement."
+                  : inventory.conflicts.hasLocalMasterResume
+                    ? "No account master conflict detected. The guest master can become your baseline if none exists."
+                    : "No guest master resume is included in this migration."}
+              </li>
+              <li data-testid="evidence-conflict-preview">
+                {inventory.conflicts.duplicateEvidenceTitleCount > 0
+                  ? `${inventory.conflicts.duplicateEvidenceTitleCount} duplicate local evidence title${inventory.conflicts.duplicateEvidenceTitleCount === 1 ? "" : "s"} detected; records are preserved separately and should be reviewed after import.`
+                  : "No duplicate local evidence titles detected."}
+              </li>
+              <li>
+                {inventory.conflicts.duplicateRequisitionCount > 0
+                  ? `${inventory.conflicts.duplicateRequisitionCount} duplicate local requisition entr${inventory.conflicts.duplicateRequisitionCount === 1 ? "y" : "ies"} will be deduplicated; distinct requisitions with the same title remain separate.`
+                  : "No duplicate local requisitions detected."}
+              </li>
+              <li>
+                {unresolvedReferenceCount > 0
+                  ? `${unresolvedReferenceCount} missing evidence or bullet reference${unresolvedReferenceCount === 1 ? "" : "s"} will be preserved as review-required citation markers instead of being silently dropped.`
+                  : "Evidence and cover-letter citations resolve to the migrated guest inventory."}
+              </li>
+              {inventory.conflicts.reviewItemCount > 0 ? (
+                <li className="text-status-warning">
+                  {inventory.conflicts.reviewItemCount} malformed local record{inventory.conflicts.reviewItemCount === 1 ? "" : "s"} remain in browser storage for manual review.
+                </li>
+              ) : null}
+            </ul>
+          </div>
+
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2 text-text-secondary font-semibold">
               <div className="flex items-center gap-2">
@@ -437,15 +421,17 @@ export function GuestMigrationModal({
                 <span>
                   {hasResumeDraft && draftSource
                     ? `Draft Preview (${draftSource.split("\n").length} lines)`
-                    : "Guest Evidence Items Ready"}
+                    : inventory.counts.jobs > 0 && inventory.counts.evidence === 0
+                      ? "Guest Jobs Ready"
+                      : "Guest Workspace Items Ready"}
                 </span>
               </div>
-              {guestEvidenceItems.length > 0 && (
+              {inventory.counts.evidence > 0 && (
                 <span
                   data-testid="guest-evidence-migration-badge"
-                  className="rounded-full bg-status-success/15 border border-status-success/30 px-2 py-0.5 font-mono text-xs text-status-success-soft"
+                  className="rounded-full bg-status-success/15 border border-status-success/30 px-2 py-0.5 font-mono text-xs text-status-success"
                 >
-                  +{guestEvidenceItems.length} Evidence Item{guestEvidenceItems.length === 1 ? "" : "s"}
+                  +{inventory.counts.evidence} Evidence Item{inventory.counts.evidence === 1 ? "" : "s"}
                 </span>
               )}
             </div>
@@ -456,12 +442,11 @@ export function GuestMigrationModal({
               </div>
             ) : (
               <div className="rounded-md border border-hairline bg-inset p-2.5 text-xs text-text-secondary">
-                No custom resume draft was modified. Only your guest evidence bank items will be imported—your Master Resume will not be created or overwritten.
+                No custom resume draft was modified. Eligible jobs, notes, statuses, cover letters, and evidence will be imported—your Master Resume will not be created or overwritten.
               </div>
             )}
           </div>
 
-          {/* Conflict Strategy Selector */}
           <div className="space-y-1.5" data-testid="conflict-strategy-selector">
             <span className="text-xs font-semibold text-primary">Select Sync Action:</span>
             <div className="space-y-1.5">
@@ -472,8 +457,7 @@ export function GuestMigrationModal({
                     : "border-hairline bg-inset hover:border-control"
                 }`}
               >
-                <input
-                  id="migration-strategy-import-draft"
+                <input id="import-draft"
                   type="radio"
                   name="conflictStrategy"
                   value="IMPORT_AS_DRAFT"
@@ -500,8 +484,7 @@ export function GuestMigrationModal({
                       : "border-hairline bg-inset hover:border-control"
                   }`}
                 >
-                  <input
-                    id="migration-strategy-replace-master"
+                  <input id="replace-master"
                     type="radio"
                     name="conflictStrategy"
                     value="REPLACE_MASTER"
@@ -528,8 +511,7 @@ export function GuestMigrationModal({
                     : "border-hairline bg-inset hover:border-control"
                 }`}
               >
-                <input
-                  id="migration-strategy-discard"
+                <input id="discard-guest"
                   type="radio"
                   name="conflictStrategy"
                   value="DISCARD"
@@ -550,7 +532,6 @@ export function GuestMigrationModal({
             </div>
           </div>
 
-          {/* Secondary Confirmation for REPLACE_MASTER */}
           {hasResumeDraft && strategy === "REPLACE_MASTER" && (
             <div
               data-testid="replace-master-confirmation-box"
@@ -564,9 +545,7 @@ export function GuestMigrationModal({
                 This action creates an automated snapshot of your previous master and updates your primary baseline to this draft.
               </p>
               <label className="flex items-start gap-2 pt-0.5 cursor-pointer select-none">
-                <input
-                  id="migration-confirm-replace-master"
-                  name="confirmReplaceMaster"
+                <input id="confirm-master" name="confirm-master"
                   type="checkbox"
                   checked={confirmReplaceMaster}
                   onChange={(e) => setConfirmReplaceMaster(e.target.checked)}
@@ -580,7 +559,6 @@ export function GuestMigrationModal({
             </div>
           )}
 
-          {/* Error Message with Retry */}
           {error && (
             <div
               data-testid="migration-error-alert"
@@ -604,6 +582,10 @@ export function GuestMigrationModal({
         </div>
 
         <DialogFooter className="gap-2 pt-2">
+          <div className="mr-auto hidden items-center gap-1.5 text-xs text-text-muted sm:flex">
+            <CheckCircle2 className="size-3.5 text-status-success" />
+            Existing master stays untouched unless replacement is confirmed.
+          </div>
           <Button
             type="button"
             variant="ghost"

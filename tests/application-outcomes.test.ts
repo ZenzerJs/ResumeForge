@@ -115,7 +115,7 @@ describe("per-user application outcomes", () => {
     const interviewEvent = await prisma.applicationEvent.findFirst({
       where: { applicationId: application?.id, toStatus: "INTERVIEWING" },
     });
-    await prisma.applicationEvent.update({ where: { id: interviewEvent!.id }, data: { at: responseAt } });
+    await prisma.applicationEvent.update({ where: { id: interviewEvent!.id }, data: { at: responseAt, occurredAt: responseAt } });
 
     const stats = await getOutcomeStats(userA.user.id);
     expect(stats.funnel.INTERVIEWING).toBe(1);

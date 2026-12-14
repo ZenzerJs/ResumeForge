@@ -2,8 +2,13 @@ import type { GenerateCoverLetterInput } from "./cover-letter-schema";
 import type { EvidenceItemForPrompt } from "./types";
 import { buildComposedSystemPrompt } from "./master-prompt";
 import { verifiedLetterEvidence } from "./cover-letter-verifier";
+import {
+  buildWritingPreferencesInstruction,
+  parseWritingPreferences,
+  type WritingPreferences,
+} from "./writing-preferences";
 
-export function buildCoverLetterSystemPrompt(): string {
+export function buildCoverLetterSystemPrompt(writingPreferences?: WritingPreferences): string {
   const taskInstructions = `## TASK-SPECIFIC: TAILORED COVER LETTER SPECIALIST
 
 Write a professional, evidence-grounded cover letter. Never invent employers, metrics, or skills.
@@ -43,7 +48,11 @@ If a job requirement (e.g. Kubernetes, AWS, Go) is NOT supported by any item in 
   "gapsAddressed": ["<Unmatched JD requirement omitted from letter claims.>"]
 }`;
 
-  return buildComposedSystemPrompt(taskInstructions);
+  const withPrefs = writingPreferences
+    ? `${taskInstructions}\n\n${buildWritingPreferencesInstruction(parseWritingPreferences(writingPreferences))}`
+    : taskInstructions;
+
+  return buildComposedSystemPrompt(withPrefs);
 }
 
 export function buildCoverLetterUserPrompt(

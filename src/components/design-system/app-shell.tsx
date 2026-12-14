@@ -159,6 +159,8 @@ export function AppShell({
   const useToolbar = variant === "editor" && Boolean(actions || badge);
 
   const [showMigrationModal, setShowMigrationModal] = useState(false);
+  const [migrationReopenAvailable, setMigrationReopenAvailable] = useState(false);
+  const [migrationAccountUserId, setMigrationAccountUserId] = useState<string | undefined>(undefined);
   const [guestDraft, setGuestDraft] = useState<string | null>(null);
   const [hasCustomResumeDraft, setHasCustomResumeDraft] = useState<boolean>(false);
   const [hasExistingMaster, setHasExistingMaster] = useState<boolean>(false);
@@ -196,6 +198,13 @@ export function AppShell({
             isGuest,
             demoMode: Boolean(demoConfig.demoMode),
           });
+          setMigrationAccountUserId(isAuthUser && json?.data?.id ? json.data.id : undefined);
+          setMigrationReopenAvailable(
+            evaluation.hasPendingInventory &&
+            guestMigrationStorage.getItem("resumeforge_migration_dismissed") === "true"
+          );
+          setHasCustomResumeDraft(evaluation.hasCustomResumeDraft);
+          setGuestDraft(evaluation.draftSource);
           if (!evaluation.shouldPrompt) return;
 
           let existingMaster = false;
@@ -302,14 +311,43 @@ export function AppShell({
         {children}
       </main>
 
+      {migrationReopenAvailable && !showMigrationModal ? (
+        <button
+          type="button"
+          data-testid="reopen-guest-migration-btn"
+          onClick={() => {
+            guestMigrationStorage.removeItem("resumeforge_migration_dismissed");
+            setMigrationReopenAvailable(false);
+            setShowMigrationModal(true);
+          }}
+          className="fixed bottom-4 right-4 z-[90] rounded-md border border-primary/40 bg-elevated px-3 py-2 text-xs font-semibold text-primary shadow-2xl transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Review guest workspace import
+        </button>
+      ) : null}
+
       {showMigrationModal && (
         <GuestMigrationModal
           isOpen={showMigrationModal}
-          onClose={() => setShowMigrationModal(false)}
+          onClose={() => {
+            setShowMigrationModal(false);
+            setMigrationReopenAvailable(
+              guestMigrationStorage.getItem("resumeforge_migration_dismissed") === "true" &&
+              evaluateGuestMigrationState(guestMigrationStorage, {
+                isAuthUser: Boolean(migrationAccountUserId),
+                isGuest: false,
+                demoMode: false,
+              }).hasPendingInventory
+            );
+          }}
           draftSource={guestDraft}
           hasCustomResumeDraft={hasCustomResumeDraft}
           hasExistingMaster={hasExistingMaster}
-          onSuccess={() => setShowMigrationModal(false)}
+          accountUserId={migrationAccountUserId}
+          onSuccess={() => {
+            setMigrationReopenAvailable(false);
+            setShowMigrationModal(false);
+          }}
         />
       )}
     </div>

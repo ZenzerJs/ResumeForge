@@ -36,6 +36,8 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DiscoverPreviewPane } from "./discover-preview-pane";
+import { JobComparison } from "./job-comparison";
+import { comparisonKey, toggleComparison, type ComparisonJob } from "@/lib/jobs/job-comparison";
 import { MobileDiscoverFilters } from "./mobile-discover-filters";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
@@ -211,6 +213,8 @@ async function fetchListingText(id: string): Promise<ListingText> {
 
 export function DiscoverFeed() {
   const [jobs, setJobs] = useState<IngestedJobItem[]>([]);
+  const [comparison, setComparison] = useState<ComparisonJob[]>([]);
+  const comparisonKeys = useMemo(() => new Set(comparison.map(comparisonKey)), [comparison]);
   const [totalJobs, setTotalJobs] = useState(0);
   const [candidatesCapped, setCandidatesCapped] = useState(false);
   const [totalPages, setTotalPages] = useState(1);
@@ -437,6 +441,7 @@ export function DiscoverFeed() {
         setHasEvidence(Boolean(json.hasEvidence));
         setEvidenceChecked(true);
         setJobs(rows);
+        setComparison(current => current.map(row => rows.find(next => next.id === row.id) ?? row));
         setCandidatesCapped(meta?.capped === true);
         setTotalJobs(meta?.total ?? rows.length);
         setTotalPages(meta?.totalPages ?? 1);
@@ -1183,6 +1188,7 @@ export function DiscoverFeed() {
               </p>
             )}
             {jobs.map((j) => {
+              const comparing = comparisonKeys.has(comparisonKey(j));
               const salaryStr = formatSalary(j);
               const trackedJobId = getTrackedJobId(j);
               const matchScore = hasEvidence && j.fitStatus === "scored" ? displayScore(j.blendedScore) : null;
@@ -1325,6 +1331,14 @@ export function DiscoverFeed() {
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                         Preview JD
                       </button>
+                      <label className="inline-flex min-h-11 items-center gap-2 rounded-sm text-sm text-text-secondary focus-within:ring-2 focus-within:ring-primary">
+                        <input id={`compare-job-${j.id}`} name={`compareJob-${j.id}`} type="checkbox" checked={comparing} disabled={!comparing && comparison.length >= 4}
+                          data-testid={`compare-job-${j.id}`}
+                          aria-label={`Compare ${j.companyName} ${j.title} ${j.externalId || j.id}`}
+                          className="size-4 accent-primary"
+                          onChange={() => setComparison(current => toggleComparison(current, j))} />
+                        Compare
+                      </label>
                       {isSafeHref(j.applyUrl) ? (
                         <a
                           href={j.applyUrl}
@@ -1400,6 +1414,8 @@ export function DiscoverFeed() {
             </button>
           </div>
         )}
+        <JobComparison jobs={comparison} remove={job => setComparison(current => toggleComparison(current, job))}
+          clear={() => setComparison([])} />
       </div>
 
       <Dialog

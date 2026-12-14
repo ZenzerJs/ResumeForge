@@ -19,6 +19,7 @@ import {
   RefreshCw,
   BookOpen,
   ChevronDown,
+  GitCompare,
 } from "lucide-react";
 import {
   getPatchRecoveryAction,
@@ -166,6 +167,10 @@ interface PatchDiffReviewProps {
   masterResumeId?: string | null;
   editorMode?: EditorModeParam | null;
   preflightById?: Record<string, PatchPreflightResult>;
+  onRequestAlternate?: (patch: PatchProposal) => Promise<void> | void;
+  alternateLoadingIds?: Set<string>;
+  alternateErrors?: Record<string, string>;
+  alternateCostHint?: string;
 }
 
 const SEVERITY_STYLES: Record<string, { bg: string; border: string; text: string }> = {
@@ -272,6 +277,10 @@ export function PatchDiffReview({
   masterResumeId = null,
   editorMode = null,
   preflightById: preflightByIdProp,
+  onRequestAlternate,
+  alternateLoadingIds,
+  alternateErrors,
+  alternateCostHint,
 }: PatchDiffReviewProps) {
   const [internalDecisions, setInternalDecisions] = useState<Record<string, PatchDecision>>(() => {
     const initial: Record<string, PatchDecision> = {};
@@ -351,6 +360,21 @@ export function PatchDiffReview({
     [verified, preflightById]
   );
 
+  const primaryActionablePatches = useMemo(
+    () => actionablePatches.filter((patch) => !patch.alternateOf),
+    [actionablePatches]
+  );
+
+  const alternatesByPrimaryId = useMemo(() => {
+    const map = new Map<string, PatchProposal>();
+    for (const patch of actionablePatches) {
+      if (patch.alternateOf) {
+        map.set(patch.alternateOf, patch);
+      }
+    }
+    return map;
+  }, [actionablePatches]);
+
   const preflightBlockedPatches = useMemo(
     () => verified.filter((patch) => preflightById[patch.id]?.blocked),
     [verified, preflightById]
@@ -359,8 +383,20 @@ export function PatchDiffReview({
   const blockedCount = rejected.length + preflightBlockedPatches.length;
 
   const acceptedPatches = actionablePatches.filter((p) => decisions[p.id] === "accepted");
-  const rejectedByUser = actionablePatches.filter((p) => decisions[p.id] === "rejected");
-  const pendingPatches = actionablePatches.filter((p) => (decisions[p.id] || "pending") === "pending");
+  const rejectedByUser = primaryActionablePatches.filter((p) => {
+    const alt = alternatesByPrimaryId.get(p.id);
+    if (alt) return decisions[p.id] === "rejected" && decisions[alt.id] === "rejected";
+    return decisions[p.id] === "rejected";
+  });
+  const pendingPatches = primaryActionablePatches.filter((p) => {
+    const alt = alternatesByPrimaryId.get(p.id);
+    if (alt) {
+      const pDec = decisions[p.id] || "pending";
+      const aDec = decisions[alt.id] || "pending";
+      return pDec === "pending" && aDec === "pending";
+    }
+    return (decisions[p.id] || "pending") === "pending";
+  });
 
   const unverifiedSkillsForAccepted = useMemo(() => {
     if (!validationInput || acceptedPatches.length === 0) return [];
@@ -386,14 +422,42 @@ export function PatchDiffReview({
   };
 
   const handleDecision = (patchId: string, decision: PatchDecision) => {
-    setDecisions((prev) => ({ ...prev, [patchId]: decision }));
+    setDecisions((prev) => {
+      const next: Record<string, PatchDecision> = { ...prev, [patchId]: decision };
+      if (decision === "accepted") {
+        const target = actionablePatches.find((p) => p.id === patchId);
+        if (target?.alternateOf) {
+          next[target.alternateOf] = "rejected";
+        } else {
+          const siblingAlt = alternatesByPrimaryId.get(patchId);
+          if (siblingAlt) {
+            next[siblingAlt.id] = "rejected";
+          }
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleRejectBoth = (primaryId: string, alternateId: string) => {
+    setDecisions((prev) => ({
+      ...prev,
+      [primaryId]: "rejected",
+      [alternateId]: "rejected",
+    }));
   };
 
   const handleAcceptAll = () => {
     setDecisions((prev) => {
       const updated: Record<string, PatchDecision> = { ...prev };
-      for (const patch of actionablePatches) {
-        updated[patch.id] = "accepted";
+      for (const patch of primaryActionablePatches) {
+        const alt = alternatesByPrimaryId.get(patch.id);
+        if (alt && updated[alt.id] === "accepted") {
+          updated[patch.id] = "rejected";
+        } else {
+          updated[patch.id] = "accepted";
+          if (alt) updated[alt.id] = "rejected";
+        }
       }
       return updated;
     });
@@ -695,7 +759,7 @@ export function PatchDiffReview({
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            Suggestions ({actionablePatches.length})
+            Suggestions ({primaryActionablePatches.length})
           </button>
           <button
             type="button"
@@ -773,10 +837,17 @@ export function PatchDiffReview({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-inset px-3 py-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground mr-1">Jump to:</span>
-                  {actionablePatches.map((patch, idx) => {
-                    const dec = decisions[patch.id] || "pending";
-                    const isApplied = appliedPatchIds.has(patch.id);
-                    const hasCardError = Boolean(applyError?.affectedPatchIds?.includes(patch.id));
+                  {primaryActionablePatches.map((patch, idx) => {
+                    const alt = alternatesByPrimaryId.get(patch.id);
+                    const dec =
+                      alt && decisions[alt.id] === "accepted"
+                        ? "accepted"
+                        : decisions[patch.id] || "pending";
+                    const isApplied = appliedPatchIds.has(patch.id) || (alt ? appliedPatchIds.has(alt.id) : false);
+                    const hasCardError = Boolean(
+                      applyError?.affectedPatchIds?.includes(patch.id) ||
+                        (alt && applyError?.affectedPatchIds?.includes(alt.id))
+                    );
                     return (
                       <button
                         key={patch.id}
@@ -803,20 +874,32 @@ export function PatchDiffReview({
                 </div>
               </div>
 
-              {actionablePatches.map((patch, patchIndex) => {
+              {primaryActionablePatches.map((patch, patchIndex) => {
+                const alternate = alternatesByPrimaryId.get(patch.id);
                 const decision = decisions[patch.id] || "pending";
+                const alternateDecision = alternate ? decisions[alternate.id] || "pending" : "pending";
                 const opStyle = OPERATION_STYLES[patch.operation] || {
                   bg: "bg-elevated",
                   text: "text-text-secondary",
                 };
                 const preflight = preflightById[patch.id];
                 const headingId = `${patchHeadingPrefix}-${patchIndex}`;
-                const isApplied = appliedPatchIds.has(patch.id);
+                const isApplied =
+                  appliedPatchIds.has(patch.id) ||
+                  (alternate ? appliedPatchIds.has(alternate.id) : false);
                 const isAffectedByError = Boolean(
                   applyError &&
                     (applyError.affectedPatchIds?.includes(patch.id) ||
-                      (!applyError.affectedPatchIds?.length && decision === "accepted"))
+                      (alternate && applyError.affectedPatchIds?.includes(alternate.id)) ||
+                      (!applyError.affectedPatchIds?.length &&
+                        (decision === "accepted" || alternateDecision === "accepted")))
                 );
+                const canRequestAlternate =
+                  Boolean(onRequestAlternate) &&
+                  !alternate &&
+                  (patch.operation === "MODIFY_BULLET" || patch.operation === "TWEAK_SUMMARY");
+                const isAlternateLoading = Boolean(alternateLoadingIds?.has(patch.id));
+                const alternateError = alternateErrors?.[patch.id];
 
                 const citationRefs =
                   patch.citations && patch.citations.length > 0
@@ -1045,6 +1128,156 @@ export function PatchDiffReview({
                         )}
                       </div>
                     </div>
+
+                    {/* Compare alternate trigger / side-by-side comparison */}
+                    {canRequestAlternate && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-inset px-3 py-2 text-xs">
+                        <span className="text-text-secondary">
+                          {alternateCostHint || "1 extra AI request for this bullet only"}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`request-alternate-${patch.id}`}
+                          disabled={isAlternateLoading}
+                          onClick={() => void onRequestAlternate?.(patch)}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-control bg-panel px-2.5 py-1 font-medium text-foreground hover:bg-elevated disabled:opacity-50"
+                        >
+                          {isAlternateLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                          ) : (
+                            <GitCompare className="h-3.5 w-3.5 text-primary" aria-hidden />
+                          )}
+                          {isAlternateLoading ? "Generating alternate…" : "Compare alternate"}
+                        </button>
+                      </div>
+                    )}
+
+                    {alternateError && (
+                      <p role="alert" data-testid={`alternate-error-${patch.id}`} className="rounded-lg border border-status-danger/30 bg-status-danger/10 px-3 py-2 text-xs text-status-danger">
+                        {alternateError}
+                      </p>
+                    )}
+
+                    {alternate && (() => {
+                      const altCitationIds = alternate.citations?.length
+                        ? alternate.citations.map((c) => c.bulletId || c.evidenceId || "").filter(Boolean)
+                        : alternate.evidenceIds;
+                      const altSources = alternate.claimReview?.sources ?? altCitationIds.flatMap((id) => {
+                        const resolved = resolveCitationLabel(id);
+                        if (!resolved || resolved.entry.status !== "verified") return [];
+                        const text = resolved.bulletText ?? resolved.entry.verifiedSummary;
+                        return text?.trim() ? [{ id, text }] : [];
+                      });
+                      const altQuoted = alternate.claimReview?.kind === "quote" && altSources.length > 0;
+                      return (
+                        <section
+                          data-testid={`alternate-compare-${patch.id}`}
+                          aria-label={`Compare rewrite options for suggestion ${patchIndex + 1}`}
+                          className="space-y-3 rounded-lg border border-hairline bg-inset p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                              <GitCompare className="h-3.5 w-3.5 text-primary" aria-hidden />
+                              <span>Compare rewrites (select at most one)</span>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`reject-both-${patch.id}`}
+                              onClick={() => handleRejectBoth(patch.id, alternate.id)}
+                              className="min-h-8 rounded-md border border-status-danger/30 bg-status-danger/10 px-2.5 py-1 text-xs font-medium text-status-danger hover:bg-status-danger/20"
+                            >
+                              Reject both
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                            <div
+                              data-testid={`compare-option-original-${patch.id}`}
+                              className={`space-y-2 rounded-lg border p-3 ${
+                                decision === "accepted"
+                                  ? "border-status-success/50 bg-status-success/10"
+                                  : "border-hairline bg-panel"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-semibold text-foreground">
+                                  Option A · Original ({patch.after.length} chars)
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid={`select-original-${patch.id}`}
+                                  onClick={() => handleDecision(patch.id, "accepted")}
+                                  aria-pressed={decision === "accepted"}
+                                  className={`min-h-8 rounded px-2.5 py-1 text-xs font-semibold ${
+                                    decision === "accepted"
+                                      ? "bg-status-success text-contrast-ink"
+                                      : "border border-hairline bg-elevated text-foreground hover:bg-status-success/20"
+                                  }`}
+                                >
+                                  {decision === "accepted" ? "Selected" : "Use Option A"}
+                                </button>
+                              </div>
+                              <p className="text-body-dense whitespace-pre-wrap break-words text-foreground">
+                                {patch.after}
+                              </p>
+                              <p className="font-mono text-xs text-text-secondary">
+                                Sources: {patch.evidenceIds.join(", ") || "none"} · {quoted ? "Quoted wording" : "Needs review"}
+                              </p>
+                            </div>
+
+                            <div
+                              data-testid={`compare-option-alternate-${alternate.id}`}
+                              className={`space-y-2 rounded-lg border p-3 ${
+                                alternateDecision === "accepted"
+                                  ? "border-status-success/50 bg-status-success/10"
+                                  : "border-hairline bg-panel"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-semibold text-foreground">
+                                  Option B · Alternate ({alternate.after.length} chars)
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    data-testid={`accept-patch-${alternate.id}`}
+                                    onClick={() => handleDecision(alternate.id, "accepted")}
+                                    aria-pressed={alternateDecision === "accepted"}
+                                    className={`min-h-8 rounded px-2.5 py-1 text-xs font-semibold ${
+                                      alternateDecision === "accepted"
+                                        ? "bg-status-success text-contrast-ink"
+                                        : "border border-hairline bg-elevated text-foreground hover:bg-status-success/20"
+                                    }`}
+                                  >
+                                    {alternateDecision === "accepted" ? "Selected" : "Use Option B"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`reject-patch-${alternate.id}`}
+                                    onClick={() => handleDecision(alternate.id, "rejected")}
+                                    aria-pressed={alternateDecision === "rejected"}
+                                    className={`min-h-8 rounded px-2 py-1 text-xs font-medium ${
+                                      alternateDecision === "rejected"
+                                        ? "border border-status-danger/30 bg-status-danger/10 text-status-danger"
+                                        : "border border-hairline bg-elevated text-text-secondary hover:text-status-danger"
+                                    }`}
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              </div>
+                              <p className="text-body-dense whitespace-pre-wrap break-words text-foreground">
+                                {alternate.after}
+                              </p>
+                              <p className="text-xs text-text-secondary">{alternate.rationale}</p>
+                              <p className="font-mono text-xs text-text-secondary">
+                                Sources: {alternate.evidenceIds.join(", ") || "none"} · {altQuoted ? "Quoted wording" : "Needs review"}
+                              </p>
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    })()}
 
                     {/* Rationale */}
                     <p className="text-sm text-text-secondary leading-relaxed flex items-start gap-2 break-words">

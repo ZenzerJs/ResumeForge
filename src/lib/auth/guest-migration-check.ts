@@ -33,15 +33,26 @@ export function hasPendingGuestEvidence(rawEvidence: string | null | undefined):
   }
 }
 
+export function hasPendingGuestJobs(rawJobs: string | null | undefined): boolean {
+  if (!rawJobs) return false;
+  try {
+    const parsed: unknown = JSON.parse(rawJobs);
+    return Array.isArray(parsed) && parsed.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function hasPendingGuestDraftInStorage(storage: StorageReadOnlyLike | null | undefined): boolean {
   if (!storage) return false;
   const hasGuestDraftFlag = storage.getItem("resumeforge_has_guest_draft") === "true";
   const stored = storage.getItem("resumeforge_typst_source");
   const isCustomDraft = isCustomGuestDraftSource(stored);
   const hasEvidence = hasPendingGuestEvidence(storage.getItem("resumeforge_guest_evidence"));
+  const hasJobs = hasPendingGuestJobs(storage.getItem("resumeforge_guest_jobs"));
 
   if (hasGuestDraftFlag && isCustomDraft) return true;
-  if (hasEvidence) return true;
+  if (hasEvidence || hasJobs) return true;
   return false;
 }
 
@@ -52,72 +63,53 @@ export function evaluateGuestMigrationState(
   shouldPrompt: boolean;
   hasCustomResumeDraft: boolean;
   hasGuestEvidence: boolean;
+  hasGuestJobs: boolean;
+  hasPendingInventory: boolean;
   draftSource: string | null;
 } {
-  if (!storage || opts.demoMode) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
+  const empty = {
+    shouldPrompt: false,
+    hasCustomResumeDraft: false,
+    hasGuestEvidence: false,
+    hasGuestJobs: false,
+    hasPendingInventory: false,
+    draftSource: null,
+  };
+  if (!storage || opts.demoMode) return empty;
 
   const stored = storage.getItem("resumeforge_typst_source");
   const isCustomDraft = isCustomGuestDraftSource(stored);
   const hasGuestEvidence = hasPendingGuestEvidence(storage.getItem("resumeforge_guest_evidence"));
+  const hasGuestJobs = hasPendingGuestJobs(storage.getItem("resumeforge_guest_jobs"));
 
   if (opts.isGuest) {
-    if (isCustomDraft || hasGuestEvidence) {
+    if (isCustomDraft || hasGuestEvidence || hasGuestJobs) {
       storage.setItem("resumeforge_has_guest_draft", "true");
       storage.removeItem("resumeforge_draft_migrated");
     }
     return {
-      shouldPrompt: false,
+      ...empty,
       hasCustomResumeDraft: isCustomDraft,
       hasGuestEvidence,
-      draftSource: null,
+      hasGuestJobs,
+      hasPendingInventory: isCustomDraft || hasGuestEvidence || hasGuestJobs,
     };
   }
 
-  if (!opts.isAuthUser) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
-
-  const isDismissed = storage.getItem("resumeforge_migration_dismissed") === "true";
-  if (isDismissed) {
-    return {
-      shouldPrompt: false,
-      hasCustomResumeDraft: false,
-      hasGuestEvidence: false,
-      draftSource: null,
-    };
-  }
+  if (!opts.isAuthUser) return empty;
 
   const hasGuestDraftFlag = storage.getItem("resumeforge_has_guest_draft") === "true";
   const hasPendingCustomDraft = hasGuestDraftFlag && isCustomDraft;
-
-  if (hasPendingCustomDraft || hasGuestEvidence) {
-    return {
-      shouldPrompt: true,
-      hasCustomResumeDraft: hasPendingCustomDraft,
-      hasGuestEvidence,
-      draftSource:
-        hasPendingCustomDraft && stored && stored.trim().length > 0
-          ? stored
-          : null,
-    };
-  }
+  const hasPendingInventory = hasPendingCustomDraft || hasGuestEvidence || hasGuestJobs;
+  const draftSource = hasPendingCustomDraft && stored && stored.trim().length > 0 ? stored : null;
+  const isDismissed = storage.getItem("resumeforge_migration_dismissed") === "true";
 
   return {
-    shouldPrompt: false,
-    hasCustomResumeDraft: false,
-    hasGuestEvidence: false,
-    draftSource: null,
+    shouldPrompt: hasPendingInventory && !isDismissed,
+    hasCustomResumeDraft: hasPendingCustomDraft,
+    hasGuestEvidence,
+    hasGuestJobs,
+    hasPendingInventory,
+    draftSource,
   };
 }

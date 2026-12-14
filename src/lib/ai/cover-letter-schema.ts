@@ -30,6 +30,7 @@ export const GenerateCoverLetterInputSchema = z.object({
   candidateName: z.string().default("Candidate"),
   activeRoleProfile: z.string().default("Full-stack"),
   providerConfig: ProviderConfigSchema.optional(),
+  writingPreferences: z.unknown().optional(),
 });
 
 export type GenerateCoverLetterInput = z.infer<typeof GenerateCoverLetterInputSchema>;

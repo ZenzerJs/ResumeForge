@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { JobStatus, type WorkplaceFilter } from "@/lib/db/jobs";
 import { AppShell } from "@/components/design-system/app-shell";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +33,11 @@ import {
 } from "@/components/tracker/tracker-sub-nav";
 import { JobListRow } from "@/components/tracker/job-list-row";
 import { useBulkArchive } from "./use-bulk-archive";
+import { useArchiveUndo } from "./use-archive-undo";
+import { appendGuestApplicationEvent, eventTypeForStatus } from "@/lib/applications/event-history";
+import { announceApplicationEventsChanged } from "@/lib/applications/event-history-client";
+import { dueLabels, matchesDue, type ApplicationDates } from "@/lib/jobs/application-dates";
+import { useLocalDay } from "@/components/tracker/use-local-day";
 import { JobDetailPane } from "@/components/tracker/job-detail-pane";
 import type {
   JobItem,
@@ -435,15 +439,13 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
   const locationListboxId = "tracker-location-listbox";
   const [minSalary, setMinSalary] = useState("0");
   const [workplace, setWorkplace] = useState<WorkplaceFilter>("all");
+  const [due, setDue] = useState("all");
+  const today = useLocalDay();
   const [statusFilter, setStatusFilter] = useState<JobStatus | "ALL">("ALL");
   const [postedWithin, setPostedWithin] = useState<PostedWithin>("all");
   const [page, setPage] = useState(1);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const [pendingDeleteJob, setPendingDeleteJob] = useState<{
-    id: string;
-    label: string;
-  } | null>(null);
   const [editingNotes, setEditingNotes] = useState<{ [id: string]: string }>({});
   const [isSavingNotes, setIsSavingNotes] = useState<{ [id: string]: boolean }>({});
   const [isUpdatingStatus, setIsUpdatingStatus] = useState<{ [id: string]: boolean }>({});
@@ -512,6 +514,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       skipNextPageResetRef.current = true;
       setWorkplace(wp as WorkplaceFilter);
     }
+    const bucket = params.get("due");
+    if (bucket && Object.hasOwn(dueLabels, bucket)) setDue(bucket);
     const st = params.get("status");
     if (st && ALL_STATUSES.includes(st as JobStatus)) {
       skipNextPageResetRef.current = true;
@@ -549,6 +553,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     setOrDel("q", debouncedSearch);
     setOrDel("location", debouncedLocation);
     setOrDel("workplace", workplace, "all");
+    setOrDel("due", due, "all");
     setOrDel("status", statusFilter, "ALL");
     setOrDel("posted", postedWithin, "all");
     setOrDel("minSalary", minSalary, "0");
@@ -557,7 +562,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
-  }, [debouncedSearch, debouncedLocation, workplace, statusFilter, postedWithin, minSalary, viewMode, page]);
+  }, [debouncedSearch, debouncedLocation, workplace, due, statusFilter, postedWithin, minSalary, viewMode, page]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -706,6 +711,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           localJobs = [];
         }
         let filtered = localJobs.filter((job) => {
+          if (!matchesDue(job, due, today)) return false;
           const statuses = statusFilter !== "ALL" ? [statusFilter] : filterStatuses;
           if (statuses?.length && !statuses.includes(job.status)) return false;
           const search = debouncedSearch.toLowerCase();
@@ -750,6 +756,10 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         postedWithin,
         scope: "tracked",
       });
+      if (due !== "all") {
+        params.set("due", due);
+        params.set("today", today);
+      }
       if (debouncedSearch) params.set("q", debouncedSearch);
       if (debouncedLocation) params.set("location", debouncedLocation);
       if (workplace !== "all") params.set("workplace", workplace);
@@ -791,7 +801,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         setIsLoading(false);
       }
     }
-  }, [page, postedWithin, debouncedSearch, debouncedLocation, workplace, statusFilter, filterStatuses, minSalary, scheduleNoticeClear]);
+  }, [page, postedWithin, debouncedSearch, debouncedLocation, workplace, due, statusFilter, filterStatuses, minSalary, today, scheduleNoticeClear]);
 
   useEffect(() => {
     void fetchJobs();
@@ -1001,7 +1011,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       return;
     }
     setPage(1);
-  }, [searchQuery, locationQuery, workplace, statusFilter, postedWithin, filterStatuses, minSalary]);
+  }, [searchQuery, locationQuery, workplace, due, statusFilter, postedWithin, filterStatuses, minSalary]);
 
   const handleSelectJob = (jobId: string) => {
     recordRecent("job", jobId);
@@ -1027,20 +1037,29 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     await patchJob(jobId, { variantId });
   };
 
-  const patchJob = async (jobId: string, body: { status?: JobStatus; variantId?: string | null }) => {
+  const patchJob = async (jobId: string, body: ApplicationDates & { status?: JobStatus; variantId?: string | null }) => {
     setIsUpdatingStatus((p) => ({ ...p, [jobId]: true }));
     try {
       if (isDemoMode || authStatus === "guest") {
         const rows = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") || "[]");
         if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
+        const transitionAt = new Date().toISOString();
+        const previousStatus = jobs.find((job) => job.id === jobId)?.status
+          ?? rows.find((job) => job?.id === jobId)?.status;
         const next = rows.map((job) => job.id === jobId ? {
           ...job,
           // Distinguish a later edit even if the status is changed back to Archived.
-          applicationUpdatedAt: new Date().toISOString(),
-          ...(body.status ? { status: body.status, appliedAt: body.status === "APPLIED" ? new Date().toISOString() : job.appliedAt ?? null } : {}),
+          applicationUpdatedAt: transitionAt,
+          ...("deadline" in body ? { deadline: body.deadline, followUp: body.followUp } : {}),
+          ...(body.status ? { status: body.status, appliedAt: body.status === "APPLIED" ? transitionAt : job.appliedAt ?? null } : {}),
           ...(body.variantId !== undefined ? { appliedVariantId: body.variantId } : {}),
         } : job);
         workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(next));
+        const eventType = body.status ? eventTypeForStatus(body.status) : null;
+        if (eventType && previousStatus !== body.status) {
+          appendGuestApplicationEvent({ jobId, eventType, occurredAt: transitionAt });
+          announceApplicationEventsChanged(jobId);
+        }
         setJobs((prev) => mergePatchedGuestJobs(prev, next));
         return;
       }
@@ -1063,6 +1082,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               ? {
                   ...j,
                   status: updated.status,
+                  ...("deadline" in body ? { deadline: body.deadline, followUp: body.followUp } : {}),
                   applicationUpdatedAt: updated.applicationUpdatedAt ?? null,
                   appliedAt: updated.appliedAt,
                   appliedVariantId: updated.appliedVariantId ?? null,
@@ -1091,6 +1111,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       scheduleNoticeClear();
     } finally {
       setIsUpdatingStatus((p) => ({ ...p, [jobId]: false }));
+      if (due !== "all") void fetchJobs(true);
     }
   };
 
@@ -1128,80 +1149,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       setImportNotice("Network error saving notes.");
     } finally {
       setIsSavingNotes((p) => ({ ...p, [jobId]: false }));
-    }
-  };
-
-  const handleDeleteJob = (jobId: string) => {
-    const job = jobs.find((item) => item.id === jobId);
-    const label = job
-      ? `${job.roleTitle || "Untitled Role"}${job.company ? ` at ${job.company}` : ""}`
-      : "this job posting";
-    setPendingDeleteJob({ id: jobId, label });
-  };
-
-  const performDeleteJob = async (jobId: string): Promise<boolean> => {
-    const deletedJob = jobs.find((item) => item.id === jobId);
-    if (!deletedJob) {
-      return false;
-    }
-    const applyOptimisticRemoval = () => {
-      const remainingOnPage = jobs.filter((job) => job.id !== jobId);
-      const nextTotal = Math.max(0, totalJobs - 1);
-      const nextTotalPages = Math.max(1, Math.ceil(nextTotal / PAGE_SIZE));
-      setJobs(remainingOnPage);
-      setTotalJobs(nextTotal);
-      setTotalPages(nextTotalPages);
-      setPipelineCounts((prev) => ({
-        applied:
-          deletedJob.status === "APPLIED" ||
-          deletedJob.status === "INTERVIEWING" ||
-          deletedJob.status === "OFFER"
-            ? Math.max(0, prev.applied - 1)
-            : prev.applied,
-        interviewing:
-          deletedJob.status === "INTERVIEWING"
-            ? Math.max(0, prev.interviewing - 1)
-            : prev.interviewing,
-      }));
-      if (activeJobId === jobId) {
-        setActiveJobId(null);
-        workspaceSession.removeItem("resumeforge_active_job_id");
-        setMobileSheetOpen(false);
-      }
-      if (remainingOnPage.length === 0 && page > 1) {
-        setPage((p) => Math.max(1, p - 1));
-      } else {
-        void fetchJobs();
-      }
-    };
-
-    try {
-      if (isDemoMode || authStatus === "guest") {
-        const rows = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") || "[]");
-        if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
-        workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.filter((job) => job.id !== jobId)));
-        applyOptimisticRemoval();
-        return true;
-      }
-      const res = await fetch(`/api/jobs/${jobId}`, { method: "DELETE" });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        const msg =
-          res.status === 409
-            ? json?.error || "Cannot delete this job posting because it has dependent history."
-            : res.status === 404
-              ? "Only your personal job postings can be deleted; shared catalog postings cannot be deleted."
-              : json?.error || "Failed to delete job posting.";
-        setTier2Notice((p) => ({ ...p, [jobId]: msg }));
-        setImportNotice(msg);
-        return false;
-      }
-      applyOptimisticRemoval();
-      return true;
-    } catch {
-      console.error("Failed to delete job");
-      setImportNotice("Network error deleting job posting.");
-      return false;
     }
   };
 
@@ -1330,15 +1277,29 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
   const effectiveStatuses = filterStatuses ?? ALL_STATUSES;
   const pageJobs = jobs;
+  const refreshJobsPreservingNotes = useCallback(() => {
+    if (mountedRef.current) void fetchJobs(true);
+  }, [fetchJobs]);
   const bulk = useBulkArchive({
     jobs: pageJobs,
     scope: JSON.stringify([authStatus, isDemoMode, viewMode, page, searchQuery, locationQuery,
-      workplace, minSalary, statusFilter, filterStatuses, postedWithin]),
+      workplace, minSalary, due, today, statusFilter, filterStatuses, postedWithin]),
     local: isDemoMode || authStatus === "guest",
     enabled: !isLoading && authStatus !== "pending" && viewMode === "split" &&
       debouncedSearch === searchQuery.trim() && debouncedLocation === locationQuery.trim(),
-    refresh: () => { if (mountedRef.current) void fetchJobs(true); },
+    refresh: refreshJobsPreservingNotes,
   });
+  const archiveUndo = useArchiveUndo({
+    jobs: pageJobs,
+    local: isDemoMode || authStatus === "guest",
+    setJobs,
+    refresh: refreshJobsPreservingNotes,
+  });
+  const handleArchiveAction = (jobId: string) => {
+    const job = pageJobs.find((item) => item.id === jobId);
+    if (job?.status === "ARCHIVED") archiveUndo.requestRestore(jobId);
+    else archiveUndo.requestArchive(jobId);
+  };
   const disambiguatorById = useMemo(() => buildTrackerDisambiguators(pageJobs), [pageJobs]);
   const selectedJob = activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null;
 
@@ -1346,6 +1307,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     searchQuery.trim() ||
       locationQuery.trim() ||
       workplace !== "all" ||
+      due !== "all" ||
       statusFilter !== "ALL" ||
       postedWithin !== "all" ||
       minSalary !== "0"
@@ -1357,6 +1319,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     setLocationQuery("");
     setDebouncedLocation("");
     setWorkplace("all");
+    setDue("all");
     setStatusFilter("ALL");
     setPostedWithin("all");
     setMinSalary("0");
@@ -1366,6 +1329,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
   const activeMobileFilterCount =
     (locationQuery.trim() ? 1 : 0) +
     (workplace !== "all" ? 1 : 0) +
+    (due !== "all" ? 1 : 0) +
     (statusFilter !== "ALL" ? 1 : 0) +
     (postedWithin !== "all" ? 1 : 0) +
     (minSalary !== "0" ? 1 : 0);
@@ -1655,6 +1619,11 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         <label htmlFor="tracker-status-filter" className="sr-only">
           Filter by status
         </label>
+        <select id="tracker-due-filter" name="trackerDue" aria-label="Filter by due date" value={due} onChange={e => setDue(e.target.value)}
+          className={`${FILTER_CONTROL} min-w-0 flex-1 sm:flex-none cursor-pointer text-rf-meta`}>
+          <option value="all">All dates</option>
+          {Object.entries(dueLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
         <select
           id="tracker-status-filter"
           name="trackerStatus"
@@ -1759,6 +1728,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       )}
 
       {bulk.feedback}
+      {archiveUndo.feedback}
       {isPersonalEmptyDefault ? (
         <div
           data-testid="tracker-empty-state"
@@ -2023,13 +1993,13 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                   selection={bulk.checkbox(job)}
                   job={job}
                   isSelected={job.id === activeJobId}
-                  isUpdatingStatus={Boolean(isUpdatingStatus[job.id])}
+                  isUpdatingStatus={Boolean(isUpdatingStatus[job.id] || archiveUndo.isPending(job.id))}
                   isFetchingFullText={Boolean(isFetchingTier2[job.id])}
                   disambiguator={disambiguatorById.get(job.id)}
                   onSelect={handleSelectJob}
                   onStatusChange={handleStatusChange}
                   onFetchFullText={handleFetchFullText}
-                  onDelete={handleDeleteJob}
+                  onArchive={handleArchiveAction}
                   onToggleNotes={handleToggleNotes}
                   rowRef={job.id === activeJobId ? activeCardRef : undefined}
                 />
@@ -2072,7 +2042,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           data-testid="tracker-job-detail"
         >
           {selectedJob ? (
-            <JobDetailPane
+            <JobDetailPane onSaveDates={patchJob}
               job={selectedJob}
               notesValue={editingNotes[selectedJob.id] ?? ""}
               isSavingNotes={Boolean(isSavingNotes[selectedJob.id])}
@@ -2104,7 +2074,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       {/* Mobile full-screen detail sheet */}
       {mobileSheetOpen && selectedJob && (
         <div className="lg:hidden">
-          <JobDetailPane
+          <JobDetailPane onSaveDates={patchJob}
             job={selectedJob}
             notesValue={editingNotes[selectedJob.id] ?? ""}
             isSavingNotes={Boolean(isSavingNotes[selectedJob.id])}
@@ -2138,33 +2108,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         onOpenChange={setRefreshConfirmOpen}
         isBusy={isImporting}
         onSelectMode={handleConfirmRefresh}
-      />
-
-      <ConfirmDialog
-        open={Boolean(pendingDeleteJob)}
-        onOpenChange={(open) => {
-          if (!open) setPendingDeleteJob(null);
-        }}
-        title="Delete Job Posting"
-        description={
-          pendingDeleteJob
-            ? `Delete "${pendingDeleteJob.label}" from your job tracker? This action cannot be undone.`
-            : ""
-        }
-        confirmLabel="Delete Posting"
-        tone="destructive"
-        dialogTestId="delete-job-confirm-modal"
-        confirmTestId="confirm-delete-job-btn"
-        cancelTestId="cancel-delete-job-btn"
-        onConfirm={async () => {
-          if (!pendingDeleteJob) return;
-          const targetId = pendingDeleteJob.id;
-          const deleted = await performDeleteJob(targetId);
-          setPendingDeleteJob(null);
-          if (deleted) {
-            requestAnimationFrame(() => restoreTrackerListFocus());
-          }
-        }}
       />
     </AppShell>
   );

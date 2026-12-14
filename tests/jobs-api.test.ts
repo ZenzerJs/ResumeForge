@@ -10,6 +10,24 @@ describe("Jobs API Endpoint Rejection Path & Zod Validation Tests", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["due=invalid&today=2027-03-01", "due=today", "due=overdue&today=2027-02-29"])(
+    "rejects invalid local application filter %s", async query => {
+      const response = await jobsGET(new Request("http://localhost/api/jobs?" + query));
+      expect(response.status).toBe(400);
+    }
+  );
+
+  it.each([{ deadline: "2027-02-29" }, { followUp: "2027-01-09T10:00:00Z" }, { deadline: 1 }])(
+    "rejects invalid application date payload %o", async body => {
+      const { cookie } = await createTestUser();
+      const request = authedRequest("http://localhost/api/jobs/j1", {
+        method: "PATCH", body: JSON.stringify(body),
+      }, cookie);
+      const response = await jobByIdPATCH(request, { params: Promise.resolve({ id: "j1" }) });
+      expect(response.status).toBe(400);
+    }
+  );
+
   it("returns 401 before body parsing or outbound fetch for unauthenticated extract requests", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const request = new Request("http://localhost:3000/api/jobs/extract", {

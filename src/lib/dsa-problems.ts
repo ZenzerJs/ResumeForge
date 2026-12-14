@@ -20,6 +20,12 @@ export interface DsaTestCase {
   explanation?: string;
 }
 
+export interface DsaSolution {
+  approach: string;
+  explanation: string;
+  code: Partial<Record<DsaLanguage, string>>;
+}
+
 export interface DsaProblem {
   id: string;
   slug: string;
@@ -42,6 +48,7 @@ export interface DsaProblem {
   optimalTimeComplexity: string;
   optimalSpaceComplexity: string;
   hints: [string, string, string];
+  solution?: DsaSolution;
 }
 
 export interface DsaRecommendation {

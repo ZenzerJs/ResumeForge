@@ -1,4 +1,16 @@
 import { prisma } from "@/lib/prisma";
+import {
+  normalizeApplicationEvent,
+  sortApplicationEvents,
+  type ApplicationEventTimelineItem,
+} from "@/lib/applications/event-history";
+import {
+  buildOutcomeCohort,
+  buildOutcomeVariantComparisons,
+  type OutcomeCohort,
+  type OutcomeDateWindow,
+  type OutcomeVariantComparison,
+} from "@/lib/applications/outcome-insights";
 
 export interface DashboardStats {
   hasMasterResume: boolean;
@@ -95,22 +107,15 @@ export function emptyGuestStats(): DashboardStats {
 
 const FUNNEL = ["SAVED", "APPLIED", "INTERVIEWING", "OFFER", "REJECTED"] as const;
 
-export interface VariantOutcome {
-  variantId: string | null;
-  variantTitle: string;
-  company: string | null;
-  roleTitle: string | null;
-  applications: number;
-  interviews: number;
-  offers: number;
-  interviewRate: number;
-}
+export type VariantOutcome = OutcomeVariantComparison;
 
 export interface OutcomeStats {
   funnel: Record<(typeof FUNNEL)[number], number>;
   interviewRate: number;
   medianResponseDays: number | null;
   variants: VariantOutcome[];
+  recentEvents: ApplicationEventTimelineItem[];
+  cohort: OutcomeCohort;
 }
 
 function median(values: number[]): number | null {
@@ -120,15 +125,20 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
-export async function getOutcomeStats(userId: string): Promise<OutcomeStats> {
+export async function getOutcomeStats(
+  userId: string,
+  window: OutcomeDateWindow = {},
+): Promise<OutcomeStats> {
   const apps = await prisma.jobApplication.findMany({
     where: { userId },
     include: {
-      job: { select: { company: true, roleTitle: true } },
+      job: { select: { company: true, roleTitle: true, source: true } },
       variant: { select: { id: true, variantTitle: true } },
       events: { orderBy: { at: "asc" } },
     },
   });
+
+  const cohort = buildOutcomeCohort(apps, window);
 
   const funnel = {
     SAVED: 0,
@@ -140,51 +150,29 @@ export async function getOutcomeStats(userId: string): Promise<OutcomeStats> {
   for (const app of apps) {
     if (app.status in funnel) funnel[app.status as keyof typeof funnel] += 1;
   }
-  const pastSaved = funnel.APPLIED + funnel.INTERVIEWING + funnel.OFFER + funnel.REJECTED;
-  const interviewed = funnel.INTERVIEWING + funnel.OFFER;
-  const interviewRate = pastSaved === 0 ? 0 : interviewed / pastSaved;
 
-  const responseDays: number[] = [];
-  for (const app of apps) {
-    const appliedEvent = app.events.find((event) => event.toStatus === "APPLIED");
-    const appliedAt = appliedEvent?.at ?? app.appliedAt;
-    const response = app.events.find((event) =>
-      event.toStatus === "INTERVIEWING" || event.toStatus === "OFFER" || event.toStatus === "REJECTED"
-    );
-    if (!appliedAt || !response) continue;
-    const days = (response.at.getTime() - new Date(appliedAt).getTime()) / 86_400_000;
-    if (days >= 0) responseDays.push(days);
-  }
+  const responseDays = cohort.applications.flatMap((application) => {
+    if (!application.firstResponseAt) return [];
+    const days = (
+      new Date(application.firstResponseAt).getTime() - new Date(application.submittedAt).getTime()
+    ) / 86_400_000;
+    return days >= 0 ? [days] : [];
+  });
 
-  const groups = new Map<string, VariantOutcome>();
-  for (const app of apps) {
-    if (app.status === "SAVED" || app.status === "ARCHIVED") continue;
-    const key = app.variantId ?? "none";
-    const current = groups.get(key) ?? {
-      variantId: app.variantId,
-      variantTitle: app.variant?.variantTitle ?? "No variant sent",
-      company: app.variantId ? app.job.company : null,
-      roleTitle: app.variantId ? app.job.roleTitle : null,
-      applications: 0,
-      interviews: 0,
-      offers: 0,
-      interviewRate: 0,
-    };
-    if (current.applications > 0) {
-      if (current.company && current.company !== app.job.company) current.company = null;
-      if (current.roleTitle && current.roleTitle !== app.job.roleTitle) current.roleTitle = null;
-    }
-    current.applications += 1;
-    if (app.status === "INTERVIEWING" || app.status === "OFFER") current.interviews += 1;
-    if (app.status === "OFFER") current.offers += 1;
-    current.interviewRate = current.applications === 0 ? 0 : current.interviews / current.applications;
-    groups.set(key, current);
-  }
+  const recentEvents = sortApplicationEvents(
+    apps.flatMap((app) =>
+      app.events
+        .map((event) => normalizeApplicationEvent(event, app.jobId))
+        .filter((event): event is ApplicationEventTimelineItem => Boolean(event)),
+    ),
+  ).slice(-8).reverse();
 
   return {
     funnel,
-    interviewRate,
+    interviewRate: cohort.rates.interview.value,
     medianResponseDays: median(responseDays),
-    variants: [...groups.values()].sort((a, b) => b.applications - a.applications),
+    variants: buildOutcomeVariantComparisons(cohort.applications),
+    recentEvents,
+    cohort,
   };
 }

@@ -52,7 +52,11 @@ function parseTypstToSections(source: string): {
   contactLine: string;
   sections: ParsedResumeSection[];
 } {
-  const lines = source.split("\n");
+  // Let Word paginate the linear ATS layout. Treat Typst page breaks as
+  // paragraph boundaries so a directive cannot become a résumé bullet.
+  const lines = source.split("\n").flatMap(line =>
+    line.trimStart().startsWith("//") ? [] : line.split(/(?<!\\)#pagebreak\s*\([^)]*\);?/)
+  );
   let candidateName = "Candidate Resume";
   let contactLine = "";
   const sections: ParsedResumeSection[] = [];

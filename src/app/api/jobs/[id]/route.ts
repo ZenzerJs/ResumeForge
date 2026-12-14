@@ -3,6 +3,7 @@ import { z } from "zod";
 import { deleteJob, getJobById, JobDeleteConflictError, updateJob } from "@/lib/db/jobs";
 import { ApplicationInputError, upsertApplication } from "@/lib/db/applications";
 import { JobRequirementsSchema } from "@/lib/jd-parser/types";
+import { isCalendarDate } from "@/lib/jobs/application-dates";
 import { sanitizeError } from "@/lib/ai/redact";
 import { prisma } from "@/lib/prisma";
 import { getRequestUserId, requireUserId } from "@/lib/security/auth-request";
@@ -16,7 +17,11 @@ function isForeignKeyConstraintError(err: unknown): boolean {
   );
 }
 
+const calendarDate = z.string().refine(isCalendarDate, "Expected a valid YYYY-MM-DD date").nullable().optional();
+
 const UpdateJobSchema = z.object({
+  deadline: calendarDate,
+  followUp: calendarDate,
   company: z.string().optional(),
   roleTitle: z.string().optional(),
   rawDescription: z.string().min(1).optional(),
@@ -34,6 +39,8 @@ const UpdateJobSchema = z.object({
     )
     .optional(),
   variantId: z.string().nullable().optional(),
+  occurredAt: z.iso.datetime().optional(),
+  idempotencyKey: z.string().trim().min(1).max(128).optional(),
   notes: z.union([z.string(), z.null()]).optional(),
 });
 
@@ -90,9 +97,9 @@ export async function PATCH(
       );
     }
 
-    const { status, appliedAt, variantId, ...catalog } = validation.data;
-    const hasApplicationUpdate =
-      status !== undefined || appliedAt !== undefined || variantId !== undefined;
+    const { status, appliedAt, variantId, occurredAt, idempotencyKey, deadline, followUp, ...catalog } = validation.data;
+    const outcome = { status, appliedAt, variantId, occurredAt, idempotencyKey, deadline, followUp };
+    const hasApplicationUpdate = Object.values(outcome).some(value => value !== undefined);
     const hasCatalogUpdate = Object.values(catalog).some((value) => value !== undefined);
 
     const job = await prisma.$transaction(async (tx) => {
@@ -105,7 +112,7 @@ export async function PATCH(
       }
 
       if (!hasCatalogUpdate && hasApplicationUpdate) {
-        const application = await upsertApplication(userId, id, { status, appliedAt, variantId }, tx);
+        const application = await upsertApplication(userId, id, outcome, tx);
         if (!application) return null;
         return getJobById(id, userId, tx);
       }
@@ -116,7 +123,7 @@ export async function PATCH(
       });
       if (!ownedJob) return null;
 
-      const application = await upsertApplication(userId, id, { status, appliedAt, variantId }, tx);
+      const application = await upsertApplication(userId, id, outcome, tx);
       if (!application) return null;
 
       return updateJob(id, catalog, userId, tx);

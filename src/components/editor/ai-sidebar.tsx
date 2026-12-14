@@ -60,6 +60,11 @@ import { ChatPanel, resolveActiveTailorJobContext } from "@/components/editor/ch
 import { AiProgress, type AiJobStage } from "@/components/ui/ai-progress";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { subscribeAiChanges } from "@/lib/ai/client-changes";
+import {
+  resolveWritingPreferences,
+  WRITING_PREFERENCES_CHANGED_EVENT,
+} from "@/lib/ai/writing-preferences";
+import { WritingPreferencesOverride } from "@/components/ai/writing-preferences-override";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 
@@ -75,6 +80,9 @@ interface AiSidebarProps {
   /** Current Typst source in the editor buffer */
   source: string;
   isPublicDemo: boolean;
+  /** Document scope for per-document writing preference overrides */
+  documentId?: string | null;
+  documentLabel?: string;
   /** Setter to apply AI suggestions directly to the buffer */
   onApplyToBuffer: (newSource: string) => void;
   /** Optional callback to toggle collapse state of AI sidebar */
@@ -130,6 +138,8 @@ const SEVERITY_COLORS = {
 export function AiSidebar({
   source,
   isPublicDemo,
+  documentId,
+  documentLabel,
   onApplyToBuffer,
   onToggleCollapse,
   isCollapsed,
@@ -462,6 +472,7 @@ export function AiSidebar({
           preferredSkills: jobRequirements.preferredSkills,
           domainTerms: jobRequirements.domainTerms,
         },
+        writingPreferences: resolveWritingPreferences(documentId).preferences,
         ...(isDemo ? (demoContext || {}) : (jobId ? { jobId } : {})),
         tailorFeedback: seededFeedback
           ? {
@@ -552,7 +563,7 @@ export function AiSidebar({
         setIsGenerating(false);
       }
     }
-  }, [jdText, masterFacts, privacy, seededFeedback, source, urlJobId, invalidatePatches, resetDecisions]);
+  }, [documentId, jdText, masterFacts, privacy, seededFeedback, source, urlJobId, invalidatePatches, resetDecisions]);
 
   const handleAccept = (id: string) => {
     setAcceptedIds((prev) => {
@@ -763,6 +774,11 @@ export function AiSidebar({
       setResolvedJobId(null);
     }
   }), [invalidatePatches, invalidateRepair]);
+
+  useEffect(() => {
+    window.addEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidatePatches);
+    return () => window.removeEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidatePatches);
+  }, [invalidatePatches]);
 
   const handleGenerateRepair = async () => {
     if (!repairContext || repairAbortRef.current) return;
@@ -1216,6 +1232,12 @@ export function AiSidebar({
         )}
 
         {/* Generate button */}
+        <WritingPreferencesOverride
+          documentId={documentId ?? "local-draft"}
+          documentLabel={documentLabel}
+          compact
+        />
+
         <button
           type="button"
           onClick={handleTailor}

@@ -199,6 +199,7 @@ export const PatchProposalSchema = z.object({
   citations: z.array(PatchCitationObjectSchema).optional(),
   rationale: z.string(),
   confidence: z.number().min(0).max(1),
+  alternateOf: z.string().optional(),
 });
 // Review metadata is derived locally, never accepted from model output.
 export type PatchProposal = z.infer<typeof PatchProposalSchema> & {

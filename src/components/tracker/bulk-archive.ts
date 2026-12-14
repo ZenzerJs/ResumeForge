@@ -7,6 +7,7 @@ export type ArchiveItem = Pick<JobItem, "id" | "status"> & {
   applicationUpdatedAt: string | null;
   eventId?: string;
   localSnapshot?: string;
+  localSnapshotFingerprint?: string;
   previousStatus?: JobItem["status"];
 };
 export type Outcome = {
@@ -25,6 +26,99 @@ export function archiveItems(jobs: JobItem[]): ArchiveItem[] {
 }
 
 const key = "resumeforge_guest_jobs";
+const undoKey = "resumeforge_guest_archive_undo";
+
+type ActiveJobStatus = Exclude<JobItem["status"], "ARCHIVED">;
+type LocalArchiveUndoEntry = {
+  previousStatus: ActiveJobStatus;
+  applicationUpdatedAt: string | null;
+  localSnapshotFingerprint?: string;
+};
+
+function isActiveJobStatus(value: unknown): value is ActiveJobStatus {
+  return value === "SAVED" || value === "APPLIED" || value === "INTERVIEWING" ||
+    value === "OFFER" || value === "REJECTED";
+}
+
+function fingerprintLocalSnapshot(snapshot: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < snapshot.length; index += 1) {
+    hash ^= snapshot.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${(hash >>> 0).toString(16)}:${snapshot.length}`;
+}
+
+function normalizeUndoEntry(value: unknown): LocalArchiveUndoEntry | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const previousStatus = raw.previousStatus;
+  const applicationUpdatedAt = raw.applicationUpdatedAt;
+  if (!isActiveJobStatus(previousStatus)) return null;
+  if (applicationUpdatedAt !== null && typeof applicationUpdatedAt !== "string") return null;
+  return {
+    previousStatus,
+    applicationUpdatedAt,
+    ...(typeof raw.localSnapshotFingerprint === "string"
+      ? { localSnapshotFingerprint: raw.localSnapshotFingerprint }
+      : {}),
+  };
+}
+
+function readLocalArchiveUndoEntries(): Record<string, LocalArchiveUndoEntry> {
+  try {
+    const parsed = JSON.parse(workspaceStorage.getItem(undoKey) ?? "null");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const entries: Record<string, LocalArchiveUndoEntry> = {};
+    for (const [jobId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const entry = normalizeUndoEntry(value);
+      if (entry) entries[jobId] = entry;
+    }
+    return entries;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalArchiveUndoEntries(entries: Record<string, LocalArchiveUndoEntry>) {
+  workspaceStorage.setItem(undoKey, JSON.stringify(entries));
+}
+
+function undoEntryForChangedItem(item: ArchiveItem): LocalArchiveUndoEntry | null {
+  if (!item.previousStatus || !isActiveJobStatus(item.previousStatus)) return null;
+  return {
+    previousStatus: item.previousStatus,
+    applicationUpdatedAt: item.applicationUpdatedAt,
+    ...(item.localSnapshot
+      ? { localSnapshotFingerprint: fingerprintLocalSnapshot(item.localSnapshot) }
+      : {}),
+  };
+}
+
+export function localUndoItemForJob(job: JobItem): ArchiveItem | null {
+  if (job.status !== "ARCHIVED") return null;
+  const label = [job.roleTitle, job.company].filter(Boolean).join(" · ") || "Untitled job";
+  const entry = readLocalArchiveUndoEntries()[job.id];
+  if (!entry) {
+    return {
+      id: job.id,
+      label,
+      status: "ARCHIVED",
+      applicationUpdatedAt: job.applicationUpdatedAt ?? null,
+      previousStatus: "SAVED",
+    };
+  }
+  return {
+    id: job.id,
+    label,
+    status: "ARCHIVED",
+    applicationUpdatedAt: entry.applicationUpdatedAt,
+    previousStatus: entry.previousStatus,
+    ...(entry.localSnapshotFingerprint
+      ? { localSnapshotFingerprint: entry.localSnapshotFingerprint }
+      : {}),
+  };
+}
 
 // Keep the undo snapshot in memory only. Never send guest records or titles to the API.
 export function changeLocalArchive(rows: JobItem[], items: ArchiveItem[], action: BulkAction) {
@@ -35,8 +129,13 @@ export function changeLocalArchive(rows: JobItem[], items: ArchiveItem[], action
     const row = next[index];
     const status = row?.status ?? "SAVED";
     const undo = action === "undo";
+    const rowSnapshot = undo && row ? JSON.stringify(row) : null;
+    const snapshotMatches = !undo || (!item.localSnapshot && !item.localSnapshotFingerprint) ||
+      (item.localSnapshot
+        ? rowSnapshot === item.localSnapshot
+        : rowSnapshot !== null && fingerprintLocalSnapshot(rowSnapshot) === item.localSnapshotFingerprint);
     if (!row || status !== item.status || (row.applicationUpdatedAt ?? null) !== item.applicationUpdatedAt || (undo
-      ? status !== "ARCHIVED" || !item.previousStatus || JSON.stringify(row) !== item.localSnapshot
+      ? status !== "ARCHIVED" || !item.previousStatus || !snapshotMatches
       : status === "ARCHIVED")) {
       result.unavailable.push(item);
       continue;
@@ -60,7 +159,32 @@ export async function applyArchive(action: BulkAction, items: ArchiveItem[], loc
       const rows = JSON.parse(workspaceStorage.getItem(key) ?? "null");
       if (!Array.isArray(rows)) return failed;
       const { next, result } = changeLocalArchive(rows, unique, action);
-      if (result.changed.length) workspaceStorage.setItem(key, JSON.stringify(next));
+      if (result.changed.length) {
+        if (action === "archive") {
+          const previousEntries = readLocalArchiveUndoEntries();
+          const nextEntries = { ...previousEntries };
+          for (const item of result.changed) {
+            const entry = undoEntryForChangedItem(item);
+            if (entry) nextEntries[item.id] = entry;
+          }
+          writeLocalArchiveUndoEntries(nextEntries);
+          try {
+            workspaceStorage.setItem(key, JSON.stringify(next));
+          } catch (error) {
+            try {
+              writeLocalArchiveUndoEntries(previousEntries);
+            } catch {}
+            throw error;
+          }
+        } else {
+          workspaceStorage.setItem(key, JSON.stringify(next));
+          try {
+            const entries = readLocalArchiveUndoEntries();
+            for (const item of result.changed) delete entries[item.id];
+            writeLocalArchiveUndoEntries(entries);
+          } catch {}
+        }
+      }
       return result;
     }
 
@@ -78,8 +202,11 @@ export async function applyArchive(action: BulkAction, items: ArchiveItem[], loc
     const outcome: Outcome = { changed: [], failed: [], unavailable: [] };
     for (const item of unique) {
       const row = results.find(value => value?.id === item.id);
+      const serverStatusMatches = action === "archive"
+        ? row?.status === "ARCHIVED"
+        : isActiveJobStatus(row?.status) && (!item.previousStatus || row.status === item.previousStatus);
       if (row?.ok === true && typeof row.eventId === "string" && typeof row.applicationUpdatedAt === "string"
-          && row.status === (action === "archive" ? "ARCHIVED" : item.previousStatus)) {
+          && serverStatusMatches) {
         outcome.changed.push({
           ...item, previousStatus: item.status, status: row.status,
           eventId: row.eventId, applicationUpdatedAt: row.applicationUpdatedAt,

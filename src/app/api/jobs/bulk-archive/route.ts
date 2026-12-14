@@ -31,9 +31,14 @@ async function changeStatus(
     let nextStatus = "ARCHIVED";
     let applicationId: string | undefined;
     if (action === "undo") {
-      if (status !== "ARCHIVED" || !expected || !eventId) return null;
+      if (status !== "ARCHIVED" || !expected) return null;
       const archive = await tx.applicationEvent.findFirst({
-        where: { id: eventId, application: scope, toStatus: "ARCHIVED", at: expected },
+        where: {
+          ...(eventId ? { id: eventId } : {}),
+          application: scope,
+          toStatus: "ARCHIVED",
+          at: expected,
+        },
         select: { applicationId: true, fromStatus: true },
       });
       if (!archive) return null;

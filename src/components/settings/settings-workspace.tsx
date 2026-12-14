@@ -37,6 +37,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/design-system/app-shell";
 import { UsageSettings } from "./usage-settings";
+import { WritingPreferencesSettings } from "./writing-preferences-settings";
+import { WorkspaceBackupSettings } from "./workspace-backup-settings";
 import { PageHeader } from "@/components/design-system/page-header";
 import {
   Dialog,
@@ -987,7 +989,13 @@ export function SettingsWorkspace() {
             )}
           </section>
 
-          {isSessionLoaded && <UsageSettings provider={provider} model={model.trim() || DEFAULT_MODELS[provider]} baseUrl={baseUrl} />}
+          {isSessionLoaded && (
+            <>
+              <UsageSettings provider={provider} model={model.trim() || DEFAULT_MODELS[provider]} baseUrl={baseUrl} />
+              <WritingPreferencesSettings />
+              <WorkspaceBackupSettings />
+            </>
+          )}
 
           {(!demoMode || sessionUser) && (
             <section className="border-t border-hairline pt-6 space-y-5" data-testid="account-settings">

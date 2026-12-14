@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { WritingPreferences } from "./writing-preferences";
 
 export const ProviderTypeSchema = z.enum(["openai", "anthropic", "gemini", "groq", "ollama", "custom"]);
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
@@ -101,6 +102,30 @@ export interface GeneratePatchesInput {
   };
   evidenceItems: EvidenceItemForPrompt[];
   tailorFeedback?: TailorFeedbackContext;
+  writingPreferences?: WritingPreferences;
+}
+
+export interface GenerateAlternatePatchInput {
+  providerConfig: ProviderConfig;
+  masterTypst: string;
+  jobRequirements: {
+    requiredSkills: string[];
+    preferredSkills: string[];
+    domainTerms: string[];
+    roleTitle?: string;
+    company?: string;
+  };
+  evidenceItems: EvidenceItemForPrompt[];
+  sourcePatch: {
+    id: string;
+    operation: "MODIFY_BULLET" | "ADD_SKILL" | "REORDER_BULLETS" | "TWEAK_SUMMARY";
+    targetSection: string;
+    targetId?: string;
+    before: string;
+    after: string;
+    evidenceIds: string[];
+  };
+  writingPreferences?: WritingPreferences;
 }
 
 export interface GeneratePatchesResult {
