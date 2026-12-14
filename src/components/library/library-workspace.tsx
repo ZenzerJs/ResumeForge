@@ -1,6 +1,8 @@
 "use client";
 
 import { workspaceStorage } from "@/lib/workspace-storage";
+import { EvidenceUsageDetails, useEvidenceUsage } from "./evidence-usage";
+import { SkillGapRoadmapPanel } from "./skill-gap-roadmap-panel";
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
@@ -398,6 +400,7 @@ export function LibraryWorkspace() {
   const [accountScope, setAccountScope] = useState<ApplicationAccountScope>({
     scopeResolved: false,
   });
+  const usageRows = useEvidenceUsage(accountScope.demoMode ? null : accountScope.userId);
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [statusCounts, setStatusCounts] = useState<{
@@ -1933,6 +1936,8 @@ export function LibraryWorkspace() {
           <BulkPdfDropzone onComplete={handlePdfIngestComplete} />
         </div>
 
+        <SkillGapRoadmapPanel />
+
         {/* Toast Notification Banner */}
         {notification && (
           <div
@@ -2405,6 +2410,10 @@ export function LibraryWorkspace() {
                         </span>
                       ))}
                     </div>
+                  )}
+
+                  {accountScope.userId && !accountScope.demoMode && !isLocalEvidenceId(item.id) && (
+                    <EvidenceUsageDetails item={item} rows={usageRows} onEdit={opener => openEditModal(item, opener)} />
                   )}
 
                   {/* Expanded Bullets List */}
