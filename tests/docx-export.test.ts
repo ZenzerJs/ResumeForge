@@ -1,7 +1,20 @@
 import { describe, it, expect } from "vitest";
 import { generateAtsDocx } from "@/lib/export/docx";
+import JSZip from "jszip";
 
 describe("ATS DOCX Generator", () => {
+  it("omits Typst page breaks from Word text without dropping either side", async () => {
+    const bytes = await generateAtsDocx([
+      "= Alex Rivera", "== Experience", "- Built TypeScript services.", "#pagebreak()",
+      "== Skills", "TypeScript#pagebreak(weak: true);SQL",
+    ].join("\n"));
+    const zip = await JSZip.loadAsync(bytes);
+    const document = await zip.file("word/document.xml")!.async("string");
+    expect(document).not.toContain("pagebreak");
+    expect(document.match(/<w:t(?: [^>]*)?>[^<]*<\/w:t>/g)?.map(node => node.replace(/<[^>]*>/g, "")))
+      .toEqual(["Alex Rivera", "EXPERIENCE", "Built TypeScript services.", "SKILLS", "TypeScript", "SQL"]);
+  });
+
   it("generates a valid DOCX binary buffer matching Typst content", async () => {
     const sampleTypst = `
 = Jane Doe
