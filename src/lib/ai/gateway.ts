@@ -3,6 +3,7 @@ import {
   ProviderConfigSchema,
   TestConnectionResult,
   GeneratePatchesInput,
+  GenerateAlternatePatchInput,
   GeneratePatchesResult,
   EvidenceItemForPrompt,
   ConvertPdfInput,
@@ -18,9 +19,16 @@ import { testCustomConnection, completeText as completeCustomText, chatCustom, C
 import { sanitizeError } from "./redact";
 import { providerFailure } from "./providers/response-error";
 import { stripCodeFences } from "./utils";
-import { buildPatchSystemPrompt, buildPatchUserPrompt, type SelectedPatchData } from "./prompt-template";
+import {
+  buildAlternatePatchSystemPrompt,
+  buildAlternatePatchUserPrompt,
+  buildPatchSystemPrompt,
+  buildPatchUserPrompt,
+  type SelectedPatchData,
+} from "./prompt-template";
 import { buildQualitativeReviewSystemPrompt, buildQualitativeReviewUserPrompt, QualitativeReviewPromptInput } from "./qualitative-prompt";
 import { buildCoverLetterSystemPrompt, buildCoverLetterUserPrompt } from "./cover-letter-prompt";
+import { parseWritingPreferences } from "./writing-preferences";
 import { buildPdfToTypstSystemPrompt, buildPdfToTypstUserPrompt, buildPdfSpanSystemPrompt, buildPdfSpanUserPrompt } from "./pdf-prompt";
 import { validateAssignments } from "@/lib/typst/resume-document";
 import { z } from "zod";
@@ -234,7 +242,7 @@ export async function generatePatchProposals(input: GeneratePatchesInput | Selec
   }
 
   const resolvedConfig = resolveServerProviderConfig(parseResult.data);
-  const systemPrompt = buildPatchSystemPrompt(input.tailorFeedback);
+  const systemPrompt = buildPatchSystemPrompt(input.tailorFeedback, input.writingPreferences);
   const userPrompt = buildPatchUserPrompt(input);
 
   try {
@@ -249,6 +257,41 @@ export async function generatePatchProposals(input: GeneratePatchesInput | Selec
         temperature: 0.3,
         defaultModel: resolvedConfig.provider === "anthropic" ? "claude-sonnet-4-20250514" : undefined,
         taskLabel: "patch generation",
+      }
+    );
+    return res.success && res.text ? toPatchEnvelope(res) : providerFailure(res.providerStatus);
+  } catch {
+    return providerFailure();
+  }
+}
+
+export async function generateAlternatePatchProposal(
+  input: GenerateAlternatePatchInput
+): Promise<GeneratePatchesResult> {
+  const parseResult = ProviderConfigSchema.safeParse(input.providerConfig);
+  if (!parseResult.success) {
+    return {
+      success: false,
+      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+    };
+  }
+
+  const resolvedConfig = resolveServerProviderConfig(parseResult.data);
+  const systemPrompt = buildAlternatePatchSystemPrompt(input.writingPreferences);
+  const userPrompt = buildAlternatePatchUserPrompt(input);
+
+  try {
+    const res = await dispatchTextCompletion(
+      resolvedConfig,
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      true,
+      {
+        temperature: 0.4,
+        defaultModel: resolvedConfig.provider === "anthropic" ? "claude-sonnet-4-20250514" : undefined,
+        taskLabel: "alternate patch generation",
       }
     );
     return res.success && res.text ? toPatchEnvelope(res) : providerFailure(res.providerStatus);
@@ -308,7 +351,11 @@ export async function generateCoverLetter(
   }
 
   const resolvedConfig = resolveServerProviderConfig(parseResult.data);
-  const systemPrompt = buildCoverLetterSystemPrompt();
+  const systemPrompt = buildCoverLetterSystemPrompt(
+    input.writingPreferences !== undefined
+      ? parseWritingPreferences(input.writingPreferences)
+      : undefined
+  );
   const userPrompt = buildCoverLetterUserPrompt(input, evidenceItems, masterTypstSource);
 
   try {

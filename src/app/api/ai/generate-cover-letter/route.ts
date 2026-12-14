@@ -10,6 +10,7 @@ import { getEvidenceItems } from "@/lib/db/evidence";
 import { getMasterResume } from "@/lib/db/resumes";
 import { coverLetterFailure, letterGatewayError } from "@/lib/ai/cover-letter-failure";
 import { requireUserId } from "@/lib/security/auth-request";
+import { parseWritingPreferences } from "@/lib/ai/writing-preferences";
 
 export const POST = withTokenUsage(handlePost);
 
@@ -68,7 +69,13 @@ async function handlePost(request: Request) {
     // Invoke BYOK AI Gateway
     const gatewayResult = await generateCoverLetter(
       resolvedConfig,
-      { ...input, candidateName: resolvedCandidateName },
+      {
+        ...input,
+        candidateName: resolvedCandidateName,
+        ...(input.writingPreferences !== undefined
+          ? { writingPreferences: parseWritingPreferences(input.writingPreferences) }
+          : {}),
+      },
       activeEvidenceItems,
       master?.typstSource
     );

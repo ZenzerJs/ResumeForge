@@ -28,6 +28,11 @@ import { downloadBlob } from "@/lib/utils";
 import { extractCandidateNameFromTypst, replacePlaceholderSignature } from "@/lib/export/resume-text";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import {
+  resolveWritingPreferences,
+  WRITING_PREFERENCES_CHANGED_EVENT,
+} from "@/lib/ai/writing-preferences";
+import { WritingPreferencesOverride } from "@/components/ai/writing-preferences-override";
 
 interface CoverLetterPanelProps {
   jobId: string;
@@ -85,6 +90,11 @@ export function CoverLetterPanel({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const isGuestJob = jobId.startsWith("guest-job-");
+  const activeWritingDocumentId = variantId
+    ? `variant:${variantId}`
+    : jobId
+      ? `job:${jobId}`
+      : "local-draft";
   const [demoMode, setDemoMode] = useState(false);
   const [resolvedCandidateName, setResolvedCandidateName] = useState<string | null>(() => {
     const provided = candidateName?.trim();
@@ -221,6 +231,10 @@ export function CoverLetterPanel({
     setGenerateError("The job, résumé, evidence or AI settings changed. Review the current inputs before generating again.");
   }, []);
   React.useEffect(() => subscribeAiChanges(invalidateGeneration), [invalidateGeneration]);
+  React.useEffect(() => {
+    window.addEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidateGeneration);
+    return () => window.removeEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidateGeneration);
+  }, [invalidateGeneration]);
   React.useLayoutEffect(invalidateGeneration, [
     invalidateGeneration, jobId, variantId, company, roleTitle, rawDescription, activeRoleProfile, masterTypstSource,
   ]);
@@ -298,6 +312,7 @@ export function CoverLetterPanel({
           activeRoleProfile,
           ...(effectiveCandidateName ? { candidateName: effectiveCandidateName } : {}),
           providerConfig,
+          writingPreferences: resolveWritingPreferences(activeWritingDocumentId).preferences,
           ...(demoMode ? { masterTypst: demoContext?.masterTypst, evidenceItems: demoContext?.evidenceItems } : {}),
         }),
       });
@@ -527,6 +542,12 @@ export function CoverLetterPanel({
       </p>}
 
       {/* Error state */}
+      <WritingPreferencesOverride
+        documentId={activeWritingDocumentId}
+        documentLabel={roleTitle || company || "this cover letter"}
+        compact
+      />
+
       {generateError && (
         <div
           role="alert"

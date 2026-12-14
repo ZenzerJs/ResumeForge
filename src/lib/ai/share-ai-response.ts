@@ -12,7 +12,7 @@ const comparisonKey = randomBytes(32);
 export async function shareAiResponse(
   request: Request,
   viewer: string | undefined,
-  operation: "qualitative-review:v1" | "generate-patches:v1",
+  operation: "qualitative-review:v1" | "generate-patches:v1" | "generate-alternate-patch:v1",
   config: ProviderConfig,
   fields: unknown,
   send: () => Promise<Response>,

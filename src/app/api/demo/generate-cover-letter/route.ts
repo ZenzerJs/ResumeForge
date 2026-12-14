@@ -8,6 +8,7 @@ import { buildCoverLetterEvidenceContext, parseAndVerifyCoverLetterOutput } from
 import { coverLetterFailure, letterGatewayError } from "@/lib/ai/cover-letter-failure";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
+import { parseWritingPreferences } from "@/lib/ai/writing-preferences";
 
 const EvidenceSchema = z.object({
   id: z.string().min(1).max(120), type: z.string().max(40), title: z.string().min(1).max(200),
@@ -50,7 +51,17 @@ async function handlePost(request: Request) {
     if (evidenceItems.length === 0) {
       return NextResponse.json(coverLetterFailure("evidence"), { status: 422 });
     }
-    const result = await generateCoverLetter(providerConfig, input, evidenceItems, masterTypst);
+    const result = await generateCoverLetter(
+      providerConfig,
+      {
+        ...input,
+        ...(input.writingPreferences !== undefined
+          ? { writingPreferences: parseWritingPreferences(input.writingPreferences) }
+          : {}),
+      },
+      evidenceItems,
+      masterTypst
+    );
     if (!result.success || !result.rawJson) {
       const failure = letterGatewayError(result);
       return NextResponse.json(failure.body, { status: failure.status });

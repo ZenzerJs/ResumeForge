@@ -12,6 +12,7 @@ import { getMasterResume } from "@/lib/db/resumes";
 import { coverLetterFailure, letterGatewayError } from "@/lib/ai/cover-letter-failure";
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { requireUserId } from "@/lib/security/auth-request";
+import { parseWritingPreferences } from "@/lib/ai/writing-preferences";
 
 export const POST = withTokenUsage(handlePost);
 
@@ -119,6 +120,9 @@ async function handlePost(req: NextRequest) {
       extractedRequirements: extractedReqs,
       candidateName: resolvedCandidateName,
       activeRoleProfile: typeof body.activeRoleProfile === "string" && body.activeRoleProfile ? body.activeRoleProfile : "Full-stack",
+      ...(body.writingPreferences !== undefined
+        ? { writingPreferences: parseWritingPreferences(body.writingPreferences) }
+        : {}),
     };
 
     // Call BYOK AI Gateway

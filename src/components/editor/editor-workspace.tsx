@@ -2061,6 +2061,21 @@ export function EditorWorkspace() {
           <AiSidebar
             source={source}
             isPublicDemo={isDemoMode}
+            documentId={
+              docMetadata.type === "RESUME_VARIANT" && docMetadata.id
+                ? `variant:${docMetadata.id}`
+                : docMetadata.type === "MASTER_RESUME" && docMetadata.id
+                  ? `resume:${docMetadata.id}`
+                  : variantIdParam
+                    ? `variant:${variantIdParam}`
+                    : resumeIdParam
+                      ? `resume:${resumeIdParam}`
+                      : "local-draft"
+            }
+            documentLabel={
+              docMetadata.title ||
+              (docMetadata.type === "RESUME_VARIANT" ? "Variant" : "Master Resume")
+            }
             onApplyToBuffer={handleApplyRepair}
             isCollapsed={isXlDesktop ? (isAiPoppedOut ? false : isAiCollapsed) : false}
             isPoppedOut={isXlDesktop ? isAiPoppedOut : false}
