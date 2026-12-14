@@ -54,11 +54,11 @@ test.describe("Phase 4.2: AI Patch Generator Workspace", () => {
     await expect(page.locator('[data-testid="generate-patches-btn"]')).toBeVisible({
       timeout: 10000,
     });
-    await expect(page.getByRole("button", { name: "Configure in Settings" })).toBeVisible();
 
     // Click generate patches — should show config error
     await page.locator('[data-testid="generate-patches-btn"]').click();
 
+    await expect(page.getByRole("button", { name: "Configure in Settings" })).toBeVisible();
     // Should show error about missing AI provider
     await expect(page.locator("text=No AI provider configured")).toBeVisible({
       timeout: 5000,

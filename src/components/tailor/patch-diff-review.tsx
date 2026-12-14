@@ -1,6 +1,8 @@
 ﻿"use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { workspaceStorage } from "@/lib/workspace-storage";
+
+import React, { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -27,6 +29,7 @@ import {
   type PatchErrorCategory,
 } from "@/lib/ai/patch-schema";
 import { checkGuardrail } from "@/lib/guardrail/check";
+import { hasUnverifiedMarker } from "@/lib/matching/matcher";
 import { assertCanApplyPatches, GuardrailBlockError, markDocumentAsPatched } from "@/lib/guardrail/policy";
 import { applyPatchProposals } from "@/lib/ai/patch-application";
 import { preflightPatchProposal, type PatchPreflightResult } from "./patch-preflight";
@@ -125,7 +128,12 @@ const ERROR_CATEGORY_LABELS: Record<PatchErrorCategory, string> = {
   save_failed: "Save failed",
 };
 
+export interface PatchDiffReviewHandle {
+  focusPatch(id: string): void;
+}
+
 interface PatchDiffReviewProps {
+  reviewRef?: React.Ref<PatchDiffReviewHandle>;
   verified: PatchProposal[];
   rejected: RejectedPatch[];
   gaps: Gap[];
@@ -237,6 +245,7 @@ function renderRecoveryActions(
  * and a sticky bottom action bar.
  */
 export function PatchDiffReview({
+  reviewRef,
   verified,
   rejected,
   gaps,
@@ -293,6 +302,8 @@ export function PatchDiffReview({
   const setAcknowledgedSkills = onAcknowledgedSkillsChange ?? setInternalAcknowledgedSkills;
 
   const reviewContainerRef = useRef<HTMLDivElement>(null);
+  const patchHeadingPrefix = useId();
+  const [focusRequest, setFocusRequest] = useState<{ patchId: string } | null>(null);
   const [reviewWidth, setReviewWidth] = useState<number | null>(null);
 
   useEffect(() => {
@@ -398,23 +409,33 @@ export function PatchDiffReview({
     });
   };
 
-  const scrollToPatchCard = (patchId: string) => {
+  const focusPatchCard = (patchId: string) => {
     setSelectedPatch(patchId);
     setActiveSubTab("suggestions");
-    const target = document.querySelector<HTMLElement>(`[data-testid="patch-card-${patchId}"]`);
-    target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setFocusRequest({ patchId });
   };
+
+  useImperativeHandle(reviewRef, () => ({ focusPatch: focusPatchCard }));
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return;
+    const target = reviewContainerRef.current?.querySelector<HTMLElement>(
+      `[data-testid="patch-card-${CSS.escape(focusRequest.patchId)}"]`
+    );
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: "instant", block: "start" });
+  }, [focusRequest]);
 
   const resolveCitationLabel = (refId: string) => {
     if (!evidenceMetadata) return null;
-    if (evidenceMetadata[refId]) {
+    if (Object.hasOwn(evidenceMetadata, refId)) {
       return {
         entry: evidenceMetadata[refId],
         bulletText: undefined as string | undefined,
       };
     }
     for (const entry of Object.values(evidenceMetadata)) {
-      if (entry.bulletTexts?.[refId]) {
+      if (entry.bulletTexts && Object.hasOwn(entry.bulletTexts, refId)) {
         return {
           entry,
           bulletText: entry.bulletTexts[refId],
@@ -464,7 +485,7 @@ export function PatchDiffReview({
         });
         return;
       }
-      if (localOnly && localStorage.getItem(localStorageSourceKey) !== currentBase) {
+      if (localOnly && workspaceStorage.getItem(localStorageSourceKey) !== currentBase) {
         setApplyError({
           category: "stale_resume_or_job",
           message: "The browser draft changed after these suggestions were generated.",
@@ -575,8 +596,8 @@ export function PatchDiffReview({
 
       if (localOnly) {
         const localVariantId = `demo-local-${Date.now()}`;
-        localStorage.setItem(localStorageSourceKey, mergedContent);
-        localStorage.setItem("resumeforge_has_guest_draft", "true");
+        workspaceStorage.setItem(localStorageSourceKey, mergedContent);
+        workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
         setCreatedVariantId(localVariantId);
         setAppliedPatchIds(new Set(acceptedIds));
         setApplySuccess("Job-specific variant applied to your working draft in this browser.");
@@ -651,29 +672,15 @@ export function PatchDiffReview({
     }
   };
 
-  const evidenceTitlesMap = useMemo(() => {
-    if (!evidenceMetadata) return undefined;
-    const titles: Record<string, string> = {};
-    for (const [id, entry] of Object.entries(evidenceMetadata)) {
-      titles[id] = entry.organization ? `${entry.title} @ ${entry.organization}` : entry.title;
-      if (entry.bulletTexts) {
-        for (const bid of Object.keys(entry.bulletTexts)) {
-          titles[bid] = titles[id];
-        }
-      }
-    }
-    return titles;
-  }, [evidenceMetadata]);
-
   return (
     <div ref={reviewContainerRef} className="space-y-4 pb-6 scroll-pb-20" data-testid="patch-diff-review">
       {/* Counted Review Tabs + Bulk Actions */}
-      <div className="surface-raised rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-2">
         <div
           ref={reviewTablistRef}
           role="tablist"
           aria-label="Proposal review sections"
-          className="flex flex-wrap items-center gap-1.5 rounded-lg bg-inset p-1 border border-hairline"
+          className="flex flex-wrap items-center gap-3 sm:gap-5"
         >
           <button
             type="button"
@@ -682,10 +689,10 @@ export function PatchDiffReview({
             aria-selected={activeSubTab === "suggestions"}
             onClick={() => setActiveSubTab("suggestions")}
             data-testid="review-tab-suggestions"
-            className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
+            className={`min-h-11 border-b-2 py-2 text-sm font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "suggestions"
-                ? "bg-elevated text-foreground border border-hairline shadow-[var(--shadow-1)]"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             Suggestions ({actionablePatches.length})
@@ -697,10 +704,10 @@ export function PatchDiffReview({
             aria-selected={activeSubTab === "gaps"}
             onClick={() => setActiveSubTab("gaps")}
             data-testid="review-tab-gaps"
-            className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
+            className={`min-h-11 border-b-2 py-2 text-sm font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "gaps"
-                ? "bg-elevated text-status-warning border border-hairline shadow-[var(--shadow-1)]"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-status-warning text-status-warning"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             Gaps ({gaps.length})
@@ -712,10 +719,10 @@ export function PatchDiffReview({
             aria-selected={activeSubTab === "blocked"}
             onClick={() => setActiveSubTab("blocked")}
             data-testid="review-tab-blocked"
-            className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
+            className={`min-h-11 border-b-2 py-2 text-sm font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "blocked"
-                ? "bg-elevated text-status-danger border border-hairline shadow-[var(--shadow-1)]"
-                : "text-muted-foreground hover:text-foreground"
+                ? "border-status-danger text-status-danger"
+                : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             Blocked ({blockedCount})
@@ -753,9 +760,7 @@ export function PatchDiffReview({
           patches={actionablePatches}
           decisions={decisions}
           selected={selectedPatch}
-          onSelect={setSelectedPatch}
-          onDecision={handleDecision}
-          evidenceTitles={evidenceTitlesMap}
+          onSelect={focusPatchCard}
         />
       )}
 
@@ -776,7 +781,8 @@ export function PatchDiffReview({
                       <button
                         key={patch.id}
                         type="button"
-                        onClick={() => scrollToPatchCard(patch.id)}
+                        onClick={() => focusPatchCard(patch.id)}
+                        aria-label={`Jump to suggestion ${idx + 1}`}
                         aria-current={selectedPatch === patch.id ? "true" : undefined}
                         className={`inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-2 text-xs font-mono font-semibold transition-colors motion-reduce:transition-none ${
                           hasCardError
@@ -795,9 +801,6 @@ export function PatchDiffReview({
                     );
                   })}
                 </div>
-                <span className="text-xs text-muted-foreground font-mono tabular-nums">
-                  {acceptedPatches.length} accepted · {rejectedByUser.length} rejected · {pendingPatches.length} pending
-                </span>
               </div>
 
               {actionablePatches.map((patch, patchIndex) => {
@@ -807,6 +810,7 @@ export function PatchDiffReview({
                   text: "text-text-secondary",
                 };
                 const preflight = preflightById[patch.id];
+                const headingId = `${patchHeadingPrefix}-${patchIndex}`;
                 const isApplied = appliedPatchIds.has(patch.id);
                 const isAffectedByError = Boolean(
                   applyError &&
@@ -818,7 +822,7 @@ export function PatchDiffReview({
                   patch.citations && patch.citations.length > 0
                     ? patch.citations.map((c, cIdx) => ({
                         key: `${c.evidenceId ?? ""}-${c.bulletId ?? ""}-${cIdx}`,
-                        primaryId: c.evidenceId || c.bulletId || "",
+                        primaryId: c.bulletId || c.evidenceId || "",
                         evidenceId: c.evidenceId,
                         bulletId: c.bulletId,
                       }))
@@ -829,11 +833,27 @@ export function PatchDiffReview({
                         bulletId: undefined as string | undefined,
                       }));
 
+                const sources = patch.claimReview?.sources ?? citationRefs.flatMap((ref) => {
+                  const resolved = resolveCitationLabel(ref.primaryId);
+                  if (!resolved || resolved.entry.status !== "verified") return [];
+                  if (ref.bulletId && (!resolved.bulletText || (ref.evidenceId && resolved.entry.id !== ref.evidenceId))) return [];
+                  if ([resolved.entry.title, resolved.entry.organization, resolved.entry.verifiedSummary].some(hasUnverifiedMarker)) return [];
+                  const text = resolved.bulletText ?? resolved.entry.verifiedSummary;
+                  return text?.trim() && !hasUnverifiedMarker(text)
+                    ? [{ id: ref.primaryId, text }]
+                    : [];
+                });
+                const quoted = patch.claimReview?.kind === "quote" && sources.length > 0;
+                const reviewId = `${headingId}-review`;
+
                 return (
                   <article
                     key={patch.id}
                     data-testid={`patch-card-${patch.id}`}
-                    className={`border rounded-xl p-4 sm:p-5 space-y-4 transition-colors duration-150 motion-reduce:transition-none ${
+                    tabIndex={-1}
+                    aria-labelledby={headingId}
+                    aria-describedby={`${headingId}-before ${headingId}-after ${reviewId}`}
+                    className={`scroll-mt-20 border-l-2 px-4 py-3 sm:px-5 space-y-4 focus:outline-2 focus:outline-offset-2 focus:outline-ring transition-colors duration-150 motion-reduce:transition-none ${
                       isAffectedByError
                         ? "bg-status-danger/10 border-status-danger/30"
                         : isApplied || decision === "accepted"
@@ -841,8 +861,8 @@ export function PatchDiffReview({
                           : decision === "rejected"
                             ? "bg-status-danger/10 border-status-danger/30 opacity-75"
                             : selectedPatch === patch.id
-                              ? "bg-panel border-status-warning/40"
-                              : "bg-panel border-hairline"
+                              ? "bg-primary/5 border-primary"
+                              : "border-hairline"
                     }`}
                   >
                     {/* Card Header */}
@@ -854,6 +874,7 @@ export function PatchDiffReview({
                           {patch.operation.replace(/_/g, " ")}
                         </span>
                         <button
+                          id={headingId}
                           type="button"
                           onClick={() => setSelectedPatch(patch.id)}
                           aria-pressed={selectedPatch === patch.id}
@@ -861,9 +882,6 @@ export function PatchDiffReview({
                         >
                           {patchIndex + 1}. {patch.targetSection}
                         </button>
-                        <span className="text-xs text-muted-foreground font-mono tabular-nums">
-                          {Math.round(patch.confidence * 100)}% evidence match
-                        </span>
                         {/* Status Distinction Badges */}
                         {isApplied ? (
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full border status-success-surface">
@@ -883,7 +901,7 @@ export function PatchDiffReview({
                             data-testid={`citation-checked-${patch.id}`}
                             className="text-xs font-medium px-2 py-0.5 rounded-full border border-signal/35 bg-signal/10 text-status-success-soft"
                           >
-                            Citation checked
+                            Citation IDs checked
                           </span>
                         )}
                       </div>
@@ -900,6 +918,7 @@ export function PatchDiffReview({
                           }`}
                           title="Accept suggestion"
                           aria-label={`Accept suggestion ${patchIndex + 1}`}
+                          aria-describedby={reviewId}
                           aria-pressed={decision === "accepted"}
                         >
                           <Check className="h-3.5 w-3.5" aria-hidden />
@@ -980,9 +999,9 @@ export function PatchDiffReview({
                       </div>
                     )}
 
-                    {/* Before / After Diff (Stacked < 720px, Side-by-side >= 720px) */}
+                    {/* Keep the proposal next to its sources, stacking in narrow panes. */}
                     <div className={diffGridClass}>
-                      <div className="min-w-0">
+                      <div id={`${headingId}-before`} className="min-w-0 col-span-full">
                         <span className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
                           Before
                         </span>
@@ -990,13 +1009,40 @@ export function PatchDiffReview({
                           {patch.before || "(empty)"}
                         </div>
                       </div>
-                      <div className="min-w-0">
+                      <div id={`${headingId}-after`} className="min-w-0">
                         <span className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
                           After
                         </span>
-                        <div className="mt-1.5 rounded-lg border border-status-success/35 bg-status-success/10 p-3 text-body-dense leading-relaxed font-sans text-status-success-soft whitespace-pre-wrap break-words">
+                        <div className="mt-1.5 rounded-lg border border-hairline bg-panel p-3 text-body-dense leading-relaxed font-sans text-foreground whitespace-pre-wrap break-words">
                           {patch.after || "(empty)"}
                         </div>
+                      </div>
+                      <div id={reviewId} data-testid={`claim-review-${patch.id}`} className="min-w-0 space-y-1.5">
+                        <span className={`font-mono text-xs font-semibold ${quoted ? "text-status-success-soft" : "text-status-warning"}`}>
+                          {quoted ? "Quoted wording" : "Needs review"}
+                        </span>
+                        {sources.length ? (
+                          <>
+                            <p className="text-xs text-text-secondary">
+                              {quoted ? "From verified evidence" : "Compare the proposed wording with the verified evidence before accepting."}
+                            </p>
+                            {sources.map((source, index) => {
+                              const title = resolveCitationLabel(source.id)?.entry.title;
+                              return (
+                                <figure key={`${source.id}-${index}`} className="border-l-2 border-signal/50 bg-inset p-3 break-words">
+                                  {title && <figcaption className="mb-1 text-xs font-semibold">{title}</figcaption>}
+                                  <blockquote className="text-body-dense leading-relaxed text-text-secondary whitespace-pre-wrap">
+                                    {source.text}
+                                  </blockquote>
+                                </figure>
+                              );
+                            })}
+                          </>
+                        ) : (
+                          <p className="text-sm text-text-secondary">
+                            No verified excerpt available. Check the cited source in the Evidence Bank before accepting.
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1010,7 +1056,7 @@ export function PatchDiffReview({
                     <div className="space-y-2 border-t border-hairline/70 pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs text-muted-foreground font-medium">
-                          Supporting Evidence Bank Sources ({citationRefs.length})
+                          Cited Evidence Bank sources ({citationRefs.length})
                         </span>
                         {patch.after &&
                           !masterTypstSource.toLowerCase().includes(patch.after.trim().toLowerCase()) && (
@@ -1018,20 +1064,18 @@ export function PatchDiffReview({
                               data-testid={`draft-omits-badge-${patch.id}`}
                               className="text-xs font-medium text-primary"
                             >
-                              Backed by Evidence Bank · Adds new wording to draft
+                              Adds new wording to draft
                             </span>
                           )}
                       </div>
                       <div className="space-y-2">
                         {citationRefs.map((ref) => {
-                          const resolved =
-                            resolveCitationLabel(ref.evidenceId || ref.primaryId) ||
-                            (ref.bulletId ? resolveCitationLabel(ref.bulletId) : null);
+                          const resolved = resolveCitationLabel(ref.primaryId);
                           const displayTitle = resolved
                             ? resolved.entry.organization
                               ? `${resolved.entry.title} @ ${resolved.entry.organization}`
                               : resolved.entry.title
-                            : ref.primaryId;
+                            : "Evidence source";
                           const librarySourceHref = buildLibraryHref({
                             from: "tailor",
                             tab: tailorTab,
@@ -1052,7 +1096,7 @@ export function PatchDiffReview({
                                   <span className="font-medium text-foreground break-words">
                                     {displayTitle}
                                   </span>
-                                  {resolved && (
+                                  {resolved ? (
                                     <span
                                       className={`text-xs font-semibold uppercase px-1.5 py-0.5 rounded border ${
                                         resolved.entry.status === "verified"
@@ -1062,6 +1106,8 @@ export function PatchDiffReview({
                                     >
                                       {resolved.entry.status}
                                     </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">Status unavailable</span>
                                   )}
                                 </span>
                                 <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -1084,7 +1130,7 @@ export function PatchDiffReview({
                                 )}
                                 {!resolved && (
                                   <p className="text-muted-foreground leading-relaxed">
-                                    Cited from your Evidence Bank record ({ref.primaryId}). Open the Evidence Bank to inspect or update this item.
+                                    Open the Evidence Bank to inspect or update this item.
                                   </p>
                                 )}
                                 <div className="font-mono text-xs text-muted-foreground break-all space-y-0.5">
@@ -1111,7 +1157,7 @@ export function PatchDiffReview({
               })}
             </>
           ) : (
-            <div className="surface-raised rounded-xl p-6 text-center text-sm text-muted-foreground space-y-2">
+            <div className="py-10 text-center text-sm text-text-secondary space-y-2">
               <p>
                 {blockedCount > 0
                   ? `No ready suggestions right now — inspect Blocked (${blockedCount}) to review citation or anchor issues.`
@@ -1176,7 +1222,7 @@ export function PatchDiffReview({
               })}
             </>
           ) : (
-            <div className="surface-raised rounded-xl p-6 text-center text-sm text-muted-foreground">
+            <div className="py-10 text-center text-sm text-text-secondary">
               No unmet requirement gaps reported for this batch.
             </div>
           )}
@@ -1247,12 +1293,11 @@ export function PatchDiffReview({
                 <div className="space-y-3">
                   <h3 className="text-sm font-semibold text-status-danger flex items-center gap-2">
                     <ShieldAlert className="h-4 w-4" aria-hidden />
-                    Rejected Patches — Invalid Citations ({rejected.length})
+                    Rejected patches ({rejected.length})
                   </h3>
                   <p className="text-sm text-muted-foreground leading-relaxed">
-                    These proposals were blocked because they cited evidence IDs that are missing,
-                    unverified, archived, or unowned. Review your Evidence Bank or generate updated
-                    suggestions.
+                    Check each reason below for invalid citations or unsupported claims.
+                    Review your Evidence Bank or generate updated suggestions.
                   </p>
                   {rejected.map((item, idx) => (
                     <div
@@ -1305,7 +1350,7 @@ export function PatchDiffReview({
               )}
             </>
           ) : (
-            <div className="surface-raised rounded-xl p-6 text-center text-sm text-muted-foreground">
+            <div className="py-10 text-center text-sm text-text-secondary">
               No blocked or rejected proposals in this batch.
             </div>
           )}

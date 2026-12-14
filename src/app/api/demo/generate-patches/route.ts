@@ -1,9 +1,13 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ProviderConfigSchema, type EvidenceItemForPrompt } from "@/lib/ai/types";
+import { ProviderConfigSchema } from "@/lib/ai/types";
 import { generatePatchProposals } from "@/lib/ai/gateway";
-import { PatchResponseSchema, verifyEvidenceCitations } from "@/lib/ai/patch-schema";
-import { sanitizeError } from "@/lib/ai/redact";
+import { PatchResponseSchema, createVerifiedEvidenceRegistry, verifyEvidenceCitations } from "@/lib/ai/patch-schema";
+import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
+import { preparePatchRequest } from "@/lib/ai/patch-review";
+import { readReviewBody } from "@/lib/ai/review-response";
+import { providerFailure } from "@/lib/ai/providers/response-error";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
 
@@ -43,7 +47,9 @@ const DemoPatchRequestSchema = z.object({
 
 const MAX_BODY_BYTES = 512 * 1024;
 
-export async function POST(request: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(request: Request) {
   if (!isDemoMode()) {
     return NextResponse.json({ success: false, error: "This endpoint is only available in demo mode." }, { status: 404 });
   }
@@ -61,7 +67,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: "Demo request is too large." }, { status: 413 });
     }
     let body: unknown;
-    try { body = JSON.parse(raw); } catch {
+    try { body = readReviewBody(JSON.parse(raw)); } catch {
       return NextResponse.json({ success: false, error: "Invalid JSON payload." }, { status: 400 });
     }
     const parsed = DemoPatchRequestSchema.safeParse(body);
@@ -73,31 +79,23 @@ export async function POST(request: Request) {
     if (activeEvidence.length === 0) {
       return NextResponse.json({ success: false, error: "Add verified local evidence before generating patches." }, { status: 422 });
     }
-    const result = await generatePatchProposals({
-      providerConfig: input.providerConfig,
-      masterTypst: input.masterTypst,
-      jobRequirements: input.jobRequirements,
-      evidenceItems: activeEvidence as EvidenceItemForPrompt[],
-      tailorFeedback: input.tailorFeedback,
-    });
+    const prepared = preparePatchRequest(body, input, "demo");
+    if (prepared instanceof Response) return prepared;
+    const result = await generatePatchProposals(prepared);
     if (!result.success || !result.rawJson) {
-      const { formatProviderFailureMessage } = await import("@/lib/ai/model-defaults");
-      return NextResponse.json({
-        success: false,
-        error: sanitizeError(formatProviderFailureMessage(result.error, result.providerStatus)),
-        providerStatus: result.providerStatus,
-      }, { status: 502 });
+      return NextResponse.json(providerFailure(result.providerStatus), { status: 502 });
     }
     let response;
     try {
       const stripped = result.rawJson.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
       response = PatchResponseSchema.parse(JSON.parse(stripped));
-    } catch (error) {
-      return NextResponse.json({ success: false, error: sanitizeError(`AI output did not match the Patch schema: ${error instanceof Error ? error.message : String(error)}`) }, { status: 422 });
+    } catch {
+      return NextResponse.json({ success: false, error: "AI output did not match the required patch schema." }, { status: 422 });
     }
-    const evidenceIds = new Set(activeEvidence.map((item) => item.id));
-    const bulletIds = new Set(activeEvidence.flatMap((item) => item.bullets.map((bullet) => bullet.id)));
-    const verified = verifyEvidenceCitations(response, evidenceIds, bulletIds);
+    const verified = reviewVerifiedClaims(
+      verifyEvidenceCitations(response, createVerifiedEvidenceRegistry(activeEvidence)),
+      activeEvidence, input.jobRequirements.requiredSkills
+    );
     return NextResponse.json({
       success: true,
       data: {
@@ -109,7 +107,7 @@ export async function POST(request: Request) {
         sampleData: activeEvidence.some((item) => item.id.startsWith("demo-sample-")),
       },
     });
-  } catch (error) {
-    return NextResponse.json({ success: false, error: sanitizeError(error) || "Demo AI request failed." }, { status: 500 });
+  } catch {
+    return NextResponse.json({ success: false, error: "Demo AI request failed." }, { status: 500 });
   }
 }

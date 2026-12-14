@@ -117,12 +117,31 @@ Languages: TypeScript, GraphQL
 
     expect(patchSrc).toContain("text-body-dense");
     expect(patchSrc).not.toContain("sm:text-[15px]");
-    expect(patchSrc).toContain("% evidence match");
+    expect(patchSrc).not.toContain("% evidence match");
+    expect(patchSrc).toContain("Quoted wording");
+    expect(patchSrc).toContain("Needs review");
     expect(patchSrc).toContain("Inspect source &amp; IDs");
     expect(patchSrc).toContain("buildEditorHref");
     expect(patchSrc).toContain("Open in Editor");
     expect(patchSrc).toContain("master résumé");
     expect(patchSrc).toContain("working draft");
     expect(patchSrc).toContain("job-specific variant");
+  });
+
+  it.each([
+    ["DEMONSTRATED_IN_EXPERIENCE", false, "in-resume-experience", "In résumé experience"],
+    ["UNSUPPORTED_GAP", true, "evidence-bank-only", "Missing from this résumé"],
+    ["UNSUPPORTED_GAP", false, "unsupported", "Missing from this résumé"],
+  ] as const)("keeps guest résumé status %s separate from verified coverage %s", (status, verified, backing, label) => {
+    const result = classifySkillBacking(
+      { skill: "PostgreSQL", category: "required", status, score: 0, maxScore: 10 },
+      "",
+      false,
+      "working draft",
+      undefined,
+      verified
+    );
+
+    expect(result).toMatchObject({ backing, badgeLabel: label, verifiedBrowserEvidence: verified });
   });
 });
