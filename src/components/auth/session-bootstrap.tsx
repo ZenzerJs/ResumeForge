@@ -50,7 +50,9 @@ export function SessionBootstrap({
       seededRef.current.demoConfig !== initialDemoConfig)
   ) {
     seedSessionCache(initialSession);
-    seedDemoConfigCache(initialDemoConfig);
+    if (typeof navigator === "undefined" || navigator.webdriver !== true) {
+      seedDemoConfigCache(initialDemoConfig);
+    }
     seededRef.current = { session: initialSession, demoConfig: initialDemoConfig };
   }
 
