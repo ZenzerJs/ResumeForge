@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type BrowserContext } from "@playwright/test";
 
 test.describe("Task 8.3 & Task 8.6: Tracker Card Click-Zone & Unified Actions E2E Tests", () => {
   test.beforeEach(async ({ page, request }) => {
@@ -130,5 +130,103 @@ test.describe("Task 8.3 & Task 8.6: Tracker Card Click-Zone & Unified Actions E2
     await expect(locationInput).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");
     await expect(locationInput).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+test.describe("Discover plan", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("demo saves survive reload and open the exact local job while Apply Link opens the posting", async ({
+    baseURL,
+    browser,
+    context,
+    page,
+  }) => {
+    const listing = {
+      id: "discover-observatory-901",
+      externalId: "901",
+      source: "GREENHOUSE",
+      companyName: "Example Observatory",
+      title: "Observatory Platform Engineer",
+      location: "Toronto, ON",
+      workplaceType: "REMOTE",
+      isCanadianEligible: true,
+      description: "Build monitoring systems with TypeScript and PostgreSQL.",
+      descriptionHtml: "",
+      applyUrl: "https://example.com/jobs/901",
+      postedAt: null,
+      salaryMin: null,
+      salaryMax: null,
+      salaryCurrency: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      trackedJob: { id: "public-catalog-job", status: "SAVED" },
+    };
+    const stubFeed = async (browserContext: BrowserContext) => {
+      await browserContext.route("**/api/demo-config", (route) => route.fulfill({ json: { demoMode: true } }));
+      await browserContext.route("**/api/connectors/jobs?*", (route) => route.fulfill({
+        json: { success: true, data: [listing], meta: { total: 1, totalPages: 1 } },
+      }));
+    };
+    await stubFeed(context);
+    await context.route(listing.applyUrl, (route) => route.fulfill({ body: "Fictional job posting" }));
+
+    const staleTab = await context.newPage();
+    // Model a second save submitted before a tab sees the storage update.
+    await staleTab.addInitScript(() => {
+      window.addEventListener("storage", (event) => event.stopImmediatePropagation());
+    });
+    await staleTab.goto("/tracker/feed");
+    const staleSave = staleTab.getByTestId(`promote-btn-${listing.id}`);
+    await expect(staleSave).toBeEnabled();
+
+    await page.goto("/tracker/feed");
+    const card = page.getByTestId(`job-card-${listing.id}`);
+    const save = card.getByRole("button", { name: "Save to Tracker" });
+    const openInTailor = card.getByRole("link", { name: "Open in Tailor" });
+    await expect(save).toBeEnabled();
+    await expect(openInTailor).toHaveCount(0);
+    await card.getByRole("button", { name: listing.title }).click();
+
+    const preview = page.getByRole("dialog");
+    await expect(preview.getByRole("heading", { name: listing.title })).toBeVisible();
+    await expect(page).toHaveURL(/\/tracker\/feed/);
+    await preview.getByRole("button", { name: "Save to Tracker" }).click();
+    await expect(preview.getByRole("link", { name: "Open in Tailor" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await staleSave.click();
+    const savedRows = await page.evaluate((listingId) => {
+      const rows = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") ?? "[]");
+      return rows.filter((row: { ingestedJobId?: string }) => row.ingestedJobId === listingId);
+    }, listing.id);
+    expect(savedRows).toEqual([expect.objectContaining({ company: listing.companyName, roleTitle: listing.title })]);
+    const tailorPath = `/tailor?jobId=${encodeURIComponent(savedRows[0].id)}`;
+    await expect(staleTab.getByTestId(`in-tracker-btn-${listing.id}`)).toHaveAttribute("href", tailorPath);
+    await staleTab.close();
+
+    await page.reload();
+    await expect(openInTailor).toHaveAttribute("href", tailorPath);
+    const popupOpened = context.waitForEvent("page");
+    await card.getByRole("link", { name: "Apply Link" }).click();
+    const popup = await popupOpened;
+    await expect(popup).toHaveURL(listing.applyUrl);
+    await popup.close();
+    await expect(page).toHaveURL(/\/tracker\/feed/);
+
+    await openInTailor.click();
+    await expect(page).toHaveURL(tailorPath);
+    await expect(page.getByTestId("active-job-header-banner")).toContainText(listing.title);
+    await page.goBack();
+    await expect(openInTailor).toHaveAttribute("href", tailorPath);
+
+    const freshContext = await browser.newContext({ baseURL });
+    try {
+      await stubFeed(freshContext);
+      const freshPage = await freshContext.newPage();
+      await freshPage.goto("/tracker/feed");
+      await expect(freshPage.getByTestId(`promote-btn-${listing.id}`)).toBeEnabled();
+    } finally {
+      await freshContext.close();
+    }
   });
 });

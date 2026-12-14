@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/design-system/app-shell";
@@ -84,7 +86,7 @@ export function OutcomesPanel() {
           if (isGuest) {
             let localJobs: Array<{ status?: string | null }> = [];
             try {
-              const raw = localStorage.getItem("resumeforge_guest_jobs");
+              const raw = workspaceStorage.getItem("resumeforge_guest_jobs");
               const parsed = raw ? JSON.parse(raw) : [];
               if (Array.isArray(parsed)) localJobs = parsed;
             } catch {
@@ -108,47 +110,47 @@ export function OutcomesPanel() {
   return (
     <AppShell variant="tracker" layout="page">
       <TrackerSubNav asHeading={false} />
-      <div className="mx-auto w-full max-w-4xl space-y-6 p-4">
+      <div className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
         <PageHeader
-          title="Pipeline outcomes"
-          description="Counts are yours only. Shared job listings stay SAVED for everyone else."
+          title={<>Pipeline <em className="title-emphasis">outcomes</em></>}
+          description="See how your applications progress from saved roles to interviews and offers."
         />
 
         {guest && demoMode && (
           <div
             data-testid="outcomes-demo-mode-notice"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg surface-raised px-4 py-3 text-sm text-text-secondary"
+            className="flex flex-wrap items-center justify-between gap-3 text-sm leading-relaxed text-text-secondary"
           >
             <span>
-              Public demo mode: pipeline stage counts reflect jobs saved in this browser. Account-backed variant interview rates and response-time analytics require a self-hosted account (public signup is disabled in the demo).
+              The public demo counts jobs saved in this browser. A self-hosted account unlocks interview rates by resume and response times.
             </span>
-            <Link
+            {totalTracked > 0 && <Link
               href="/tracker"
               className="shrink-0 font-semibold text-primary underline underline-offset-2"
             >
               Open Job Tracker
-            </Link>
+            </Link>}
           </div>
         )}
 
         {guest && !demoMode && (
           <div
             data-testid="outcomes-guest-mode-notice"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg surface-raised px-4 py-3 text-sm text-text-secondary"
+            className="flex flex-wrap items-center justify-between gap-3 text-sm leading-relaxed text-text-secondary"
           >
             <span>
-              Guest session: pipeline stage counts reflect jobs saved in this browser.{" "}
+              Your guest session counts jobs saved in this browser.{" "}
               <Link href="/login" className="font-semibold text-primary underline underline-offset-2">
                 Sign in
               </Link>{" "}
               to see which resume variants get interviews.
             </span>
-            <Link
+            {totalTracked > 0 && <Link
               href="/tracker"
               className="shrink-0 font-semibold text-primary underline underline-offset-2"
             >
               Open Job Tracker
-            </Link>
+            </Link>}
           </div>
         )}
 
@@ -176,23 +178,30 @@ export function OutcomesPanel() {
         )}
 
         {data && totalTracked === 0 && (
-          <p className="rounded-lg surface-raised px-4 py-3 text-sm text-muted-foreground">No applications yet. Mark a job Applied in the tracker.</p>
+          <div className="flex flex-col items-center gap-3 py-12 text-center sm:py-20">
+            <div aria-hidden="true" className="mb-3 h-28 w-44 bg-[url('/application-folder.svg')] bg-contain bg-center bg-no-repeat" />
+            <h2 className="text-2xl font-bold tracking-tight">No applications yet.</h2>
+            <p className="text-text-secondary">Mark a job <strong className="text-foreground">Applied</strong> in the tracker to see your progress here.</p>
+            <Link href="/tracker" className="mt-3 rounded-md bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+              Go to job tracker
+            </Link>
+          </div>
         )}
 
         {data && totalTracked > 0 && (
           <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" data-testid="outcome-stage-tiles">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-5 pt-4 sm:grid-cols-5" data-testid="outcome-stage-tiles">
               {FUNNEL.map((status) => {
                 const count = data.funnel[status] ?? 0;
                 return (
                   <div
                     key={status}
-                    className={`rounded-xl surface-raised ${STAGE_TOP_RULE[status]} p-3.5`}
+                    className={`${STAGE_TOP_RULE[status]} pt-3`}
                   >
                     <div className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
                       {status}
                     </div>
-                    <div className="mt-1 text-2xl font-bold tabular-nums text-foreground">
+                    <div className="mt-1 text-4xl font-bold tabular-nums text-foreground">
                       {count}
                     </div>
                   </div>
@@ -200,20 +209,21 @@ export function OutcomesPanel() {
               })}
             </div>
 
-            <section className="space-y-2 rounded-xl surface-raised p-5" data-testid="outcome-funnel">
+            <section className="paper-reading space-y-4 rounded-sm p-5 sm:p-8" data-testid="outcome-funnel">
+              <h2 className="text-xl font-bold tracking-tight">Applications by stage</h2>
               {FUNNEL.map((status) => {
                 const count = data.funnel[status] ?? 0;
                 return (
                   <div key={status} className="grid grid-cols-[6.5rem_1fr_2rem] sm:grid-cols-[8rem_1fr_2rem] items-center gap-2 text-xs">
-                    <span className="truncate text-text-secondary">{status}</span>
-                    <div className="h-2 rounded bg-elevated">
-                      <div className="h-2 rounded bg-primary" style={{ width: `${(count / max) * 100}%` }} />
+                    <span className="truncate font-semibold">{status}</span>
+                    <div className="h-2 rounded-sm bg-paper-ink/10">
+                      <div className="h-2 rounded-sm bg-paper-ink" style={{ width: `${(count / max) * 100}%` }} />
                     </div>
-                    <span className="text-right font-mono tabular-nums text-foreground">{count}</span>
+                    <span className="text-right font-mono tabular-nums">{count}</span>
                   </div>
                 );
               })}
-              <p className="pt-2 text-xs tabular-nums text-muted-foreground">
+              <p className="border-t border-paper-ink/20 pt-4 text-base font-semibold tabular-nums">
                 Interview rate {(data.interviewRate * 100).toFixed(0)}%
                 {data.medianResponseDays !== null
                   ? ` · median ${data.medianResponseDays.toFixed(1)} days to a response`
@@ -222,8 +232,9 @@ export function OutcomesPanel() {
             </section>
 
             {(!guest || data.variants.length > 0) && (
-              <section className="overflow-x-auto rounded-xl surface-raised p-4" data-testid="outcome-variants">
-                <table className="w-full min-w-[460px] text-left text-xs text-on-surface-variant">
+              <section className="overflow-x-auto pt-4" data-testid="outcome-variants">
+                <h2 className="mb-3 text-xl font-bold tracking-tight">Resume variants</h2>
+                <table className="w-full min-w-[460px] text-left text-sm text-on-surface-variant">
                   <thead className="text-muted-foreground">
                     <tr>
                       <th className="py-2 pr-3 whitespace-nowrap">Variant</th>

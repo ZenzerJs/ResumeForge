@@ -94,16 +94,16 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
 
   const linkClass = (active: boolean) =>
     cn(
-      "relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-1.5 sm:px-3 min-h-10 sm:min-h-11 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+      "relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-1.5 sm:px-3 min-h-11 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
       active
-        ? "bg-primary/15 border border-primary/40 text-primary"
+        ? "border border-transparent text-primary bg-primary/5"
         : "border border-transparent text-muted-foreground hover:bg-elevated/80 hover:text-foreground",
     );
 
   return (
     <div className="sticky top-0 z-20 shrink-0 border-b glass-bar">
       <div className="flex flex-col sm:flex-row sm:min-h-11 sm:items-center justify-between gap-1 sm:gap-2 px-2.5 py-1.5 sm:py-0 sm:px-4">
-        <div className="flex items-center justify-between gap-2 sm:hidden">
+        <div className={cn("items-center justify-between gap-2 sm:hidden", isFeed ? "hidden" : "flex")}>
           <span
             data-testid="tracker-page-title-mobile"
             className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground"
@@ -116,7 +116,15 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
         <div className="relative min-w-0 flex-1 h-full">
           <div
             ref={navListRef}
-            className="relative flex flex-wrap sm:flex-nowrap h-full min-w-0 items-center gap-1 sm:overflow-x-auto sm:gap-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            onFocus={isFeed ? (event) => {
+              if (event.target instanceof HTMLAnchorElement) {
+                event.target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+              }
+            } : undefined}
+            className={cn(
+              "relative flex h-full min-w-0 items-center gap-1 sm:gap-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              isFeed ? "scroll-px-1 overflow-x-auto pr-6 sm:pr-0" : "flex-wrap sm:flex-nowrap sm:overflow-x-auto",
+            )}
           >
             <span
               aria-hidden="true"
@@ -138,9 +146,9 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
             {asHeading ? (
               <h1
                 data-testid="tracker-page-title"
-                className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
+                className={cn("shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground", isFeed ? "flex" : "hidden sm:flex")}
               >
-                <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <Briefcase className="hidden sm:inline-block h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 Jobs
               </h1>
             ) : (
@@ -152,7 +160,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
                 Jobs
               </span>
             )}
-            <Link
+            <Link prefetch={false}
               href="/tracker/feed"
               className={linkClass(isFeed)}
               aria-current={isFeed ? "page" : undefined}
@@ -163,7 +171,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               <span className="sm:hidden">Discover</span>
               <span className="hidden sm:inline">Discover / Feed</span>
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/tracker"
               className={linkClass(isAll)}
               aria-current={isAll ? "page" : undefined}
@@ -174,7 +182,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               <span className="sm:hidden">All</span>
               <span className="hidden sm:inline">All Applications</span>
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/tracker/applied"
               className={linkClass(isApplied)}
               aria-current={isApplied ? "page" : undefined}
@@ -183,7 +191,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               <Send className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Applied
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/tracker/saved"
               className={linkClass(isSaved)}
               aria-current={isSaved ? "page" : undefined}
@@ -192,7 +200,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               <Bookmark className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Saved
             </Link>
-            <Link
+            <Link prefetch={false}
               href="/tracker/outcomes"
               className={linkClass(isOutcomes)}
               aria-current={isOutcomes ? "page" : undefined}
@@ -206,7 +214,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
             <div
               aria-hidden="true"
               data-testid="tracker-sub-nav-scroll-fade"
-              className="pointer-events-none hidden sm:block absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-panel via-panel/85 to-transparent"
+              className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-panel via-panel/85 to-transparent"
             />
           ) : null}
         </div>
