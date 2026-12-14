@@ -120,13 +120,11 @@ describe("Design tokens & Ember Ink taste invariants", () => {
     expect(Number(speedMatch?.[1])).toBeGreaterThan(0);
 
     expect(homeSrc).toContain("<LandingShowcase");
+    expect(homeSrc).not.toContain("<LandingAtmosphere");
     const showcaseSrc = fs.readFileSync(path.join(SRC_DIR, "components/landing/landing-showcase.tsx"), "utf8");
     expect(showcaseSrc).toMatch(/data-testid="landing-hero-copy-glass"[\s\S]{0,120}glass-pane/);
     expect(showcaseSrc).not.toMatch(/data-testid="landing-hero-copy-glass"[\s\S]{0,120}surface-glass/);
-    expect(homeSrc).toContain('data-testid="landing-lower-atmosphere-stage"');
-    expect(homeSrc).toContain('testId="landing-lower-blobs"');
     expect(homeSrc).toContain("ombre-bar");
-    expect(homeSrc).toContain("ombre-divider");
   });
 
   it("mounts pure-CSS 7-orb WorkspaceAtmosphere in AppShell & PageSkeleton and defines ombre, orb, and skeleton glint utilities with reduced-motion guards", () => {

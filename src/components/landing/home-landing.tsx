@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -10,38 +9,15 @@ import {
   Loader2,
   KeyRound,
   ArrowRight,
-  ChevronRight,
   Upload,
   X,
 } from "lucide-react";
 import { TopNav } from "@/components/navigation/top-nav";
-import { LandingAtmosphere } from "@/components/landing/landing-atmosphere";
-import { AmbientColorBlobs } from "@/components/design-system/workspace-atmosphere";
 import { LandingShowcase } from "./landing-showcase";
 import { LandingFooter } from "@/components/landing/landing-footer";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import type { DashboardStats } from "@/lib/db/stats";
 import { fetchSessionUser, type SessionUser } from "@/components/auth/session-user";
-
-const AtsSandboxSection = dynamic(
-  () => import("@/components/landing/ats-sandbox-section").then((m) => m.AtsSandboxSection),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="py-6 text-xs font-mono text-muted-foreground">Loading ATS match sandbox…</div>
-    ),
-  }
-);
-
-const CompetitiveMatrixSection = dynamic(
-  () => import("@/components/landing/competitive-matrix-section").then((m) => m.CompetitiveMatrixSection),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="py-6 text-xs font-mono text-muted-foreground">Loading architecture overview…</div>
-    ),
-  }
-);
 import {
   buildTailorHref,
   buildTailorNewJobHref,
@@ -591,8 +567,6 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   const [hasAiKey, setHasAiKey] = useState(false);
   const [aiKeyless, setAiKeyless] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
-  const [sandboxOpen, setSandboxOpen] = useState(false);
-  const [matrixOpen, setMatrixOpen] = useState(false);
 
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
@@ -860,11 +834,19 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
 
   return (
     <div className="bg-canvas text-foreground font-body-regular min-h-dvh min-w-0 flex flex-col overflow-x-hidden antialiased selection:bg-primary/25 selection:text-primary leading-[1.6] relative">
-      <LandingAtmosphere />
+      {/* Subtle static Ember Ink ambient glow — zero canvas/blur overhead */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[760px] z-0"
+        style={{
+          background:
+            "radial-gradient(640px 400px at 18% 24%, rgb(var(--accent-action) / 0.11), transparent 70%), radial-gradient(540px 380px at 84% 32%, rgb(var(--accent-contrast) / 0.08), transparent 72%)",
+        }}
+      />
 
       <TopNav />
 
-      <main id="main-content" tabIndex={-1} className="flex-grow min-w-0 scroll-mt-16 outline-none pt-[calc(6rem+env(safe-area-inset-top))] pb-16 flex flex-col relative z-10 overflow-visible">
+      <main id="main-content" tabIndex={-1} className="flex-grow min-w-0 scroll-mt-16 outline-none pt-[calc(3.5rem+env(safe-area-inset-top))] pb-0 flex flex-col relative z-10 overflow-visible">
         {/* Notification Toast */}
         {notification ? (
           <div
@@ -996,38 +978,6 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                 </Link>
               </div>
         </LandingShowcase>
-        <div className="relative overflow-hidden" data-testid="landing-lower-atmosphere-stage">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px ombre-divider" />
-          <AmbientColorBlobs testId="landing-lower-blobs" variant="landing-lower" />
-          <div className="relative z-10 mx-auto w-full max-w-7xl px-6 md:px-12">
-            <section className="border-y border-hairline" aria-label="Scoring and architecture">
-              <details
-                className="group"
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setSandboxOpen(true);
-                }}
-              >
-                <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
-                  Try the resume match score
-                </summary>
-                {sandboxOpen ? <AtsSandboxSection /> : null}
-              </details>
-              <details
-                className="group border-t border-hairline"
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setMatrixOpen(true);
-                }}
-              >
-                <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
-                  How ResumeForge is built
-                </summary>
-                {matrixOpen ? <CompetitiveMatrixSection demoMode={demoMode} /> : null}
-              </details>
-            </section>
-          </div>
-        </div>
       </main>
 
       <LandingFooter />
