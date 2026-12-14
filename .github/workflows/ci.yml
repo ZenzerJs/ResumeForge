@@ -149,7 +149,6 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/
-            !/public/wasm/
             !/public/landing/
           sparse-checkout-cone-mode: false
 
