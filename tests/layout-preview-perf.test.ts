@@ -227,6 +227,7 @@ describe("PERF-02b compiler measurement deduplication and selective page renderi
     // Math mode (inline, quoted prose, after bare URL, multiline), NewCM/DejaVu variants, and semibold trigger extended fonts.
     expect(needsExtendedFonts('Solved $O(n log n)$ optimization.')).toBe(true);
     expect(needsExtendedFonts('Described "$x^2$" as optimal.')).toBe(true);
+    expect(needsExtendedFonts('Runtime: "$x^2$"')).toBe(true);
     expect(needsExtendedFonts('See https://example.com and $O(n)$ runtime.')).toBe(true);
     expect(needsExtendedFonts('$\n  x = y + 1\n$')).toBe(true);
     expect(needsExtendedFonts('$ x +\n y $')).toBe(true);

@@ -66,19 +66,65 @@ const SEMIBOLD_WEIGHT_PATTERN = /weight\s*:\s*(?:"semibold"|600\b)/i;
 const UNESCAPED_MATH_PATTERN = /\$[^$]+\$/;
 
 /**
+ * Strips double-quoted string literals only inside `#ident(...)` code calls
+ * (e.g. `#entry(role: "Managed $5M")`), leaving smart-quoted markup prose
+ * like `Runtime: "$x^2$"` untouched.
+ */
+function stripCodeCallStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  let parenDepth = 0;
+  let inCodeCall = false;
+
+  while (i < source.length) {
+    const ch = source[i];
+    if (!inCodeCall && ch === "#") {
+      const match = /^#[A-Za-z_][\w.-]*\s*\(/.exec(source.slice(i));
+      if (match) {
+        out += match[0];
+        i += match[0].length;
+        inCodeCall = true;
+        parenDepth = 1;
+        continue;
+      }
+    }
+    if (inCodeCall) {
+      if (ch === '"') {
+        i += 1;
+        while (i < source.length) {
+          if (source[i] === "\\" && i + 1 < source.length) {
+            i += 2;
+          } else if (source[i] === '"') {
+            i += 1;
+            break;
+          } else {
+            i += 1;
+          }
+        }
+        out += '""';
+        continue;
+      }
+      if (ch === "(") parenDepth += 1;
+      else if (ch === ")") {
+        parenDepth -= 1;
+        if (parenDepth <= 0) inCodeCall = false;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * Returns true when Typst source references NewCM/math/extra font weights that
  * are excluded from the default ~1.5 MB resume font bundle.
  */
 export function needsExtendedFonts(source: string): boolean {
   if (EXTENDED_FONT_FAMILY_PATTERN.test(source)) return true;
   if (SEMIBOLD_WEIGHT_PATTERN.test(source)) return true;
-  // Strip line comments (preceded by start-of-line or whitespace, preserving URLs like https://),
-  // Typst code-mode argument string literals (preceded by `:`, `=`, `(`, or `,` — preserving
-  // smart-quoted prose like `"$x^2$"` in markup), and escaped `\$` currency signs before
-  // checking for inline or multiline math equations.
-  const withoutNoise = source
+  const withoutNoise = stripCodeCallStrings(source)
     .replace(/(^|\s)\/\/[^\n]*/g, "$1")
-    .replace(/([:=(,]\s*)"(?:\\.|[^"\\])*"/g, '$1""')
     .replace(/\\\$/g, "");
   return UNESCAPED_MATH_PATTERN.test(withoutNoise);
 }

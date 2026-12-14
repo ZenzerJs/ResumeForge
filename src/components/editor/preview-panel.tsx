@@ -518,7 +518,11 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     if (!onApplyLayout) return;
     const baseSource = getLiveSource();
     try {
-      if (sourceRef.current !== baseSource) {
+      if (
+        sourceRef.current !== baseSource ||
+        measurement?.source !== baseSource ||
+        pageImages?.source !== baseSource
+      ) {
         throw new Error("The preview is still updating. Try again.");
       }
       let approvedSource = baseSource;
