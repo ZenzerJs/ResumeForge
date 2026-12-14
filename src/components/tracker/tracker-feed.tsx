@@ -50,6 +50,12 @@ import {
   collapseDuplicateTrackerJobs,
 } from "@/lib/jobs/posting-identity";
 import { fetchDemoConfig, fetchSessionPayload, fetchSessionUser } from "@/components/auth/session-user";
+import {
+  fetchConnectorStatusCached,
+  fetchEvidenceCached,
+  fetchResumesCached,
+  invalidateConnectorStatusCache,
+} from "@/lib/client-cache";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import { DEMO_JOB } from "@/lib/demo-samples";
 import { buildTailorNewJobHref } from "@/lib/tailor/application-context";
@@ -440,7 +446,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     id: string;
     label: string;
   } | null>(null);
-  const [editingNotes, setEditingNotes] = useState<{ [id: string]: string }>({});
   const [isSavingNotes, setIsSavingNotes] = useState<{ [id: string]: boolean }>({});
   const [isUpdatingStatus, setIsUpdatingStatus] = useState<{ [id: string]: boolean }>({});
   const [isFetchingTier2, setIsFetchingTier2] = useState<Record<string, boolean>>({});
@@ -570,31 +575,32 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           if (localTypst) setMasterTypstSource(localTypst);
           return;
         }
-        const [eviRes, resRes] = await Promise.all([
-          fetch("/api/evidence", { signal: controller.signal }).catch(() => null),
-          fetch("/api/resumes", { signal: controller.signal }).catch(() => null),
+        const [eviJson, resJson] = await Promise.all([
+          fetchEvidenceCached<{
+            success?: boolean;
+            guest?: boolean;
+            data?: EvidenceItemWithBullets[];
+          }>().catch(() => null),
+          fetchResumesCached<{
+            success?: boolean;
+            data?: Array<{ isMaster?: boolean; typstSource?: string }>;
+          }>().catch(() => null),
         ]);
         if (controller.signal.aborted) return;
-        if (eviRes?.ok) {
-          const json = await eviRes.json().catch(() => null);
-          if (!controller.signal.aborted && json?.success) {
-            if (json.guest) {
-              const rawEvi = localStorage.getItem("resumeforge_guest_evidence");
-              const parsedEvi = rawEvi ? JSON.parse(rawEvi) : [];
-              if (Array.isArray(parsedEvi)) setEvidenceItems(parsedEvi as EvidenceItemWithBullets[]);
-            } else if (Array.isArray(json.data)) {
-              setEvidenceItems(json.data as EvidenceItemWithBullets[]);
-            }
+        if (eviJson?.success) {
+          if (eviJson.guest) {
+            const rawEvi = localStorage.getItem("resumeforge_guest_evidence");
+            const parsedEvi = rawEvi ? JSON.parse(rawEvi) : [];
+            if (Array.isArray(parsedEvi)) setEvidenceItems(parsedEvi as EvidenceItemWithBullets[]);
+          } else if (Array.isArray(eviJson.data)) {
+            setEvidenceItems(eviJson.data);
           }
         }
-        if (resRes?.ok) {
-          const json = await resRes.json().catch(() => null);
-          if (!controller.signal.aborted && json?.success && Array.isArray(json.data) && json.data.length > 0) {
-            const master = json.data.find((r: { isMaster?: boolean }) => r.isMaster) || json.data[0];
-            if (master?.typstSource) {
-              setMasterTypstSource(master.typstSource);
-              return;
-            }
+        if (resJson?.success && Array.isArray(resJson.data) && resJson.data.length > 0) {
+          const master = resJson.data.find((r) => r.isMaster) || resJson.data[0];
+          if (master?.typstSource) {
+            setMasterTypstSource(master.typstSource);
+            return;
           }
         }
         if (!controller.signal.aborted && typeof window !== "undefined") {
@@ -734,7 +740,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           ).length,
           interviewing: dedupedFiltered.filter((job) => job.status === "INTERVIEWING").length,
         });
-        setEditingNotes(Object.fromEntries(visible.map((job) => [job.id, job.notes || ""])));
         setLastSyncAt(null);
         return;
       }
@@ -763,11 +768,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         setPipelineCounts(
           json.meta?.counts ?? { applied: 0, interviewing: 0 }
         );
-        const notesMap: { [id: string]: string } = {};
-        json.data.forEach((j: JobItem) => {
-          notesMap[j.id] = j.notes || "";
-        });
-        setEditingNotes((prev) => ({ ...prev, ...notesMap }));
       } else if (!controller.signal.aborted && (!res.ok || !json?.success)) {
         setImportNotice(formatApiError(res, json, "Failed to load jobs"));
         scheduleNoticeClear();
@@ -962,9 +962,11 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       if (cancelled) return;
       setIsDemoMode(demoConfig?.demoMode === true);
       if (demoConfig?.demoMode === true) return;
-      const statusRes = await fetch("/api/connectors/status");
-      if (!statusRes.ok) return;
-      const json = await readJsonSafe<{ providers?: Array<{ lastSyncAt?: string | null }> }>(statusRes);
+      const json = await fetchConnectorStatusCached<{
+        success?: boolean;
+        data?: { providers?: Array<{ lastSyncAt?: string | null }> };
+      }>({ forceRefresh: isImporting });
+      if (isImporting) invalidateConnectorStatusCache();
       {
         if (cancelled || !json?.success) return;
         const times = (json.data?.providers ?? [])
@@ -1082,13 +1084,13 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     }
   };
 
-  const handleSaveNotes = async (jobId: string) => {
+  const handleSaveNotes = async (jobId: string, notesOverride?: string) => {
     setIsSavingNotes((p) => ({ ...p, [jobId]: true }));
     try {
+      const notes = notesOverride ?? "";
       if (isDemoMode || authStatus === "guest") {
         const rows = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]");
         if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
-        const notes = editingNotes[jobId] || "";
         localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.map((job) => job.id === jobId ? { ...job, notes } : job)));
         setJobs((prev) => prev.map((job) => job.id === jobId ? { ...job, notes } : job));
         return;
@@ -1096,11 +1098,11 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       const res = await fetch(`/api/jobs/${jobId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: editingNotes[jobId] || "" }),
+        body: JSON.stringify({ notes }),
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.success) {
-        const nextNotes = json.data?.notes ?? (editingNotes[jobId] || "");
+        const nextNotes = json.data?.notes ?? notes;
         setJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, notes: nextNotes } : job)));
         setTier2Notice((p) => ({ ...p, [jobId]: "" }));
       } else {
@@ -2049,7 +2051,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           {selectedJob ? (
             <JobDetailPane
               job={selectedJob}
-              notesValue={editingNotes[selectedJob.id] ?? ""}
               isSavingNotes={Boolean(isSavingNotes[selectedJob.id])}
               isUpdatingStatus={Boolean(isUpdatingStatus[selectedJob.id])}
               isFetchingFullText={Boolean(isFetchingTier2[selectedJob.id])}
@@ -2060,9 +2061,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               masterTypst={masterTypstSource}
               onStatusChange={handleStatusChange}
               onVariantChange={handleVariantChange}
-              onNotesChange={(id, value) =>
-                setEditingNotes((prev) => ({ ...prev, [id]: value }))
-              }
               onSaveNotes={handleSaveNotes}
               onFetchFullText={handleFetchFullText}
               onJobLoaded={handleJobLoaded}
@@ -2081,7 +2079,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         <div className="lg:hidden">
           <JobDetailPane
             job={selectedJob}
-            notesValue={editingNotes[selectedJob.id] ?? ""}
             isSavingNotes={Boolean(isSavingNotes[selectedJob.id])}
             isUpdatingStatus={Boolean(isUpdatingStatus[selectedJob.id])}
             isFetchingFullText={Boolean(isFetchingTier2[selectedJob.id])}
@@ -2098,9 +2095,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             }}
             onStatusChange={handleStatusChange}
             onVariantChange={handleVariantChange}
-            onNotesChange={(id, value) =>
-              setEditingNotes((prev) => ({ ...prev, [id]: value }))
-            }
             onSaveNotes={handleSaveNotes}
             onFetchFullText={handleFetchFullText}
             onJobLoaded={handleJobLoaded}

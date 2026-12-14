@@ -5,7 +5,6 @@ import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } 
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
-import { cleanTypstToText, sanitizeZipFilename } from "@/lib/export/zip";
 import { cn, downloadBlob } from "@/lib/utils";
 import { assertCanExport } from "@/lib/guardrail/policy";
 import { ResumeFacts } from "@/lib/facts/types";
@@ -614,8 +613,9 @@ export function PreviewPanel({
     }
   };
 
-  const handleExportTxt = () => {
+  const handleExportTxt = async () => {
     try {
+      const { cleanTypstToText } = await import("@/lib/export/zip");
       const cleanTxt = cleanTypstToText(source);
 
       const blob = new Blob([cleanTxt], { type: "text/plain;charset=utf-8" });
@@ -658,7 +658,7 @@ export function PreviewPanel({
       setExportError(null);
 
       const resolvedExport = await resolveMeasuredExport();
-      const { generateApplicationPackageZip } = await import("@/lib/export/zip");
+      const { generateApplicationPackageZip, sanitizeZipFilename } = await import("@/lib/export/zip");
       const zipBytes = await generateApplicationPackageZip({
         typstSource: source,
         compiledPdf: resolvedExport?.pdf,

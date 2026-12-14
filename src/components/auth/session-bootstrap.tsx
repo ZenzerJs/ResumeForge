@@ -1,0 +1,79 @@
+"use client";
+
+import React, { createContext, useContext, useEffect, useRef } from "react";
+import {
+  invalidateSessionCache,
+  revalidateSessionOnFocus,
+  seedDemoConfigCache,
+  seedSessionCache,
+  type DemoConfig,
+  type SessionPayload,
+} from "@/components/auth/session-user";
+import { clearClientCache } from "@/lib/client-cache";
+
+export interface InitialSessionContextValue {
+  initialSession: SessionPayload | null;
+  initialDemoConfig: DemoConfig | null;
+}
+
+const InitialSessionContext = createContext<InitialSessionContextValue>({
+  initialSession: null,
+  initialDemoConfig: null,
+});
+
+export function useInitialSession(): InitialSessionContextValue {
+  return useContext(InitialSessionContext);
+}
+
+interface SessionBootstrapProps {
+  initialSession: SessionPayload;
+  initialDemoConfig: DemoConfig;
+  children: React.ReactNode;
+}
+
+/**
+ * Hydrates the client-side session and demo-config caches synchronously from SSR
+ * props so workspaces, nav, and banners render ready on first paint without an
+ * initial /api/auth/me + /api/demo-config waterfall.
+ */
+export function SessionBootstrap({
+  initialSession,
+  initialDemoConfig,
+  children,
+}: SessionBootstrapProps) {
+  const seededRef = useRef<{ session: SessionPayload; demoConfig: DemoConfig } | null>(null);
+
+  if (
+    typeof window !== "undefined" &&
+    (!seededRef.current ||
+      seededRef.current.session !== initialSession ||
+      seededRef.current.demoConfig !== initialDemoConfig)
+  ) {
+    seedSessionCache(initialSession);
+    seedDemoConfigCache(initialDemoConfig);
+    seededRef.current = { session: initialSession, demoConfig: initialDemoConfig };
+  }
+
+  useEffect(() => {
+    const handleSessionUpdated = () => {
+      invalidateSessionCache();
+      clearClientCache();
+    };
+    const handleFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      void revalidateSessionOnFocus();
+    };
+    window.addEventListener("resumeforge:session-updated", handleSessionUpdated);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.removeEventListener("resumeforge:session-updated", handleSessionUpdated);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, []);
+
+  return (
+    <InitialSessionContext.Provider value={{ initialSession, initialDemoConfig }}>
+      {children}
+    </InitialSessionContext.Provider>
+  );
+}

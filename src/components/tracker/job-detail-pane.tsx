@@ -2,6 +2,7 @@
 
 import { CompanyAvatar } from "@/components/tracker/company-avatar";
 import { fetchDemoConfig } from "@/components/auth/session-user";
+import { fetchEvidenceCached, fetchResumesCached } from "@/lib/client-cache";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -95,7 +96,7 @@ const ALL_STATUSES = Object.keys(STATUS_LABELS) as JobStatus[];
 
 interface JobDetailPaneProps {
   job: JobItem;
-  notesValue: string;
+  notesValue?: string;
   isSavingNotes: boolean;
   isUpdatingStatus: boolean;
   isFetchingFullText: boolean;
@@ -109,8 +110,8 @@ interface JobDetailPaneProps {
   onSheetCloseAutoFocus?: (event: Event) => void;
   onStatusChange: (jobId: string, status: JobStatus) => void;
   onVariantChange?: (jobId: string, variantId: string | null) => void;
-  onNotesChange: (jobId: string, value: string) => void;
-  onSaveNotes: (jobId: string) => void;
+  onNotesChange?: (jobId: string, value: string) => void;
+  onSaveNotes: (jobId: string, notes?: string) => void;
   onFetchFullText: (jobId: string) => void;
   onJobLoaded?: (job: JobItem) => void;
 }
@@ -143,6 +144,11 @@ export function JobDetailPane({
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [applySheetOpen, setApplySheetOpen] = useState(false);
   const [prepSheetOpen, setPrepSheetOpen] = useState(false);
+  const [localNotes, setLocalNotes] = useState(() => notesValue ?? job.notes ?? "");
+
+  useEffect(() => {
+    setLocalNotes(notesValue ?? job.notes ?? "");
+  }, [job.id, notesValue, job.notes]);
   const activeJobIdRef = useRef(job.id);
   activeJobIdRef.current = job.id;
   const onJobLoadedRef = useRef(onJobLoaded);
@@ -321,9 +327,12 @@ export function JobDetailPane({
           }
           return;
         }
-        const res = await fetch("/api/evidence", { signal: controller.signal });
-        const json = await res.json();
-        if (!controller.signal.aborted && res.ok && json.success) {
+        const json = await fetchEvidenceCached<{
+          success?: boolean;
+          guest?: boolean;
+          data?: EvidenceItemWithBullets[];
+        }>();
+        if (!controller.signal.aborted && json?.success) {
           if (json.guest) {
             const raw = localStorage.getItem("resumeforge_guest_evidence");
             const parsed = raw ? JSON.parse(raw) : [];
@@ -331,7 +340,7 @@ export function JobDetailPane({
               setLocalEvidence(parsed as EvidenceItemWithBullets[]);
             }
           } else if (Array.isArray(json.data)) {
-            setLocalEvidence(json.data as EvidenceItemWithBullets[]);
+            setLocalEvidence(json.data);
           }
         }
       } catch {
@@ -358,10 +367,12 @@ export function JobDetailPane({
           if (localSource) setLocalMasterTypst(localSource);
           return;
         }
-        const res = await fetch("/api/resumes");
-        const json = await res.json();
-        if (!cancelled && res.ok && json.success && Array.isArray(json.data) && json.data.length > 0) {
-          const master = json.data.find((r: { isMaster?: boolean }) => r.isMaster) || json.data[0];
+        const json = await fetchResumesCached<{
+          success?: boolean;
+          data?: Array<{ isMaster?: boolean; typstSource?: string }>;
+        }>();
+        if (!cancelled && json?.success && Array.isArray(json.data) && json.data.length > 0) {
+          const master = json.data.find((r) => r.isMaster) || json.data[0];
           if (master?.typstSource) {
             setLocalMasterTypst(master.typstSource);
             return;
@@ -821,8 +832,12 @@ export function JobDetailPane({
                     id={`notes-${job.id}`}
                     name="jobNotes"
                     data-testid={`notes-textarea-${job.id}`}
-                    value={notesValue}
-                    onChange={(e) => onNotesChange(job.id, e.target.value)}
+                    value={localNotes}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setLocalNotes(next);
+                      onNotesChange?.(job.id, next);
+                    }}
                     className="w-full bg-input border border-outline-variant rounded-[6px] p-3 text-sm font-mono-data text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors resize-y min-h-[120px] mb-3"
                     placeholder="Add custom notes here…"
                   />
@@ -830,7 +845,7 @@ export function JobDetailPane({
                     type="button"
                     data-testid={`notes-save-btn-${job.id}`}
                     disabled={isSavingNotes}
-                    onClick={() => onSaveNotes(job.id)}
+                    onClick={() => onSaveNotes(job.id, localNotes)}
                     className="px-3 py-1.5 rounded-[6px] bg-surface-variant border border-outline text-on-surface text-xs font-mono-data self-start hover:border-primary hover:text-primary transition-colors flex items-center gap-1 disabled:opacity-50 min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   >
                     {isSavingNotes ? (
@@ -1039,6 +1054,46 @@ export function JobDetailPane({
             {content}
           </SheetContent>
         </Sheet>
+        {applySheetOpen && (
+          <ApplySheet
+            open={applySheetOpen}
+            onOpenChange={setApplySheetOpen}
+            job={applySheetJob}
+            masterTypst={masterTypst}
+            masterFacts={masterFacts}
+            onVariantChange={onVariantChange}
+          />
+        )}
+        {prepSheetOpen && (
+          <ApplyPrepSheetModal
+            isOpen={prepSheetOpen}
+            onClose={() => setPrepSheetOpen(false)}
+            job={{
+              id: detailJob.id,
+              company: detailJob.company || "Company",
+              title: detailJob.roleTitle || "Position",
+              applyUrl: applyUrl,
+              location: location,
+              notes: detailJob.notes,
+              rawDescription: detailJob.rawDescription,
+              requirements: parsedRequirements,
+            }}
+            coverLetter={null}
+            matchedHighlights={verifiedHighlights}
+            evidenceItems={evidence}
+            candidateInfo={candidateInfo}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="flex h-full min-h-0 flex-col overflow-hidden surface-raised edge-glow border-0 relative" data-testid="job-detail-pane">
+        {content}
+      </div>
+      {applySheetOpen && (
         <ApplySheet
           open={applySheetOpen}
           onOpenChange={setApplySheetOpen}
@@ -1047,6 +1102,8 @@ export function JobDetailPane({
           masterFacts={masterFacts}
           onVariantChange={onVariantChange}
         />
+      )}
+      {prepSheetOpen && (
         <ApplyPrepSheetModal
           isOpen={prepSheetOpen}
           onClose={() => setPrepSheetOpen(false)}
@@ -1065,41 +1122,7 @@ export function JobDetailPane({
           evidenceItems={evidence}
           candidateInfo={candidateInfo}
         />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <div className="flex h-full min-h-0 flex-col overflow-hidden surface-raised edge-glow border-0 relative" data-testid="job-detail-pane">
-        {content}
-      </div>
-      <ApplySheet
-        open={applySheetOpen}
-        onOpenChange={setApplySheetOpen}
-        job={applySheetJob}
-        masterTypst={masterTypst}
-        masterFacts={masterFacts}
-        onVariantChange={onVariantChange}
-      />
-      <ApplyPrepSheetModal
-        isOpen={prepSheetOpen}
-        onClose={() => setPrepSheetOpen(false)}
-        job={{
-          id: detailJob.id,
-          company: detailJob.company || "Company",
-          title: detailJob.roleTitle || "Position",
-          applyUrl: applyUrl,
-          location: location,
-          notes: detailJob.notes,
-          rawDescription: detailJob.rawDescription,
-          requirements: parsedRequirements,
-        }}
-        coverLetter={null}
-        matchedHighlights={verifiedHighlights}
-        evidenceItems={evidence}
-        candidateInfo={candidateInfo}
-      />
+      )}
     </>
   );
 }

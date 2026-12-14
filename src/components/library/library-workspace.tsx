@@ -29,6 +29,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { cachedFetchJson, invalidateEvidenceCache } from "@/lib/client-cache";
 import {
   parseTailorReturnContext,
   type ApplicationAccountScope,
@@ -449,12 +450,15 @@ export function LibraryWorkspace() {
     [searchParams, accountScope]
   );
 
-  const fetchItems = useCallback(async () => {
+  const fetchItems = useCallback(async (forceRefresh = true) => {
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
 
     try {
+      if (forceRefresh) {
+        invalidateEvidenceCache();
+      }
       setIsLoading(true);
       const demoConfig = await fetchDemoConfig();
       if (controller.signal.aborted) return;
@@ -486,8 +490,7 @@ export function LibraryWorkspace() {
         loadedItems = localItems.filter((item) => matchesStatus(item.status, filterStatus));
       } else {
         const url = filterStatus === "all" ? "/api/evidence" : `/api/evidence?status=${filterStatus}`;
-        const res = await fetch(url, { signal: controller.signal });
-        const { ok, data: json, error } = await readApiResponse<{
+        const json = await cachedFetchJson<{
           success?: boolean;
           data?: EvidenceItem[];
           counts?: {
@@ -497,11 +500,30 @@ export function LibraryWorkspace() {
             active: number;
             total: number;
           };
-        }>(res, "Failed to fetch evidence items.");
+          error?: string;
+        }>(
+          url,
+          async () => {
+            const res = await fetch(url, { signal: controller.signal });
+            const { ok, data, error } = await readApiResponse<{
+              success?: boolean;
+              data?: EvidenceItem[];
+              counts?: {
+                verified: number;
+                draft: number;
+                archived: number;
+                active: number;
+                total: number;
+              };
+            }>(res, "Failed to fetch evidence items.");
+            if (!ok || !data?.success) {
+              throw new Error(error || "Failed to fetch evidence items.");
+            }
+            return data;
+          },
+          { forceRefresh }
+        );
         if (controller.signal.aborted) return;
-        if (!ok || !json?.success) {
-          throw new Error(error || "Failed to fetch evidence items.");
-        }
         loadedItems = json.data || [];
         if (json.counts) {
           nextCounts = { ...json.counts };
@@ -594,7 +616,7 @@ export function LibraryWorkspace() {
   }, [filterStatus]);
 
   useEffect(() => {
-    void fetchItems();
+    void fetchItems(false);
     return () => {
       fetchAbortRef.current?.abort();
     };

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect, DragEvent, ChangeEvent } from "react";
+import React, { useState, useRef, DragEvent, ChangeEvent } from "react";
 import { Upload, FileText, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
 import type { ExtractedPdfEvidence } from "../../lib/evidence/pdfExtractor";
 import { extractTechnologies } from "@/lib/evidence/tech-extractor";

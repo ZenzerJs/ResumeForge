@@ -77,15 +77,19 @@ export interface AmbientColorBlobsProps {
   testId?: string;
   variant?: AtmosphereVariant | "landing-lower";
   className?: string;
+  /** Keep orbs static on workspace routes to avoid continuous GPU compositing. */
+  animated?: boolean;
 }
 
 /**
- * Pure CSS drifting multi-stop feathered radial color orbs paused cleanly under reduced motion.
+ * Multi-stop feathered radial color orbs; static by default on workspace routes
+ * and paused cleanly under reduced motion when animated.
  */
 export function AmbientColorBlobs({
   testId = "ambient-floating-blobs",
   variant = "library",
   className,
+  animated = variant === "landing-lower",
 }: AmbientColorBlobsProps) {
   const alphaScale = variant === "landing-lower" ? 1.15 : 1;
 
@@ -104,9 +108,9 @@ export function AmbientColorBlobs({
         <div
           key={orb.id}
           data-blob-orb={String(orb.id)}
-          className={`${orb.animClass} absolute rounded-full ${orb.positionClass}`}
+          className={`${animated ? orb.animClass : ""} absolute rounded-full ${orb.positionClass}`.trim()}
           style={{
-            animationDelay: orb.delay,
+            ...(animated ? { animationDelay: orb.delay } : {}),
             background: orb.background(alphaScale),
           }}
         />

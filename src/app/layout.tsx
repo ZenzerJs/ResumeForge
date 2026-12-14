@@ -3,6 +3,9 @@ import localFont from "next/font/local";
 import { Analytics } from "@vercel/analytics/next";
 import { KeyboardShortcutsModal } from "@/components/ui/keyboard-shortcuts-modal";
 import { SkipLink } from "@/components/navigation/skip-link";
+import { SessionBootstrap } from "@/components/auth/session-bootstrap";
+import { getServerSessionPayload } from "@/lib/security/server-session";
+import { demoConfig } from "@/lib/demo-mode";
 import { getAppBaseUrl } from "@/lib/seo/metadata";
 import "./globals.css";
 
@@ -78,11 +81,14 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const initialSession = await getServerSessionPayload();
+  const initialDemoConfig = demoConfig();
+
   return (
     <html
       lang="en"
@@ -95,7 +101,12 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <SkipLink />
-        {children}
+        <SessionBootstrap
+          initialSession={initialSession}
+          initialDemoConfig={initialDemoConfig}
+        >
+          {children}
+        </SessionBootstrap>
         <KeyboardShortcutsModal />
         <Analytics />
       </body>
