@@ -17,6 +17,12 @@ import { listSandboxProblems } from "@/lib/sandbox-problems";
 
 const SANDBOX_SLUGS = new Set(listSandboxProblems().map((p) => p.slug));
 import { ChevronDown } from "lucide-react";
+import {
+  getLatestAttempts,
+  listAttemptHistory,
+  sortProblemsForReview,
+  type PracticeAttemptRecord,
+} from "@/lib/practice/progression";
 
 export const TRACK_FILTERS: ReadonlyArray<{ id: InterviewTrack | "all"; label: string }> = [
   { id: "all", label: "All Tracks" },
@@ -58,15 +64,168 @@ export function formatQuestionSourceSet(sourceSet: string): string {
   return sourceSet === "NeetCode 150" ? "Core 150 Patterns" : sourceSet;
 }
 
+export type PracticeInterviewQuestion = InterviewQuestion & { practiceProblemId: string };
+
+export interface InterviewSuggestionGroup {
+  id: "review" | "targeted" | "all";
+  label: string;
+  description: string;
+  questions: PracticeInterviewQuestion[];
+}
+
+const SIGNIFICANT_SHORT_ROLE_TOKENS = new Set(["ai", "ml", "ios", "qa", "xr"]);
+
+const ROLE_STOPWORDS = new Set([
+  "senior",
+  "junior",
+  "staff",
+  "lead",
+  "principal",
+  "software",
+  "engineer",
+  "engineering",
+  "developer",
+  "intern",
+  "new",
+  "grad",
+  "graduate",
+]);
+
+export function practiceProblemIdForTitle(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
+function practiceSearchText(question: InterviewQuestion): string {
+  return [
+    question.title,
+    question.category,
+    question.rubricGuide,
+    question.sourceSet,
+    ...question.companyTags,
+  ].join(" ").toLowerCase();
+}
+
+function significantRoleTokens(roleTitle: string | undefined): string[] {
+  if (!roleTitle) return [];
+  return Array.from(new Set(
+    roleTitle
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((token) =>
+        (token.length >= 3 || SIGNIFICANT_SHORT_ROLE_TOKENS.has(token)) &&
+        !ROLE_STOPWORDS.has(token)
+      )
+  ));
+}
+
+function matchesTargetContext(
+  question: InterviewQuestion,
+  options: {
+    targetCompany?: string;
+    targetRoleTitle?: string;
+    focusSkill?: string;
+  },
+): boolean {
+  const target = options.targetCompany?.trim().toLowerCase() || "";
+  const company = target
+    ? COMPANY_LOGOS.find(
+        (entry) =>
+          entry.slug.toLowerCase() === target ||
+          entry.name.toLowerCase() === target ||
+          target.includes(entry.slug.toLowerCase()) ||
+          target.includes(entry.name.toLowerCase())
+      )
+    : undefined;
+  if (company && question.companyTags.includes(company.slug)) return true;
+
+  const text = practiceSearchText(question);
+  const skill = options.focusSkill?.trim().toLowerCase() || "";
+  if (skill && text.includes(skill)) return true;
+
+  return significantRoleTokens(options.targetRoleTitle).some((token) => text.includes(token));
+}
+
+/** Groups suggestions without duplicating questions: due/retry first, then target-role or verified-gap matches, then the remaining bank. */
+export function groupInterviewQuestions(
+  questions: readonly PracticeInterviewQuestion[],
+  options: {
+    records: PracticeAttemptRecord[];
+    now?: Date | string;
+    targetCompany?: string;
+    targetRoleTitle?: string;
+    focusSkill?: string;
+  },
+): InterviewSuggestionGroup[] {
+  const latest = getLatestAttempts([...options.records]);
+  const nowMs = options.now instanceof Date
+    ? options.now.getTime()
+    : options.now
+      ? Date.parse(options.now)
+      : Date.now();
+  const review: PracticeInterviewQuestion[] = [];
+  const targeted: PracticeInterviewQuestion[] = [];
+  const remaining: PracticeInterviewQuestion[] = [];
+  const hasTargetContext = Boolean(
+    options.targetCompany?.trim() || options.targetRoleTitle?.trim() || options.focusSkill?.trim()
+  );
+
+  for (const question of questions) {
+    const record = latest[question.practiceProblemId];
+    const isReview = Boolean(
+      record && (record.outcome === "retry" || Date.parse(record.nextReviewAt) <= nowMs)
+    );
+    if (isReview) {
+      review.push(question);
+    } else if (hasTargetContext && matchesTargetContext(question, options)) {
+      targeted.push(question);
+    } else {
+      remaining.push(question);
+    }
+  }
+
+  const groups: InterviewSuggestionGroup[] = [];
+  if (review.length > 0) {
+    groups.push({
+      id: "review",
+      label: "Due for review",
+      description: "Retry-marked and spaced-review problems surface first.",
+      questions: review,
+    });
+  }
+  if (targeted.length > 0) {
+    groups.push({
+      id: "targeted",
+      label: options.focusSkill ? `Verified gap: ${options.focusSkill}` : "Target role matches",
+      description: options.focusSkill
+        ? "Questions related to the missing skill in this practice context."
+        : "Questions matched to the selected company or role context.",
+      questions: targeted,
+    });
+  }
+  if (remaining.length > 0 || groups.length === 0) {
+    groups.push({
+      id: "all",
+      label: groups.length > 0 ? "More practice" : "All practice problems",
+      description: "The remaining question bank in review-aware order.",
+      questions: remaining.length > 0 ? remaining : [...questions],
+    });
+  }
+  return groups;
+}
+
 export interface InterviewHubProps {
   onSolveInRunner?: (slug: string) => void;
   targetCompany?: string;
+  targetRoleTitle?: string;
+  focusSkill?: string;
   onFilteredCountChange?: (filteredCount: number, totalCount: number) => void;
 }
 
 export function InterviewHub({
   onSolveInRunner,
   targetCompany,
+  targetRoleTitle,
+  focusSkill,
   onFilteredCountChange,
 }: InterviewHubProps = {}) {
   const [track, setTrack] = useState<InterviewTrack | "all">("all");
@@ -75,6 +234,7 @@ export function InterviewHub({
   const [showAllCompanies, setShowAllCompanies] = useState(false);
   const [selectedQuestion, setSelectedQuestion] = useState<InterviewQuestion | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [attemptRecords, setAttemptRecords] = useState<PracticeAttemptRecord[]>([]);
   const urlHydratedRef = useRef(false);
 
   const VISIBLE_COMPANY_PILL_CAP = 8;
@@ -89,6 +249,10 @@ export function InterviewHub({
         return initial;
       })();
   const hiddenCompanyCount = Math.max(0, COMPANY_LOGOS.length - visibleCompanies.length);
+
+  useEffect(() => {
+    setAttemptRecords(listAttemptHistory());
+  }, []);
 
   useEffect(() => {
     if (!targetCompany) {
@@ -117,6 +281,23 @@ export function InterviewHub({
     difficulty,
     company,
   }), [track, difficulty, company]);
+
+  const reviewOrderedQuestions = useMemo(() => {
+    const augmented = filteredQuestions.map((question) => {
+      const progressionId = practiceProblemIdForTitle(question.title);
+      return { ...question, practiceProblemId: progressionId, problemId: progressionId };
+    });
+    return sortProblemsForReview(augmented, attemptRecords, new Date());
+  }, [filteredQuestions, attemptRecords]);
+
+  const latestAttempts = useMemo(() => getLatestAttempts(attemptRecords), [attemptRecords]);
+
+  const questionGroups = useMemo(() => groupInterviewQuestions(reviewOrderedQuestions, {
+    records: attemptRecords,
+    targetCompany,
+    targetRoleTitle,
+    focusSkill,
+  }), [reviewOrderedQuestions, attemptRecords, targetCompany, targetRoleTitle, focusSkill]);
 
   const logoMap = useMemo(() => {
     const m = new Map<string, (typeof COMPANY_LOGOS)[number]>();
@@ -341,8 +522,26 @@ export function InterviewHub({
 
       {/* Questions */}
       <h2 className="text-lg font-bold text-foreground">Practice Problems</h2>
-      <div className="divide-y divide-hairline border-y border-hairline">
-        {filteredQuestions.map(q => (
+      <div className="space-y-5">
+        {questionGroups.map((group) => (
+          <section key={group.id} data-testid={`practice-suggestion-group-${group.id}`} className="space-y-2">
+            {questionGroups.length > 1 || group.id !== "all" ? (
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 sm:px-3">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {group.label}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">{group.description}</p>
+                </div>
+                <span className="rounded-full border border-hairline bg-inset px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+                  {group.questions.length}
+                </span>
+              </div>
+            ) : null}
+            <div className="divide-y divide-hairline border-y border-hairline">
+              {group.questions.map(q => {
+                const progress = latestAttempts[q.practiceProblemId];
+                return (
           <button
             key={q.id}
             type="button"
@@ -366,6 +565,18 @@ export function InterviewHub({
                 </span>
                 <span>•</span>
                 <span>{formatQuestionSourceSet(q.sourceSet)}</span>
+                {progress ? (
+                  <span
+                    data-testid={`practice-question-progress-${q.practiceProblemId}`}
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-xs tabular-nums ${
+                      progress.outcome === "retry"
+                        ? "border-status-warning/40 bg-status-warning/15 text-status-warning"
+                        : "border-status-success/35 bg-status-success/10 text-status-success-soft"
+                    }`}
+                  >
+                    {progress.outcome === "retry" ? "Needs retry" : "Solved"} · Review {progress.nextReviewAt.slice(0,10)}
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -397,6 +608,10 @@ export function InterviewHub({
               )}
             </div>
           </button>
+                );
+              })}
+            </div>
+          </section>
         ))}
       </div>
 

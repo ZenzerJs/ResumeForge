@@ -1,6 +1,27 @@
 "use client";
 
-import { workspaceStorage } from "@/lib/workspace-storage";
+import {
+  formatPracticeTimer,
+  getLatestAttemptForProblem,
+  getTimerElapsedMs,
+  getUniqueSolvedCount,
+  hasUsedPracticeAid,
+  listAttemptHistory,
+  pauseTimer,
+  readDraft,
+  readTimer,
+  recordAttempt,
+  recordHintOpened,
+  recordSolutionOpened,
+  resetAttemptHistory,
+  resetDraft,
+  saveDraft,
+  startTimer,
+  type PracticeAttemptRecord,
+  type PracticeConfidence,
+  type PracticeOutcome,
+  type PracticeTimerRecord,
+} from "@/lib/practice/progression";
 
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
@@ -41,7 +62,6 @@ import { buttonVariants } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 const SANDBOX_PROBLEMS = listSandboxProblems();
-const fallbackDrafts = new Map<string, string | null>();
 
 const RUNNER_SECTIONS = [
   { id: "dsa-problem", label: "Problem" },
@@ -50,34 +70,6 @@ const RUNNER_SECTIONS = [
 ] as const;
 
 const sectionHeadingClass = "scroll-mt-16 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-
-function draftKey(problem: DsaProblem, language: DsaLanguage) {
-  return `resumeforge_dsa_draft_v1:${problem.slug}:${language}`;
-}
-
-function readDraft(problem: DsaProblem, language: DsaLanguage) {
-  const key = draftKey(problem, language);
-  const starter = problem.starterCode[language];
-  if (fallbackDrafts.has(key)) return fallbackDrafts.get(key) ?? starter;
-
-  try {
-    return workspaceStorage.getItem(key) ?? starter;
-  } catch {
-    return starter;
-  }
-}
-
-function saveDraft(problem: DsaProblem, language: DsaLanguage, code: string | null) {
-  const key = draftKey(problem, language);
-  try {
-    if (code === null) workspaceStorage.removeItem(key);
-    else workspaceStorage.setItem(key, code);
-    fallbackDrafts.delete(key);
-  } catch {
-    // A null entry also shadows a persisted draft when Reset cannot remove it.
-    fallbackDrafts.set(key, code);
-  }
-}
 
 const FILE_EXT: Record<DsaLanguage, string> = {
   javascript: "js",
@@ -88,10 +80,48 @@ const FILE_EXT: Record<DsaLanguage, string> = {
 const selectClass =
   "min-h-11 sm:h-8 appearance-none rounded-md border border-hairline bg-elevated pl-2.5 pr-7 text-base sm:text-xs font-medium text-foreground transition-colors hover:border-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 cursor-pointer";
 
-export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
+const OUTCOME_OPTIONS: Array<{ value: PracticeOutcome; label: string; testId: string }> = [
+  { value: "independent", label: "Solved independently", testId: "dsa-outcome-independent" },
+  { value: "with_hints", label: "Solved with hints", testId: "dsa-outcome-with-hints" },
+  { value: "retry", label: "Needs retry", testId: "dsa-outcome-retry" },
+];
+
+const CONFIDENCE_OPTIONS: Array<{ value: PracticeConfidence; label: string }> = [
+  { value: 1, label: "Low" },
+  { value: 2, label: "Medium" },
+  { value: 3, label: "High" },
+];
+
+const OUTCOME_LABELS: Record<PracticeOutcome, string> = {
+  independent: "Solved independently",
+  with_hints: "Solved with hints",
+  retry: "Needs retry",
+};
+
+const CONFIDENCE_LABELS: Record<PracticeConfidence, string> = {
+  1: "Low",
+  2: "Medium",
+  3: "High",
+};
+
+export interface DsaTargetJobContext {
+  id: string;
+  company: string;
+  roleTitle: string;
+}
+
+export function DsaWorkspace({
+  embedded = false,
+  targetJob = null,
+}: {
+  embedded?: boolean;
+  targetJob?: DsaTargetJobContext | null;
+}) {
   const searchParams = useSearchParams();
   const queryProblem = searchParams.get("problem") || searchParams.get("slug");
   const queryJd = searchParams.get("jd");
+  const queryJobId = searchParams.get("jobId")?.trim() || "";
+  const targetJobId = targetJob?.id || queryJobId;
   const selectedProblem =
     SANDBOX_PROBLEMS.find((problem) => problem.slug === queryProblem || problem.id === queryProblem) ??
     SANDBOX_PROBLEMS[0];
@@ -282,6 +312,8 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
         selectedProblem={selectedProblem}
         selectedLanguage={selectedLanguage}
         onLanguageChange={setSelectedLanguage}
+        targetJobId={targetJobId}
+        targetJobLabel={targetJob ? `${targetJob.roleTitle} · ${targetJob.company}` : null}
       />
     </div>
   );
@@ -291,10 +323,14 @@ function DsaProblemWorkspace({
   selectedProblem,
   selectedLanguage,
   onLanguageChange,
+  targetJobId,
+  targetJobLabel,
 }: {
   selectedProblem: DsaProblem;
   selectedLanguage: DsaLanguage;
   onLanguageChange: (language: DsaLanguage) => void;
+  targetJobId: string;
+  targetJobLabel: string | null;
 }) {
   const searchParams = useSearchParams();
   const queryProblem = searchParams.get("problem") || searchParams.get("slug");
@@ -302,9 +338,27 @@ function DsaProblemWorkspace({
   const missingProblemSlug = queryProblem && queryProblem !== dismissedProblem &&
     queryProblem !== selectedProblem.slug && queryProblem !== selectedProblem.id ? queryProblem : null;
   const [tabIndentMode, setTabIndentMode] = useState(true);
-  const [code, setCode] = useState(() => readDraft(selectedProblem, selectedLanguage));
+  const problemId = selectedProblem.slug;
+  const [code, setCode] = useState(() =>
+    readDraft(problemId, selectedLanguage, selectedProblem.starterCode[selectedLanguage])
+  );
   const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
+  const [solutionOpen, setSolutionOpen] = useState(false);
+  const [usedPracticeAid, setUsedPracticeAid] = useState(() => hasUsedPracticeAid(problemId));
+  const [confidence, setConfidence] = useState<PracticeConfidence>(2);
+  const [latestAttempt, setLatestAttempt] = useState<PracticeAttemptRecord | null>(() =>
+    getLatestAttemptForProblem(problemId)
+  );
+  const [solvedCount, setSolvedCount] = useState(() => getUniqueSolvedCount());
+  const [linkedTargetJobIds, setLinkedTargetJobIds] = useState<string[]>(() =>
+    Array.from(new Set(listAttemptHistory(problemId).flatMap((attempt) => attempt.targetJobIds)))
+  );
+  const [timer, setTimer] = useState<PracticeTimerRecord | null>(() =>
+    readTimer(problemId, selectedLanguage)
+  );
+  const [timerNow, setTimerNow] = useState(() => Date.now());
   const [isResetOpen, setIsResetOpen] = useState(false);
+  const [isHistoryResetOpen, setIsHistoryResetOpen] = useState(false);
   const [executionSummary, setExecutionSummary] = useState<DsaExecutionSummary | null>(null);
   const [activeTestCaseIndex, setActiveTestCaseIndex] = useState<number>(0);
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -326,6 +380,17 @@ function DsaProblemWorkspace({
     };
   }, []);
 
+  useEffect(() => {
+    setTimer(readTimer(problemId, selectedLanguage));
+    setTimerNow(Date.now());
+  }, [problemId, selectedLanguage]);
+
+  useEffect(() => {
+    if (!timer?.running) return;
+    const interval = window.setInterval(() => setTimerNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [timer?.running]);
+
   const clearExecution = () => {
     runAbortRef.current?.abort();
     runAbortRef.current = null;
@@ -338,7 +403,7 @@ function DsaProblemWorkspace({
   };
 
   const handleCodeChange = (nextCode: string) => {
-    saveDraft(selectedProblem, selectedLanguage, nextCode);
+    saveDraft(problemId, selectedLanguage, nextCode);
     setCode(nextCode);
     clearExecution();
   };
@@ -347,23 +412,72 @@ function DsaProblemWorkspace({
     if (lang === selectedLanguage) return;
     clearExecution();
     onLanguageChange(lang);
-    setCode(readDraft(selectedProblem, lang));
+    setCode(readDraft(problemId, lang, selectedProblem.starterCode[lang]));
     setCoachError(null);
   };
 
   const handleReset = () => {
-    saveDraft(selectedProblem, selectedLanguage, null);
+    resetDraft(problemId, selectedLanguage);
     setCode(selectedProblem.starterCode[selectedLanguage]);
     clearExecution();
     setCoachError(null);
     setIsResetOpen(false);
   };
 
+  const refreshProgressState = () => {
+    setSolvedCount(getUniqueSolvedCount());
+    setLinkedTargetJobIds(
+      Array.from(new Set(listAttemptHistory(problemId).flatMap((attempt) => attempt.targetJobIds)))
+    );
+  };
+
+  const handleRecordOutcome = (outcome: PracticeOutcome) => {
+    const record = recordAttempt(problemId, {
+      outcome,
+      confidence,
+      usedHints: usedPracticeAid,
+      targetJobIds: targetJobId ? [targetJobId] : [],
+    });
+    setLatestAttempt(record);
+    refreshProgressState();
+  };
+
+  const handleResetAttemptHistory = () => {
+    resetAttemptHistory(problemId);
+    setLatestAttempt(null);
+    refreshProgressState();
+    setIsHistoryResetOpen(false);
+  };
+
+  const handleTimerStart = () => {
+    setTimer(startTimer(problemId, selectedLanguage));
+    setTimerNow(Date.now());
+  };
+
+  const handleTimerPause = () => {
+    setTimer(pauseTimer(problemId, selectedLanguage));
+    setTimerNow(Date.now());
+  };
+
   const toggleHint = (index: number) => {
+    const willReveal = !revealedHints[index];
     setRevealedHints((prev) => ({
       ...prev,
       [index]: !prev[index],
     }));
+    if (willReveal) {
+      recordHintOpened(problemId);
+      setUsedPracticeAid(true);
+    }
+  };
+
+  const toggleSolution = () => {
+    const willOpen = !solutionOpen;
+    setSolutionOpen(willOpen);
+    if (willOpen) {
+      recordSolutionOpened(problemId);
+      setUsedPracticeAid(true);
+    }
   };
 
   const handleAskCoach = async () => {
@@ -494,6 +608,20 @@ function DsaProblemWorkspace({
   const activeTestCase = selectedProblem.testCases[activeTestCaseIndex] || selectedProblem.testCases[0];
   const activeResult = executionSummary?.results[activeTestCaseIndex];
   const lineCount = Math.max(code.split("\n").length, 1);
+  const timerElapsedMs = getTimerElapsedMs(timer, new Date(timerNow));
+  const timerRunning = Boolean(timer?.running);
+  const timerHasStarted = timerRunning || timerElapsedMs > 0;
+  const nextReviewDate = latestAttempt?.nextReviewAt.slice(0,10) ?? null;
+  const linkedTargetLabels = linkedTargetJobIds.map((id) =>
+    id === targetJobId && targetJobLabel ? targetJobLabel : id
+  );
+  const solutionCode = selectedProblem.solution
+    ? selectedProblem.solution.code[selectedLanguage] ??
+      selectedProblem.solution.code.javascript ??
+      selectedProblem.solution.code.typescript ??
+      selectedProblem.solution.code.python ??
+      null
+    : null;
 
   return (
     <>
@@ -607,6 +735,200 @@ function DsaProblemWorkspace({
                 );
               })}
             </div>
+          </div>
+
+          {selectedProblem.solution && solutionCode ? (
+            <div className="space-y-3 border-t border-hairline pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    Reference solution
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Opening the solution records aid use only; it never marks this problem solved.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="dsa-solution-toggle"
+                  aria-expanded={solutionOpen}
+                  onClick={toggleSolution}
+                  className="inline-flex min-h-11 sm:min-h-0 items-center rounded-md border border-hairline bg-inset px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-control hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  {solutionOpen ? "Hide solution" : "View solution"}
+                </button>
+              </div>
+              {solutionOpen ? (
+                <div
+                  data-testid="dsa-solution-panel"
+                  className="space-y-3 rounded-lg border border-status-warning/35 bg-status-warning/10 p-3"
+                >
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-status-warning">Approach</h3>
+                    <p className="mt-1 text-sm leading-relaxed text-text-secondary">{selectedProblem.solution.approach}</p>
+                  </div>
+                  <p className="text-sm leading-relaxed text-text-secondary">{selectedProblem.solution.explanation}</p>
+                  <pre className="max-h-64 overflow-auto rounded-md border border-hairline bg-inset p-3 font-mono text-xs leading-relaxed text-foreground">
+                    <code>{solutionCode}</code>
+                  </pre>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div
+            data-testid="dsa-progress-panel"
+            className="space-y-4 border-t border-hairline pt-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  Practice progression
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Mark the outcome yourself. Drafts, timers, and review history stay scoped to this workspace.
+                </p>
+              </div>
+              <span
+                data-testid="dsa-global-solved-count"
+                className="rounded-full border border-status-success/35 bg-status-success/10 px-2.5 py-1 font-mono text-xs font-semibold text-status-success-soft"
+              >
+                {solvedCount} solved
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-inset px-3 py-2">
+              <Clock className="h-4 w-4 text-text-secondary" aria-hidden />
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Timer</span>
+              <span
+                data-testid="dsa-timer-value"
+                className="font-mono text-sm tabular-nums text-foreground"
+                aria-live="polite"
+              >
+                {formatPracticeTimer(timerElapsedMs)}
+              </span>
+              {timerRunning ? (
+                <button
+                  type="button"
+                  data-testid="dsa-timer-pause"
+                  onClick={handleTimerPause}
+                  className="inline-flex min-h-11 sm:min-h-0 items-center rounded-md border border-control/70 bg-elevated px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  Pause
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="dsa-timer-start"
+                  onClick={handleTimerStart}
+                  className="inline-flex min-h-11 sm:min-h-0 items-center rounded-md border border-control/70 bg-elevated px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                >
+                  {timerHasStarted ? "Resume" : "Start timer"}
+                </button>
+              )}
+              <span className="text-xs text-muted-foreground">
+                Optional and independent for {selectedLanguage}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Confidence
+              </span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Confidence">
+                {CONFIDENCE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={`dsa-confidence-${option.label.toLowerCase()}`}
+                    aria-pressed={confidence === option.value}
+                    onClick={() => setConfidence(option.value)}
+                    className={cn(
+                      "min-h-11 sm:min-h-0 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                      confidence === option.value
+                        ? "border-primary/40 bg-primary/15 text-primary"
+                        : "border-hairline bg-inset text-text-secondary hover:border-control hover:text-foreground"
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Outcome
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {OUTCOME_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={option.testId}
+                    onClick={() => handleRecordOutcome(option.value)}
+                    className="inline-flex min-h-11 sm:min-h-0 items-center rounded-md border border-hairline bg-inset px-3 py-1.5 text-xs font-semibold text-text-secondary transition-colors hover:border-control hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-hairline bg-inset p-3 text-sm">
+              {latestAttempt ? (
+                <div data-testid="dsa-latest-outcome" className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={cn(
+                        "rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                        latestAttempt.outcome === "retry"
+                          ? "border-status-warning/40 bg-status-warning/15 text-status-warning"
+                          : "border-status-success/35 bg-status-success/10 text-status-success-soft"
+                      )}
+                    >
+                      {OUTCOME_LABELS[latestAttempt.outcome]}
+                    </span>
+                    <span className="text-xs text-text-secondary">
+                      Confidence: <strong className="font-semibold text-foreground">{CONFIDENCE_LABELS[latestAttempt.confidence]}</strong>
+                    </span>
+                    <span className="text-xs text-text-secondary">
+                      Hints used: <strong className="font-semibold text-foreground">{latestAttempt.usedHints ? "Yes" : "No"}</strong>
+                    </span>
+                  </div>
+                  <p data-testid="dsa-next-review" className="text-xs text-muted-foreground">
+                    Next review: <span className="font-mono text-foreground">{nextReviewDate}</span>
+                  </p>
+                  {linkedTargetLabels.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>Linked targets:</span>
+                      {linkedTargetLabels.map((label) => (
+                        <span
+                          key={label}
+                          data-testid="dsa-target-link"
+                          className="rounded-full border border-primary/35 bg-primary/10 px-2 py-0.5 font-medium text-foreground"
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p data-testid="dsa-latest-outcome" className="text-xs text-muted-foreground">
+                  No outcome recorded yet. Viewing hints or a solution does not solve this problem.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="dsa-clear-history-btn"
+              onClick={() => setIsHistoryResetOpen(true)}
+              className="inline-flex min-h-11 sm:min-h-0 items-center rounded-md border border-status-danger/35 bg-status-danger/10 px-3 py-1.5 text-xs font-semibold text-status-danger transition-colors hover:bg-status-danger/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              Clear attempt history
+            </button>
           </div>
 
           {/* Socratic AI Coach & Complexity Auditor */}
@@ -1049,10 +1371,21 @@ function DsaProblemWorkspace({
         open={isResetOpen}
         onOpenChange={setIsResetOpen}
         title="Reset this solution?"
-        description="This will discard your edits and restore the starter code for this problem and language."
+        description="This will discard your edits and restore the starter code for this problem and language. Attempt history, confidence, and review scheduling stay intact."
         confirmLabel="Reset code"
+        confirmTestId="dsa-confirm-reset"
         tone="destructive"
         onConfirm={handleReset}
+      />
+      <ConfirmDialog
+        open={isHistoryResetOpen}
+        onOpenChange={setIsHistoryResetOpen}
+        title="Clear attempt history?"
+        description="This removes recorded outcomes, confidence, target links, and review scheduling for this problem. Code drafts and timers are not changed."
+        confirmLabel="Clear history"
+        confirmTestId="dsa-confirm-clear-history"
+        tone="destructive"
+        onConfirm={handleResetAttemptHistory}
       />
     </>
   );

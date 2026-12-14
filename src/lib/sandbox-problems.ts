@@ -28,6 +28,18 @@ function inferEntry(starter: string): { name: string; params: string[] } {
   return { name: "solution", params: [] };
 }
 
+function solutionFromPractice(problem: PracticeProblem): NonNullable<DsaProblem["solution"]> {
+  return {
+    approach: problem.solution.approach,
+    explanation: problem.solution.explanation,
+    code: {
+      javascript: problem.solution.code.javascript,
+      typescript: problem.solution.code.typescript,
+      python: problem.solution.code.python,
+    },
+  };
+}
+
 function practiceToDsa(problem: PracticeProblem): DsaProblem {
   const { name, params } = inferEntry(problem.starterTemplates.javascript);
   const hints: [string, string, string] = [
@@ -64,14 +76,23 @@ function practiceToDsa(problem: PracticeProblem): DsaProblem {
     optimalTimeComplexity: problem.solution.timeComplexity,
     optimalSpaceComplexity: problem.solution.spaceComplexity,
     hints,
+    solution: solutionFromPractice(problem),
   };
 }
 
 /** DSA catalog plus practice problems that are not already in it. */
 export function listSandboxProblems(): DsaProblem[] {
+  const curriculumProblems = getAllProblems();
+  const curriculumBySlug = new Map(curriculumProblems.map((problem) => [problem.slug, problem]));
+  const catalog = DSA_PROBLEMS.map((problem) => {
+    const curriculumProblem = curriculumBySlug.get(problem.slug);
+    return curriculumProblem
+      ? { ...problem, solution: solutionFromPractice(curriculumProblem) }
+      : problem;
+  });
   const slugs = new Set(DSA_PROBLEMS.map((problem) => problem.slug));
-  const extras = getAllProblems()
+  const extras = curriculumProblems
     .filter((problem) => !slugs.has(problem.slug))
     .map(practiceToDsa);
-  return [...DSA_PROBLEMS, ...extras];
+  return [...catalog, ...extras];
 }

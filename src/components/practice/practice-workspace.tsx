@@ -4,6 +4,7 @@ import { workspaceStorage } from "@/lib/workspace-storage";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Briefcase, Sparkles } from "lucide-react";
 import { ALL_QUESTIONS, COMPANY_LOGOS } from "@/lib/interview/questionDatabase";
@@ -12,6 +13,8 @@ import { PageHeader } from "@/components/design-system/page-header";
 import { PracticeCards } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
+import { ClaimQuestionsPanel } from "@/components/practice/claim-questions-panel";
+import { getPracticeProgressSummary } from "@/lib/practice/progression";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
 import {
   buildTrackerDisambiguators,
@@ -163,13 +166,24 @@ export function PracticeWorkspace() {
   const paramJobId = searchParams.get("jobId");
   const paramCompany = searchParams.get("company");
   const paramRole = searchParams.get("role");
+  const paramSkill = searchParams.get("skill")?.trim() || "";
   const tab = searchParams.get("tab");
   const problem = searchParams.get("problem") || searchParams.get("slug");
   const mainTab = tab === "runner" || (tab !== "questions" && problem) ? "runner" : "questions";
   const [trackedJobs, setTrackedJobs] = useState<TrackedJobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
+  const [progressSummary, setProgressSummary] = useState(() => ({
+    solvedCount: 0,
+    targetProblemLinks: {} as Record<string, string[]>,
+  }));
 
   const handleFilteredCountChange = useCallback((_filteredCount: number) => {}, []);
+
+  useEffect(() => {
+    if (mainTab === "questions") {
+      setProgressSummary(getPracticeProgressSummary());
+    }
+  }, [mainTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -239,6 +253,17 @@ export function PracticeWorkspace() {
   const disambiguators = useMemo(() => buildTrackerDisambiguators(trackedJobs), [trackedJobs]);
   const selectedJob = trackedJobs.find((j) => j.id === selectedJobId) || null;
   const questionScope = useMemo(() => describePracticeQuestionScope(selectedJob), [selectedJob]);
+  const targetProgressRows = useMemo(() => Object.entries(progressSummary.targetProblemLinks)
+    .map(([jobId, problemIds]) => {
+      const job = trackedJobs.find((entry) => entry.id === jobId);
+      return {
+        jobId,
+        count: problemIds.length,
+        label: job ? `${job.roleTitle} · ${job.company}` : jobId,
+      };
+    })
+    .filter((row) => row.count > 0)
+    .sort((a, b) => a.label.localeCompare(b.label)), [progressSummary, trackedJobs]);
 
   const handleSelectJobChange = (nextJobId: string) => {
     setSelectedJobId(nextJobId);
@@ -287,21 +312,63 @@ export function PracticeWorkspace() {
                   </p>
                 </div>
               </div>
-              <select
-                id="practice-job-context-select"
-                name="practiceJobContext"
-                data-testid="practice-job-context-select"
-                value={selectedJobId}
-                onChange={(e) => handleSelectJobChange(e.target.value)}
-                className="min-h-11 sm:h-9 w-full sm:w-auto sm:min-w-[220px] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 text-base sm:text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <select
+                  id="practice-job-context-select"
+                  name="practiceJobContext"
+                  data-testid="practice-job-context-select"
+                  value={selectedJobId}
+                  onChange={(e) => handleSelectJobChange(e.target.value)}
+                  className="min-h-11 sm:h-9 w-full sm:w-auto sm:min-w-[220px] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 text-base sm:text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  <option value="">General Prep (All Roles)</option>
+                  {trackedJobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {formatPracticeJobOptionLabel(job, disambiguators.get(job.id))}
+                    </option>
+                  ))}
+                </select>
+                <Link
+                  prefetch={false}
+                  href="/library#skill-gap-roadmap"
+                  data-testid="practice-skill-gap-roadmap-link"
+                  className="inline-flex min-h-11 sm:min-h-9 items-center justify-center rounded-[6px] border border-hairline bg-elevated px-3 text-xs font-mono font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Skill gap roadmap
+                </Link>
+              </div>
+            </div>
+
+            <div
+              data-testid="practice-progress-summary"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-hairline bg-panel px-4 py-3"
+            >
+              <span
+                data-testid="practice-global-solved-count"
+                className="rounded-full border border-status-success/35 bg-status-success/10 px-2.5 py-1 font-mono text-xs font-semibold text-status-success-soft"
               >
-                <option value="">General Prep (All Roles)</option>
-                {trackedJobs.map((job) => (
-                  <option key={job.id} value={job.id}>
-                    {formatPracticeJobOptionLabel(job, disambiguators.get(job.id))}
-                  </option>
-                ))}
-              </select>
+                {progressSummary.solvedCount} solved
+              </span>
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Target links
+              </span>
+              {targetProgressRows.length > 0 ? (
+                targetProgressRows.map((row) => (
+                  <button
+                    key={row.jobId}
+                    type="button"
+                    data-testid={`practice-target-progress-${row.jobId}`}
+                    onClick={() => handleSelectJobChange(row.jobId)}
+                    className="inline-flex min-h-11 sm:min-h-0 items-center rounded-full border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    {row.label} · {row.count} linked
+                  </button>
+                ))
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  Record an outcome in the code runner to link practice to a target role.
+                </span>
+              )}
             </div>
 
             {selectedJob && (
@@ -340,6 +407,20 @@ export function PracticeWorkspace() {
                     Open Code Runner &rarr;
                   </button>
                 </div>
+              </div>
+            )}
+
+            {paramSkill && (
+              <div
+                data-testid="practice-gap-skill-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-status-success/35 bg-status-success/10 px-4 py-2.5 text-xs text-status-success-soft"
+              >
+                <span>
+                  Focused practice for missing skill: <strong className="font-semibold text-foreground">{paramSkill}</strong>
+                </span>
+                <p className="text-sm text-foreground">
+                  How would you use {paramSkill} in this role? Describe one trade-off and how you would test your approach.
+                </p>
               </div>
             )}
           </div>
@@ -420,9 +501,12 @@ export function PracticeWorkspace() {
         </div>
 
         {mainTab === "questions" ? (
-          <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">
+          <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 space-y-8">
+            <ClaimQuestionsPanel job={selectedJob} />
             <InterviewHub
               targetCompany={selectedJob?.company}
+              targetRoleTitle={selectedJob?.roleTitle}
+              focusSkill={paramSkill || undefined}
               onFilteredCountChange={handleFilteredCountChange}
               onSolveInRunner={(slug) => {
                 const params = new URLSearchParams(searchParams.toString());
@@ -434,7 +518,7 @@ export function PracticeWorkspace() {
             />
           </div>
         ) : (
-          <DsaWorkspace embedded />
+          <DsaWorkspace embedded targetJob={selectedJob} />
         )}
       </div>
     </AppShell>
