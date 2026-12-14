@@ -117,10 +117,18 @@ export async function POST(request: Request) {
 
         let ranAnyTool = false;
         for (let round = 0; round < MAX_CHAT_TOOL_ROUNDS; round++) {
+          let emittedTextInRound = false;
+          const handleDelta = (delta: string) => {
+            if (!delta) return;
+            emittedTextInRound = true;
+            emit({ type: "text", content: delta });
+          };
+
           const completion = await sendChatCompletion(
             providerConfig,
             conversation,
-            CHAT_TOOL_SCHEMAS
+            CHAT_TOOL_SCHEMAS,
+            handleDelta
           );
 
           if (completion.toolCalls.length > 0) {
@@ -158,6 +166,7 @@ export async function POST(request: Request) {
 
           let finalContent = completion.content?.trim() ? completion.content : "";
           if (!finalContent && ranAnyTool) {
+            emittedTextInRound = false;
             const synthesis = await sendChatCompletion(
               providerConfig,
               [
@@ -168,7 +177,8 @@ export async function POST(request: Request) {
                   content: "Using the tool results above, answer my question directly and concisely.",
                 },
               ],
-              []
+              [],
+              handleDelta
             );
             finalContent = synthesis.content?.trim() ? synthesis.content : "";
           }
@@ -183,7 +193,9 @@ export async function POST(request: Request) {
             return;
           }
 
-          emitTextChunks(finalContent, emit);
+          if (!emittedTextInRound) {
+            emitTextChunks(finalContent, emit);
+          }
           emit({ type: "done" });
           controller.close();
           return;

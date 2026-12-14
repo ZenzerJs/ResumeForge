@@ -34,14 +34,13 @@ import { applyPatchProposals } from "@/lib/ai/patch-application";
 import type { PatchProposal } from "@/lib/ai/patch-schema";
 import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
-import { generateAtsDocx } from "@/lib/export/docx";
-import { generateApplicationPackageZip, sanitizeZipFilename } from "@/lib/export/zip";
 import { compileTypstToPdf, measureTypstPageCount } from "@/lib/typst/compiler";
 import { ResumeFacts } from "@/lib/facts/types";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import type { Gap } from "@/lib/ai/patch-schema";
 import { fetchDemoConfig } from "@/components/auth/session-user";
+import { fetchResumesCached } from "@/lib/client-cache";
 import { downloadBlob } from "@/lib/utils";
 import { readApiResponse, parseApiError } from "@/lib/api-error";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -167,12 +166,11 @@ export function ApplySheet({
             const demoConfig = await fetchDemoConfig();
             if (cancelled) return;
             if (!demoConfig?.demoMode) {
-              const res = await fetch("/api/resumes");
-              const { ok, data: json } = await readApiResponse<{
+              const json = await fetchResumesCached<{
                 success?: boolean;
                 data?: { isMaster?: boolean; typstSource?: string }[];
-              }>(res);
-              if (!cancelled && ok && json?.success && Array.isArray(json.data) && json.data.length > 0) {
+              }>();
+              if (!cancelled && json?.success && Array.isArray(json.data) && json.data.length > 0) {
                 const master = json.data.find((r) => r.isMaster) || json.data[0];
                 if (master?.typstSource) {
                   setTailoredTypst(master.typstSource);
@@ -516,6 +514,7 @@ export function ApplySheet({
       const workingTypst = tailoredTypst || masterTypst;
       assertCanExport(workingTypst, masterFacts);
 
+      const { generateAtsDocx } = await import("@/lib/export/docx");
       const docxBytes = await generateAtsDocx(workingTypst, {
         facts: masterFacts || undefined,
       });
@@ -540,6 +539,9 @@ export function ApplySheet({
         mode: "export",
       });
 
+      const { generateApplicationPackageZip, sanitizeZipFilename } = await import(
+        "@/lib/export/zip"
+      );
       const zipBytes = await generateApplicationPackageZip({
         typstSource: workingTypst,
         compiledPdf: measurement.pdf,

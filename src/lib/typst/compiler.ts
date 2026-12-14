@@ -109,11 +109,31 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
         type: "module",
       }) as unknown as TypstWorkerLike);
 
+  const IDLE_DISPOSE_MS = 60_000;
   let worker: TypstWorkerLike | null = null;
   let nextJobId = 1;
   let activeJob: QueuedJob | null = null;
   let activeTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingQueue: QueuedJob[] = [];
+
+  function clearIdleTimer() {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function scheduleIdleDispose() {
+    clearIdleTimer();
+    if (!worker || activeJob || pendingQueue.length > 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (!activeJob && pendingQueue.length === 0) {
+        detachAndTerminateWorker();
+      }
+    }, IDLE_DISPOSE_MS);
+  }
 
   function clearActiveTimer() {
     if (activeTimer !== null) {
@@ -124,6 +144,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
 
   function detachAndTerminateWorker() {
     clearActiveTimer();
+    clearIdleTimer();
     if (!worker) return;
     const current = worker;
     worker = null;
@@ -233,7 +254,12 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
   }
 
   function dispatchNext() {
-    if (activeJob || pendingQueue.length === 0) return;
+    if (activeJob) return;
+    if (pendingQueue.length === 0) {
+      scheduleIdleDispose();
+      return;
+    }
+    clearIdleTimer();
     const next = pendingQueue.shift();
     if (!next) return;
 
@@ -367,6 +393,16 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
     });
   }
 
+  function warmup() {
+    if (!isBrowser() || worker) return;
+    try {
+      const instance = ensureWorker();
+      instance.postMessage({ id: 0, kind: "warmup" });
+    } catch {
+      // Warmup is best-effort; subsequent compile calls will handle errors.
+    }
+  }
+
   function dispose() {
     failWorkerAndAffected("Typst compiler was disposed.");
   }
@@ -374,11 +410,19 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
   return {
     compileTypstToSvg: enqueueSvg,
     compileTypstToPdf: enqueuePdf,
+    warmup,
     dispose,
   };
 }
 
 const defaultCompilerClient = createTypstCompilerClient();
+
+/**
+ * Eagerly spawns the Typst Web Worker and initializes the WASM compiler + core fonts.
+ */
+export function warmupTypstCompiler(): void {
+  defaultCompilerClient.warmup();
+}
 
 /**
  * Compiles Typst source markup string to SVG image output for live preview.
@@ -403,6 +447,43 @@ export interface TypstMeasurement {
   source: string;
   pageCount: number;
   pdf: Uint8Array;
+}
+
+export interface TypstRenderedMeasurement extends TypstMeasurement {
+  renderedPages: Record<number, string>;
+}
+
+/**
+ * Encodes a rendered preview canvas asynchronously as a WebP object URL,
+ * avoiding the synchronous main-thread PNG stall of canvas.toDataURL().
+ * Falls back to toDataURL("image/png") when toBlob / URL.createObjectURL is unavailable.
+ */
+export async function canvasToImageUrl(canvas: HTMLCanvasElement): Promise<string> {
+  if (
+    typeof canvas.toBlob === "function" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((result) => resolve(result), "image/webp", 0.92);
+    });
+    if (blob) {
+      return URL.createObjectURL(blob);
+    }
+  }
+  return canvas.toDataURL("image/png");
+}
+
+/**
+ * Revokes any blob: object URLs created by canvasToImageUrl().
+ */
+export function revokePdfPageUrls(urls: Iterable<string | undefined>): void {
+  if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+  for (const url of urls) {
+    if (url && url.startsWith("blob:")) {
+      URL.revokeObjectURL(url);
+    }
+  }
 }
 
 const inFlightMeasurements = new Map<string, Promise<TypstMeasurement>>();
@@ -436,6 +517,46 @@ export function measureTypstPageCount(
   return promise;
 }
 
+/**
+ * Compiles Typst to PDF and performs page counting + requested page rasterization
+ * in a single PDFDocumentProxy pass (avoiding a second pdfjs.getDocument parse).
+ */
+export async function measureAndRenderTypstPages(
+  source: string,
+  pageNumbers: number[],
+  options?: CompileRequestOptions,
+): Promise<TypstRenderedMeasurement> {
+  const uniquePages = Array.from(
+    new Set(pageNumbers.filter((pageNumber) => Number.isInteger(pageNumber) && pageNumber >= 1)),
+  );
+  const pdf = await compileTypstToPdf(source, options);
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const renderedPages: Record<number, string> = {};
+  try {
+    const document = await task.promise;
+    for (const pageNumber of uniquePages) {
+      if (pageNumber > document.numPages) continue;
+      const page = await document.getPage(pageNumber);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = window.document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not render document preview.");
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
+      renderedPages[pageNumber] = await canvasToImageUrl(canvas);
+    }
+    return { source, pageCount: document.numPages, pdf, renderedPages };
+  } catch (err) {
+    revokePdfPageUrls(Object.values(renderedPages));
+    throw err;
+  } finally {
+    await task.destroy();
+  }
+}
+
 /** Rasterize only the requested 1-based PDF pages from existing bytes without recompiling Typst. */
 export async function renderPdfPages(
   pdf: Uint8Array,
@@ -448,9 +569,9 @@ export async function renderPdfPages(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const rendered: Record<number, string> = {};
   try {
     const document = await task.promise;
-    const rendered: Record<number, string> = {};
     for (const pageNumber of uniquePages) {
       if (pageNumber > document.numPages) continue;
       const page = await document.getPage(pageNumber);
@@ -461,9 +582,12 @@ export async function renderPdfPages(
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Could not render document preview.");
       await page.render({ canvas, canvasContext: context, viewport }).promise;
-      rendered[pageNumber] = canvas.toDataURL("image/png");
+      rendered[pageNumber] = await canvasToImageUrl(canvas);
     }
     return rendered;
+  } catch (err) {
+    revokePdfPageUrls(Object.values(rendered));
+    throw err;
   } finally {
     await task.destroy();
   }
@@ -475,8 +599,8 @@ export async function measureTypstDocument(
   renderPages = false,
   options?: CompileRequestOptions,
 ) {
-  const measurement = await measureTypstPageCount(source, options);
   if (!renderPages) {
+    const measurement = await measureTypstPageCount(source, options);
     return {
       source: measurement.source,
       pageCount: measurement.pageCount,
@@ -484,15 +608,36 @@ export async function measureTypstDocument(
       pageImages: [] as string[],
     };
   }
-  const pageNumbers = Array.from({ length: measurement.pageCount }, (_, i) => i + 1);
-  const rendered = await renderPdfPages(measurement.pdf, pageNumbers);
-  const pageImages = pageNumbers.map((pageNumber) => rendered[pageNumber] || "");
-  return {
-    source: measurement.source,
-    pageCount: measurement.pageCount,
-    pdf: measurement.pdf,
-    pageImages,
-  };
+  const pdf = await compileTypstToPdf(source, options);
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const pageImages: string[] = [];
+  try {
+    const document = await task.promise;
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+      const page = await document.getPage(pageNumber);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = window.document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not render document preview.");
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
+      pageImages.push(await canvasToImageUrl(canvas));
+    }
+    return {
+      source,
+      pageCount: document.numPages,
+      pdf,
+      pageImages,
+    };
+  } catch (err) {
+    revokePdfPageUrls(pageImages);
+    throw err;
+  } finally {
+    await task.destroy();
+  }
 }
 
 /** Render the exact PDF and expose conservative, normalized text-item rectangles. */
@@ -505,9 +650,9 @@ export async function renderTypstReview(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const pages: string[] = [];
   try {
     const document = await task.promise;
-    const pages: string[] = [];
     const items: import("@/lib/typst/preview-mapping").PreviewTextItem[] = [];
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index);
@@ -519,7 +664,7 @@ export async function renderTypstReview(
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Could not render document preview.");
         await page.render({ canvas, canvasContext: context, viewport }).promise;
-        pages.push(canvas.toDataURL("image/png"));
+        pages.push(await canvasToImageUrl(canvas));
       }
       const content = await page.getTextContent();
       for (const item of content.items) {
@@ -530,5 +675,8 @@ export async function renderTypstReview(
       }
     }
     return { pages, items };
+  } catch (err) {
+    revokePdfPageUrls(pages);
+    throw err;
   } finally { await task.destroy(); }
 }

@@ -106,13 +106,84 @@ export async function createCoverLetter(input: CreateCoverLetterInput) {
   });
 }
 
+export interface CoverLetterListOptions {
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+const COVER_LETTER_SUMMARY_SELECT = {
+  id: true,
+  userId: true,
+  jobId: true,
+  variantId: true,
+  title: true,
+  salutation: true,
+  tone: true,
+  targetWordCount: true,
+  status: true,
+  createdAt: true,
+  updatedAt: true,
+  job: {
+    select: {
+      id: true,
+      company: true,
+      roleTitle: true,
+    },
+  },
+  variant: {
+    select: {
+      id: true,
+      variantTitle: true,
+    },
+  },
+} as const;
+
+/**
+ * Fetches summary cover letters for a specific job ID (omits large text blobs).
+ */
+export async function getCoverLettersSummaryByJobId(
+  jobId: string,
+  userId?: string,
+  options?: Omit<CoverLetterListOptions, "summary">
+) {
+  const rows = await prisma.coverLetter.findMany({
+    where: { jobId, ...coverLetterOwnerWhere(userId) },
+    orderBy: { createdAt: "desc" },
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+    select: COVER_LETTER_SUMMARY_SELECT,
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.userId,
+    jobId: r.jobId,
+    variantId: r.variantId,
+    title: r.title,
+    salutation: r.salutation,
+    tone: r.tone,
+    targetWordCount: r.targetWordCount,
+    status: r.status,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    job: r.job,
+    variant: r.variant,
+  }));
+}
+
 /**
  * Fetches all cover letters for a specific job ID.
  */
-export async function getCoverLettersByJobId(jobId: string, userId?: string) {
+export async function getCoverLettersByJobId(
+  jobId: string,
+  userId?: string,
+  options?: Omit<CoverLetterListOptions, "summary">
+) {
   const letters = await prisma.coverLetter.findMany({
     where: { jobId, ...coverLetterOwnerWhere(userId) },
     orderBy: { createdAt: "desc" },
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
     include: {
       job: {
         select: {
@@ -134,12 +205,48 @@ export async function getCoverLettersByJobId(jobId: string, userId?: string) {
 }
 
 /**
+ * Fetches summary cover letters (omits large text blobs).
+ */
+export async function getCoverLettersSummary(
+  userId?: string,
+  options?: Omit<CoverLetterListOptions, "summary">
+) {
+  const rows = await prisma.coverLetter.findMany({
+    where: coverLetterOwnerWhere(userId),
+    orderBy: { createdAt: "desc" },
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+    select: COVER_LETTER_SUMMARY_SELECT,
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.userId,
+    jobId: r.jobId,
+    variantId: r.variantId,
+    title: r.title,
+    salutation: r.salutation,
+    tone: r.tone,
+    targetWordCount: r.targetWordCount,
+    status: r.status,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    job: r.job,
+    variant: r.variant,
+  }));
+}
+
+/**
  * Fetches all cover letters in the database.
  */
-export async function getCoverLetters(userId?: string) {
+export async function getCoverLetters(
+  userId?: string,
+  options?: Omit<CoverLetterListOptions, "summary">
+) {
   const letters = await prisma.coverLetter.findMany({
     where: coverLetterOwnerWhere(userId),
     orderBy: { createdAt: "desc" },
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
     include: {
       job: {
         select: {

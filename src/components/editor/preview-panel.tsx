@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
-import { cleanTypstToText, sanitizeZipFilename } from "@/lib/export/zip";
 import { cn, downloadBlob } from "@/lib/utils";
 import { assertCanExport } from "@/lib/guardrail/policy";
 import { ResumeFacts } from "@/lib/facts/types";
@@ -103,9 +102,10 @@ interface PreviewPanelProps {
   svg: string | null;
   error: { message: string; line?: number; column?: number } | null;
   source: string;
+  liveSourceRef?: React.RefObject<string>;
   isCompiling: boolean;
   onResetTemplate: () => void;
-  onApplyLayout?: (source: string) => void;
+  onApplyLayout?: (source: string, expectedBaseSource?: string) => void;
   masterFacts?: ResumeFacts | null;
   allowUnfrozenMasterSelfExport?: boolean;
   extractedRequirements?: {
@@ -122,10 +122,11 @@ interface PreviewPanelProps {
   }) => void;
 }
 
-export function PreviewPanel({
+export const PreviewPanel = React.memo(function PreviewPanel({
   svg,
   error,
   source,
+  liveSourceRef,
   isCompiling,
   onResetTemplate,
   onApplyLayout,
@@ -139,14 +140,22 @@ export function PreviewPanel({
   const [exportError, setExportError] = useState<string | null>(null);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const getLiveSource = useCallback(
+    () => liveSourceRef?.current ?? sourceRef.current,
+    [liveSourceRef],
+  );
   const v2 = isResumeLayoutV2Enabled() && source.includes("// ResumeForge layout v2");
   const [measurement, setMeasurement] = useState<{ source: string; pages: number; pdf: Uint8Array } | null>(null);
   const [pageImages, setPageImages] = useState<{ source: string; pages: Record<number, string> } | null>(null);
   const [visiblePages, setVisiblePages] = useState<number[]>([1]);
   const settledCacheRef = useRef<Map<string, { source: string; pages: number; pdf: Uint8Array }>>(new Map());
+  const activeBlobUrlsRef = useRef<Set<string>>(new Set());
+  const hasMeasuredInitialRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pageSlotRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const [measurementError, setMeasurementError] = useState<string | null>(null);
+  const [measurementErrorDetail, setMeasurementErrorDetail] = useState<{ message: string; line?: number } | null>(null);
+  const [isMeasuring, setIsMeasuring] = useState(false);
   const [isFitting, setIsFitting] = useState(false);
   const [twoPageApproval, setTwoPageApproval] = useState<string | null>(null);
   const [reviewApproval, setReviewApproval] = useState<string | null>(null);
@@ -156,8 +165,73 @@ export function PreviewPanel({
     error: string | null;
   } | null>(null);
 
+  const replacePageImages = useCallback(
+    (next: { source: string; pages: Record<number, string> } | null) => {
+      const nextUrls = new Set<string>(next ? Object.values(next.pages) : []);
+      const toRevoke: string[] = [];
+      for (const existingUrl of activeBlobUrlsRef.current) {
+        if (!nextUrls.has(existingUrl)) {
+          toRevoke.push(existingUrl);
+        }
+      }
+      activeBlobUrlsRef.current.clear();
+      for (const url of nextUrls) {
+        if (url.startsWith("blob:")) {
+          activeBlobUrlsRef.current.add(url);
+        }
+      }
+      if (toRevoke.length > 0 && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        for (const url of toRevoke) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      setPageImages(next);
+    },
+    [],
+  );
+
+  const mergePageImages = useCallback(
+    (targetSource: string, rendered: Record<number, string>) => {
+      for (const url of Object.values(rendered)) {
+        if (url.startsWith("blob:")) {
+          activeBlobUrlsRef.current.add(url);
+        }
+      }
+      setPageImages((prev) => {
+        if (prev && prev.source !== targetSource) {
+          const toRevoke = Object.values(prev.pages).filter((url) => url.startsWith("blob:"));
+          for (const url of toRevoke) {
+            activeBlobUrlsRef.current.delete(url);
+            if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+              URL.revokeObjectURL(url);
+            }
+          }
+          return { source: targetSource, pages: { ...rendered } };
+        }
+        const base = prev ? prev.pages : {};
+        return {
+          source: targetSource,
+          pages: { ...base, ...rendered },
+        };
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
-    if (!svg) {
+    const activeUrls = activeBlobUrlsRef.current;
+    return () => {
+      if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        for (const url of activeUrls) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      activeUrls.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (v2 || !svg) {
       setSanitizedSvg(null);
       return;
     }
@@ -167,7 +241,7 @@ export function PreviewPanel({
     } else {
       setSanitizedSvg({ raw: svg, clean: null, error: result.error });
     }
-  }, [svg]);
+  }, [svg, v2]);
   const cacheSettledMeasurement = (entry: { source: string; pages: number; pdf: Uint8Array }) => {
     const cache = settledCacheRef.current;
     if (cache.has(entry.source)) cache.delete(entry.source);
@@ -181,84 +255,149 @@ export function PreviewPanel({
 
   useEffect(() => {
     let cancelled = false;
-    setMeasurement(null);
-    setPageImages(null);
-    setVisiblePages([1]);
-    setMeasurementError(null);
-    setTwoPageApproval(null);
-    setReviewApproval(null);
-    if (!source.trim()) return () => { cancelled = true; };
-
-    if (v2) {
-      void approvalHash(source).then((hash) => {
-        if (cancelled || sourceRef.current !== source) return;
-        if (source.includes(`// @layout-two-pages-approved: ${hash}\n`)) setTwoPageApproval(source);
-        if (source.includes(`// @layout-review-approved: ${hash}\n`)) setReviewApproval(source);
-      }).catch(() => { /* No saved approval can be trusted without a digest. */ });
+    if (!source.trim()) {
+      setMeasurement(null);
+      replacePageImages(null);
+      setVisiblePages([1]);
+      setMeasurementError(null);
+      setMeasurementErrorDetail(null);
+      setTwoPageApproval(null);
+      setReviewApproval(null);
+      setIsMeasuring(false);
+      return () => { cancelled = true; };
     }
 
     const cached = settledCacheRef.current.get(source);
     if (cached) {
+      hasMeasuredInitialRef.current = true;
       setMeasurement(cached);
+      setMeasurementError(null);
+      setMeasurementErrorDetail(null);
+      setIsMeasuring(false);
+      if (v2) {
+        void approvalHash(source).then((hash) => {
+          if (cancelled || sourceRef.current !== source) return;
+          setTwoPageApproval(source.includes(`// @layout-two-pages-approved: ${hash}\n`) ? source : null);
+          setReviewApproval(source.includes(`// @layout-review-approved: ${hash}\n`) ? source : null);
+        }).catch(() => { /* No saved approval can be trusted without a digest. */ });
+      } else {
+        setTwoPageApproval(null);
+        setReviewApproval(null);
+      }
       return () => { cancelled = true; };
     }
 
-    const timer = window.setTimeout(() => { void (async () => {
-      try {
-        const [{ measureTypstPageCount }, hash] = await Promise.all([
-          import("@/lib/typst/compiler"),
-          v2 ? approvalHash(source) : Promise.resolve(""),
-        ]);
-        if (cancelled || sourceRef.current !== source) return;
-
-        const current = await measureTypstPageCount(source, { callerId: "editor-preview-measure", mode: "live" });
-        if (cancelled || sourceRef.current !== source) return;
-
-        const currentEntry = { source: current.source, pages: current.pageCount, pdf: current.pdf };
-        cacheSettledMeasurement(currentEntry);
-
-        const hasTwoPageApproval = v2 && source.includes(`// @layout-two-pages-approved: ${hash}\n`);
-        // Fit additional profiles only when the current settled source exceeds the 1-page budget.
-        if (v2 && current.pageCount > 1 && onApplyLayout && !hasTwoPageApproval && parseManagedResume(source)) {
-          const { fitManagedLayout } = await import("@/lib/typst/layout-fit");
-          const measuredInPass = new Map<string, { source: string; pages: number; pdf: Uint8Array }>([
-            [source, currentEntry],
+    const debounceMs = hasMeasuredInitialRef.current ? 400 : 0;
+    const timer = window.setTimeout(() => {
+      hasMeasuredInitialRef.current = true;
+      if (v2) setIsMeasuring(true);
+      void (async () => {
+        try {
+          const [compilerModule, hash] = await Promise.all([
+            import("@/lib/typst/compiler"),
+            v2 ? approvalHash(source) : Promise.resolve(""),
           ]);
-          const fitted = await fitManagedLayout(source, 1, async (candidate) => {
-            if (cancelled || sourceRef.current !== source) {
-              throw new Error("Superseded layout measurement");
-            }
-            const existing = measuredInPass.get(candidate) || settledCacheRef.current.get(candidate);
-            if (existing) return existing.pages;
-            const measured = await measureTypstPageCount(candidate, { callerId: "editor-preview-measure", mode: "live" });
-            const entry = { source: measured.source, pages: measured.pageCount, pdf: measured.pdf };
-            measuredInPass.set(candidate, entry);
-            cacheSettledMeasurement(entry);
-            return measured.pageCount;
-          });
           if (cancelled || sourceRef.current !== source) return;
-          if (fitted.status === "fit" && fitted.source !== source) {
-            onApplyLayout(fitted.source);
+
+          const { measureAndRenderTypstPages, measureTypstPageCount, revokePdfPageUrls } = compilerModule;
+          const hasTwoPageApproval = v2 && source.includes(`// @layout-two-pages-approved: ${hash}\n`);
+          const hasReviewApproval = v2 && source.includes(`// @layout-review-approved: ${hash}\n`);
+
+          let current: { source: string; pageCount: number; pdf: Uint8Array };
+          let initialRenderedPages: Record<number, string> | null = null;
+          if (v2) {
+            const rendered = await measureAndRenderTypstPages(source, [1], {
+              callerId: "editor-preview-measure",
+              mode: "live",
+            });
+            current = rendered;
+            initialRenderedPages = rendered.renderedPages;
+          } else {
+            current = await measureTypstPageCount(source, {
+              callerId: "editor-preview-measure",
+              mode: "live",
+            });
+          }
+          if (cancelled || sourceRef.current !== source) {
+            if (initialRenderedPages) {
+              revokePdfPageUrls(Object.values(initialRenderedPages));
+            }
             return;
           }
-        }
 
-        if (!cancelled && sourceRef.current === source) {
-          setMeasurement(currentEntry);
+          const currentEntry = { source: current.source, pages: current.pageCount, pdf: current.pdf };
+          cacheSettledMeasurement(currentEntry);
+
+          // Fit additional profiles only when the current settled source exceeds the 1-page budget.
+          if (v2 && current.pageCount > 1 && onApplyLayout && !hasTwoPageApproval && parseManagedResume(source)) {
+            const { fitManagedLayout } = await import("@/lib/typst/layout-fit");
+            const measuredInPass = new Map<string, { source: string; pages: number; pdf: Uint8Array }>([
+              [source, currentEntry],
+            ]);
+            const fitted = await fitManagedLayout(source, 1, async (candidate) => {
+              if (cancelled || sourceRef.current !== source) {
+                throw new Error("Superseded layout measurement");
+              }
+              const existing = measuredInPass.get(candidate) || settledCacheRef.current.get(candidate);
+              if (existing) return existing.pages;
+              const measured = await measureTypstPageCount(candidate, { callerId: "editor-preview-measure", mode: "live" });
+              const entry = { source: measured.source, pages: measured.pageCount, pdf: measured.pdf };
+              measuredInPass.set(candidate, entry);
+              cacheSettledMeasurement(entry);
+              return measured.pageCount;
+            });
+            if (cancelled || sourceRef.current !== source) {
+              if (initialRenderedPages) {
+                revokePdfPageUrls(Object.values(initialRenderedPages));
+              }
+              return;
+            }
+            if (fitted.status === "fit" && fitted.source !== source) {
+              if (initialRenderedPages) {
+                revokePdfPageUrls(Object.values(initialRenderedPages));
+              }
+              onApplyLayout(fitted.source, source);
+              return;
+            }
+          }
+
+          if (!cancelled && sourceRef.current === source) {
+            setMeasurement(currentEntry);
+            setVisiblePages([1]);
+            setMeasurementError(null);
+            setMeasurementErrorDetail(null);
+            setTwoPageApproval(hasTwoPageApproval ? source : null);
+            setReviewApproval(hasReviewApproval ? source : null);
+            setIsMeasuring(false);
+            if (initialRenderedPages) {
+              replacePageImages({ source: current.source, pages: initialRenderedPages });
+            }
+          } else if (initialRenderedPages) {
+            revokePdfPageUrls(Object.values(initialRenderedPages));
+          }
+        } catch (err) {
+          if (
+            v2 &&
+            !cancelled &&
+            sourceRef.current === source &&
+            !(err instanceof Error && (err.name === "SupersededCompileError" || err.message === "Superseded layout measurement"))
+          ) {
+            const rawMessage = err instanceof Error ? err.message : "Could not measure the compiled document.";
+            setMeasurementError(rawMessage);
+            setIsMeasuring(false);
+            void import("@/lib/typst/compiler").then(({ parseTypstError }) => {
+              if (!cancelled && sourceRef.current === source) {
+                setMeasurementErrorDetail(parseTypstError(err));
+              }
+            });
+          } else if (!cancelled && sourceRef.current === source) {
+            setIsMeasuring(false);
+          }
         }
-      } catch (err) {
-        if (
-          v2 &&
-          !cancelled &&
-          sourceRef.current === source &&
-          !(err instanceof Error && (err.name === "SupersededCompileError" || err.message === "Superseded layout measurement"))
-        ) {
-          setMeasurementError(err instanceof Error ? err.message : "Could not measure the compiled document.");
-        }
-      }
-    })(); }, 400);
+      })();
+    }, debounceMs);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [source, v2, onApplyLayout]);
+  }, [source, v2, onApplyLayout, replacePageImages]);
 
   useEffect(() => {
     if (!v2 || !measurement || measurement.source !== source) return;
@@ -310,16 +449,13 @@ export function PreviewPanel({
     let cancelled = false;
     void (async () => {
       try {
-        const { renderPdfPages } = await import("@/lib/typst/compiler");
+        const { renderPdfPages, revokePdfPageUrls } = await import("@/lib/typst/compiler");
         const rendered = await renderPdfPages(measurement.pdf, missingPages);
-        if (cancelled || sourceRef.current !== measurement.source) return;
-        setPageImages((prev) => {
-          const base = prev?.source === measurement.source ? prev.pages : {};
-          return {
-            source: measurement.source,
-            pages: { ...base, ...rendered },
-          };
-        });
+        if (cancelled || sourceRef.current !== measurement.source) {
+          revokePdfPageUrls(Object.values(rendered));
+          return;
+        }
+        mergePageImages(measurement.source, rendered);
       } catch (err) {
         if (!cancelled && sourceRef.current === measurement.source) {
           setMeasurementError(err instanceof Error ? err.message : "Could not render document preview.");
@@ -330,12 +466,12 @@ export function PreviewPanel({
     return () => {
       cancelled = true;
     };
-  }, [v2, measurement, source, visiblePages, pageImages]);
+  }, [v2, measurement, source, visiblePages, pageImages, mergePageImages]);
 
-  const resolveMeasuredExport = async () => {
-    if (!v2) return undefined;
-    const activeSource = source;
-    if (sourceRef.current !== activeSource) throw new Error("The document changed. Try again.");
+  const resolveMeasuredExport = async (activeSource: string) => {
+    const activeV2 = isResumeLayoutV2Enabled() && activeSource.includes("// ResumeForge layout v2");
+    if (!activeV2) return undefined;
+    if (getLiveSource() !== activeSource) throw new Error("The document changed. Try again.");
 
     let currentMeasurement =
       measurement?.source === activeSource
@@ -349,12 +485,12 @@ export function PreviewPanel({
         import("@/lib/typst/compiler"),
         approvalHash(activeSource),
       ]);
-      if (sourceRef.current !== activeSource) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const measured = await measureTypstPageCount(activeSource, {
         callerId: "editor-preview-measure",
         mode: "export",
       });
-      if (sourceRef.current !== activeSource) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       currentMeasurement = { source: measured.source, pages: measured.pageCount, pdf: measured.pdf };
       cacheSettledMeasurement(currentMeasurement);
       setMeasurement(currentMeasurement);
@@ -379,14 +515,22 @@ export function PreviewPanel({
 
   const approve = async (kind: "two-pages" | "review") => {
     if (!onApplyLayout) return;
+    const baseSource = getLiveSource();
     try {
-      let approvedSource = source;
+      if (
+        sourceRef.current !== baseSource ||
+        measurement?.source !== baseSource ||
+        pageImages?.source !== baseSource
+      ) {
+        throw new Error("The preview is still updating. Try again.");
+      }
+      let approvedSource = baseSource;
       let approvedMeasurement: { source: string; pages: number; pdf: Uint8Array } | null = null;
-      if (kind === "two-pages" && parseManagedResume(source)) {
+      if (kind === "two-pages" && parseManagedResume(baseSource)) {
         const [{ fitManagedLayout }, { measureTypstPageCount }] = await Promise.all([
           import("@/lib/typst/layout-fit"), import("@/lib/typst/compiler"),
         ]);
-        const result = await fitManagedLayout(source, 2, async (candidate) => {
+        const result = await fitManagedLayout(baseSource, 2, async (candidate) => {
           const existing = settledCacheRef.current.get(candidate);
           if (existing) {
             approvedMeasurement = existing;
@@ -402,38 +546,39 @@ export function PreviewPanel({
         approvedSource = result.source;
       }
       const hash = await approvalHash(approvedSource);
-      if (sourceRef.current !== source) throw new Error("The document changed. Review it again.");
+      if (getLiveSource() !== baseSource) throw new Error("The document changed. Review it again.");
       const existing = kind === "two-pages" ? /^\/\/ @layout-two-pages-approved: [a-f0-9]{64}\r?\n/gm : /^\/\/ @layout-review-approved: [a-f0-9]{64}\r?\n/gm;
       const finalSource = `// @layout-${kind}-approved: ${hash}\n${approvedSource.replace(existing, "")}`;
       if (approvedMeasurement) {
         const currentMeasurement = approvedMeasurement as { source: string; pages: number; pdf: Uint8Array };
         cacheSettledMeasurement({ source: finalSource, pages: currentMeasurement.pages, pdf: currentMeasurement.pdf });
       }
-      onApplyLayout(finalSource);
+      onApplyLayout(finalSource, baseSource);
     } catch (err) { setExportError(err instanceof Error ? err.message : "Could not record approval."); }
   };
 
   const fitToOnePage = async () => {
     if (!onApplyLayout) return;
+    const baseSource = getLiveSource();
     setIsFitting(true);
     setExportError(null);
     try {
       const { fitManagedLayout } = await import("@/lib/typst/layout-fit");
       const { measureTypstPageCount } = await import("@/lib/typst/compiler");
-      const result = await fitManagedLayout(source, 1, async (candidate) => {
+      const result = await fitManagedLayout(baseSource, 1, async (candidate) => {
         const existing = settledCacheRef.current.get(candidate);
         if (existing) return existing.pages;
         const measured = await measureTypstPageCount(candidate, { callerId: "editor-preview-fit", mode: "live" });
         cacheSettledMeasurement({ source: measured.source, pages: measured.pageCount, pdf: measured.pdf });
         return measured.pageCount;
       });
-      if (sourceRef.current !== source) throw new Error("The document changed while fitting. Try again.");
+      if (getLiveSource() !== baseSource) throw new Error("The document changed while fitting. Try again.");
       if (result.status === "fit") {
         const cleanedSource = result.source.replace(
           /^\/\/ @layout-two-pages-approved: [a-f0-9]{64}\r?\n/gm,
           ""
         );
-        onApplyLayout(cleanedSource);
+        onApplyLayout(cleanedSource, baseSource);
       }
       else if (result.status === "no-fit") throw new Error("This resume does not fit on one page with the readable profiles. Review content or use two pages.");
       else if (result.status === "unmanaged") throw new Error("This source has custom settings and cannot be fitted automatically.");
@@ -481,20 +626,38 @@ export function PreviewPanel({
   }, [v2]);
 
   useEffect(() => {
-    measureToolbarFit();
     const toolbar = toolbarRef.current;
     if (!toolbar || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => measureToolbarFit());
     observer.observe(toolbar);
     return () => observer.disconnect();
+  }, [measureToolbarFit]);
+
+  const measuredPageCount = measurement?.pages ?? 0;
+  const hasMeasurementError = Boolean(measurementError);
+  const hasTwoPageApproval = Boolean(twoPageApproval);
+  const hasReviewApproval = Boolean(reviewApproval);
+  const effectiveError = error ?? (v2 ? measurementErrorDetail : null);
+  const effectiveIsCompiling = isCompiling || (v2 && isMeasuring);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const width = window.innerWidth;
+    if (!v2 || width < 640 || width >= 1024) {
+      setStatusNeedsOwnRow(false);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => measureToolbarFit());
+    return () => window.cancelAnimationFrame(rafId);
   }, [
+    v2,
     measureToolbarFit,
-    measurement,
-    measurementError,
+    measuredPageCount,
+    hasMeasurementError,
     isFitting,
-    twoPageApproval,
-    reviewApproval,
-    isCompiling,
+    hasTwoPageApproval,
+    hasReviewApproval,
+    effectiveIsCompiling,
     showGrade,
     previewView,
   ]);
@@ -532,16 +695,18 @@ export function PreviewPanel({
   const effectiveRequirements = extractedRequirements || EMPTY_EXTRACTED_REQUIREMENTS;
   const measuredPages = measurement?.source === source ? measurement.pages : undefined;
 
-  // Synchronous client-side Ember Ink ATS Grade computation for the docked Editor grade rail
+  // Deferred client-side Ember Ink ATS Grade computation for the docked Editor grade rail
+  const deferredSource = useDeferredValue(source);
   const liveAtsGrade = useMemo<AtsEvaluationResult | null>(() => {
-    if (!showDockedGrade || !hasHydratedSource) return null;
+    if (!showDockedGrade || !hasMounted || deferredSource.trim().length === 0) return null;
+    const deferredMeasuredPages = measurement?.source === deferredSource ? measurement.pages : undefined;
     return evaluateAtsScore(
-      source,
+      deferredSource,
       effectiveRequirements,
       roleProfile,
-      { measuredPages }
+      { measuredPages: deferredMeasuredPages }
     );
-  }, [effectiveRequirements, hasHydratedSource, measuredPages, roleProfile, showDockedGrade, source]);
+  }, [deferredSource, effectiveRequirements, hasMounted, measurement, roleProfile, showDockedGrade]);
 
   const dockedDisplayState = useMemo(
     () => (liveAtsGrade ? getAtsDisplayState(liveAtsGrade, effectiveRequirements, roleTitle) : null),
@@ -552,26 +717,27 @@ export function PreviewPanel({
 
   const evaluateCanDirectExport = useCallback(() => {
     try {
-      assertCanExport(sourceRef.current, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(getLiveSource(), masterFacts, { allowUnfrozenMasterSelfExport });
       setCanDirectExport(true);
     } catch {
       setCanDirectExport(false);
     }
-  }, [masterFacts, allowUnfrozenMasterSelfExport]);
+  }, [getLiveSource, masterFacts, allowUnfrozenMasterSelfExport]);
 
   const handleExportPdf = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
     try {
       setIsExporting(true);
       setExportError(null);
 
       // Phase 11.2 Mechanical Guardrail Gate
-      assertCanExport(source, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(activeSource, masterFacts, { allowUnfrozenMasterSelfExport });
 
-      const resolvedExport = await resolveMeasuredExport();
+      const resolvedExport = await resolveMeasuredExport(activeSource);
       const { compileTypstToPdf } = await import("@/lib/typst/compiler");
-      const pdfBytes = resolvedExport?.pdf || await compileTypstToPdf(source, { mode: "export" });
-      if (sourceRef.current !== source) throw new Error("The document changed during export. Try again.");
+      const pdfBytes = resolvedExport?.pdf || await compileTypstToPdf(activeSource, { mode: "export" });
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
       downloadBlob(blob, "resume.pdf");
     } catch (err) {
@@ -584,15 +750,16 @@ export function PreviewPanel({
 
   const handleExportDocx = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
     try {
       setIsExporting(true);
       setExportError(null);
 
       // Phase 11.2 Mechanical Guardrail Gate
-      assertCanExport(source, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(activeSource, masterFacts, { allowUnfrozenMasterSelfExport });
 
       const { generateAtsDocx } = await import("@/lib/export/docx");
-      const docxBytes = await generateAtsDocx(source, { facts: masterFacts || undefined });
+      const docxBytes = await generateAtsDocx(activeSource, { facts: masterFacts || undefined });
       const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       });
@@ -607,16 +774,17 @@ export function PreviewPanel({
 
   const handleExportTypst = () => {
     try {
-      const blob = new Blob([source], { type: "text/plain;charset=utf-8" });
+      const blob = new Blob([getLiveSource()], { type: "text/plain;charset=utf-8" });
       downloadBlob(blob, "resume.typ");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to export Typst source");
     }
   };
 
-  const handleExportTxt = () => {
+  const handleExportTxt = async () => {
     try {
-      const cleanTxt = cleanTypstToText(source);
+      const { cleanTypstToText } = await import("@/lib/export/resume-text");
+      const cleanTxt = cleanTypstToText(getLiveSource());
 
       const blob = new Blob([cleanTxt], { type: "text/plain;charset=utf-8" });
       downloadBlob(blob, "resume.txt");
@@ -653,16 +821,18 @@ export function PreviewPanel({
 
   const handleExportZip = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
+    const activeV2 = isResumeLayoutV2Enabled() && activeSource.includes("// ResumeForge layout v2");
     try {
       setIsExporting(true);
       setExportError(null);
 
-      const resolvedExport = await resolveMeasuredExport();
-      const { generateApplicationPackageZip } = await import("@/lib/export/zip");
+      const resolvedExport = await resolveMeasuredExport(activeSource);
+      const { generateApplicationPackageZip, sanitizeZipFilename } = await import("@/lib/export/zip");
       const zipBytes = await generateApplicationPackageZip({
-        typstSource: source,
+        typstSource: activeSource,
         compiledPdf: resolvedExport?.pdf,
-        layoutMeasurement: v2 ? (resolvedExport?.measurement ?? measurement) : undefined,
+        layoutMeasurement: activeV2 ? (resolvedExport?.measurement ?? measurement) : undefined,
         twoPageApproval: resolvedExport ? resolvedExport.twoPageApproval : twoPageApproval,
         reviewApproval: resolvedExport ? resolvedExport.reviewApproval : reviewApproval,
         masterFacts: masterFacts || undefined,
@@ -676,7 +846,7 @@ export function PreviewPanel({
           : null,
       });
 
-      if (sourceRef.current !== source) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
         type: "application/zip",
       });
@@ -721,7 +891,7 @@ export function PreviewPanel({
           >
             Preview
           </button>
-          {isCompiling && !error && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
+          {effectiveIsCompiling && !effectiveError && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
         </div>
 
         {v2 && (
@@ -738,7 +908,7 @@ export function PreviewPanel({
               {measurementError
                 ? `Measurement failed: ${formatTypstDiagnosticMessage(measurementError)}`
                 : !measurement || measurement.source !== source
-                ? error
+                ? effectiveError
                   ? "Syntax error — preview paused"
                   : "Measuring…"
                 : `${measurement.pages} ${measurement.pages === 1 ? "page" : "pages"} measured`}
@@ -951,7 +1121,7 @@ export function PreviewPanel({
         )}
 
         {/* Error Banner overlay at top if present */}
-        {error && (
+        {effectiveError && (
           <div
             data-testid="typst-error-banner"
             className="w-full max-w-[850px] mb-3 rounded-[10px] border border-status-danger/60 bg-panel p-3 text-xs text-foreground"
@@ -961,18 +1131,18 @@ export function PreviewPanel({
               <div className="flex-1">
                 <div className="flex items-center gap-2 font-semibold">
                   <span>Compilation Error</span>
-                  {typeof error.line === "number" && (
+                  {typeof effectiveError.line === "number" && (
                     <span className="rounded bg-status-danger/20 border border-status-danger/40 px-1.5 py-0.5 text-xs font-bold text-status-danger tabular-nums">
-                      Line {error.line}
+                      Line {effectiveError.line}
                     </span>
                   )}
                 </div>
                 <p className="mt-1 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-text-secondary">
-                  {formatTypstDiagnosticMessage(error.message)}
+                  {formatTypstDiagnosticMessage(effectiveError.message)}
                 </p>
-                {(Boolean(svg) || Boolean(onTriggerRepair)) && (
+                {(Boolean(svg) || Boolean(measurement) || Boolean(onTriggerRepair)) && (
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    {Boolean(svg) ? (
+                    {Boolean(svg) || Boolean(measurement) ? (
                       <p className="text-xs text-text-muted">
                         Showing last valid compilation preview below.
                       </p>
@@ -983,15 +1153,18 @@ export function PreviewPanel({
                       <button
                         type="button"
                         onClick={() => {
-                          const lineNum = typeof error.line === "number" ? error.line : undefined;
-                          const colNum = typeof error.column === "number" ? error.column : undefined;
+                          const lineNum = typeof effectiveError.line === "number" ? effectiveError.line : undefined;
+                          const colNum =
+                            "column" in effectiveError && typeof effectiveError.column === "number"
+                              ? effectiveError.column
+                              : undefined;
                           let excerpt: string | undefined = undefined;
                           if (source && lineNum) {
                             const lines = source.split("\n");
                             excerpt = lines.slice(Math.max(0, lineNum - 3), lineNum + 2).join("\n");
                           }
                           onTriggerRepair({
-                            compileError: formatTypstDiagnosticMessage(error.message),
+                            compileError: formatTypstDiagnosticMessage(effectiveError.message),
                             line: lineNum,
                             column: colNum,
                             sourceExcerpt: excerpt,
@@ -1055,7 +1228,7 @@ export function PreviewPanel({
         )}
 
         {/* White Paper Sheet Preview Container (1px edge + 1 restrained shadow) */}
-        {v2 && measurement?.source === source ? (
+        {v2 && measurement ? (
           <div
             className={previewView === "actual" ? "w-[816px] shrink-0 space-y-5" : "w-full max-w-[850px] space-y-5"}
             data-testid="layout-page-preview"
@@ -1063,7 +1236,7 @@ export function PreviewPanel({
             {Array.from({ length: measurement.pages }, (_, index) => {
               const pageNumber = index + 1;
               const renderedImage =
-                pageImages?.source === source ? pageImages.pages[pageNumber] : undefined;
+                pageImages?.source === measurement.source ? pageImages.pages[pageNumber] : undefined;
               return (
                 <div
                   key={pageNumber}
@@ -1116,7 +1289,7 @@ export function PreviewPanel({
               <p className="text-xs">Verifying SVG preview…</p>
             </div>
           )
-        ) : error ? (
+        ) : effectiveError ? (
           <div
             data-testid="typst-preview-error-empty"
             className="flex flex-col items-center justify-center h-64 text-center px-4"
@@ -1293,4 +1466,4 @@ export function PreviewPanel({
       </div>
     </div>
   );
-}
+});

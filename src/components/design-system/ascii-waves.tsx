@@ -87,10 +87,12 @@ export function AsciiWaves({
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let prefersReduced = motionQuery.matches;
 
+    const cell = Math.max(10, elementSize);
+
     const resize = () => {
       const parent = canvas.parentElement;
       if (!parent) return;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       width = parent.clientWidth;
       height = parent.clientHeight;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -98,6 +100,9 @@ export function AsciiWaves({
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.font = `600 ${Math.floor(cell * 0.72)}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       hasRenderedInitialFrame = false;
     };
 
@@ -121,7 +126,6 @@ export function AsciiWaves({
       window.addEventListener("pointerleave", onPointerLeave);
     }
 
-    const cell = Math.max(10, elementSize);
     const start = performance.now();
 
     const sampleField = (
@@ -191,22 +195,37 @@ export function AsciiWaves({
       observer.observe(canvas);
     }
 
+    let isDocumentVisible = typeof document === "undefined" ? true : !document.hidden;
+
+    const ALPHA_BUCKETS = [0.2, 0.4, 0.6, 0.8] as const;
+
     const renderBatch = (ops: CellDrawOp[], fillStyle: string) => {
       if (ops.length === 0) return;
-      ctx.fillStyle = fillStyle;
+      const buckets: CellDrawOp[][] = [[], [], [], []];
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i];
-        ctx.globalAlpha = op.alpha;
-        ctx.fillText(op.ch, op.px, op.py);
+        const bucketIdx =
+          op.alpha < 0.3 ? 0 : op.alpha < 0.5 ? 1 : op.alpha < 0.7 ? 2 : 3;
+        buckets[bucketIdx].push(op);
+      }
+      ctx.fillStyle = fillStyle;
+      for (let b = 0; b < ALPHA_BUCKETS.length; b++) {
+        const list = buckets[b];
+        if (list.length === 0) continue;
+        ctx.globalAlpha = ALPHA_BUCKETS[b];
+        for (let i = 0; i < list.length; i++) {
+          const op = list[i];
+          ctx.fillText(op.ch, op.px, op.py);
+        }
       }
     };
 
     const draw = (now: number) => {
-      if (disposed || !isIntersecting) return;
+      if (disposed || !isIntersecting || !isDocumentVisible) return;
 
       const elapsed = now - lastFrameTime;
       if (hasRenderedInitialFrame && elapsed < fpsInterval) {
-        if (!prefersReduced && isIntersecting && !disposed) {
+        if (!prefersReduced && isIntersecting && isDocumentVisible && !disposed) {
           animationFrameId = requestAnimationFrame(draw);
         }
         return;
@@ -221,9 +240,6 @@ export function AsciiWaves({
       const { x: mx, y: my, active: pointerActive } = mouseRef.current;
 
       ctx.clearRect(0, 0, width, height);
-      ctx.font = `600 ${Math.floor(cell * 0.72)}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
 
       const troughBatch: CellDrawOp[] = [];
       const swellBatch: CellDrawOp[] = [];
@@ -278,10 +294,22 @@ export function AsciiWaves({
       renderBatch(signalBatch, contrastColor);
 
       ctx.globalAlpha = 1;
-      if (!isStaticField && isIntersecting && !disposed) {
+      if (!isStaticField && isIntersecting && isDocumentVisible && !disposed) {
         animationFrameId = requestAnimationFrame(draw);
       }
     };
+
+    const handleVisibilityChange = () => {
+      isDocumentVisible = !document.hidden;
+      if (!isDocumentVisible) {
+        cancelAnimationFrame(animationFrameId);
+      } else if (!disposed && isIntersecting && !prefersReduced && speed > 0) {
+        lastFrameTime = performance.now();
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     const handleResize = () => {
       cancelAnimationFrame(animationFrameId);
@@ -323,6 +351,7 @@ export function AsciiWaves({
       resizeObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
       window.visualViewport?.removeEventListener("resize", handleResize);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       motionQuery.removeEventListener("change", handleMotionChange);
       if (hasCursorInteraction) {
         window.removeEventListener("pointermove", onPointerMove);

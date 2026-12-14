@@ -54,6 +54,7 @@ import {
   usernameInitial,
   type SessionUser,
 } from "@/components/auth/session-user";
+import { invalidateResumesCache } from "@/lib/client-cache";
 import {
   clearActiveApplicationContext,
   parseTailorReturnContext,
@@ -544,6 +545,7 @@ export function SettingsWorkspace() {
         return;
       }
       setShowUnsetMasterConfirm(false);
+      invalidateResumesCache();
       setUnsetMasterStatus({
         type: "success",
         message: "Master Resume designation removed. You can promote or upload a new master in Editor.",

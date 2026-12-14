@@ -334,6 +334,7 @@ export interface TrackerDedupeCandidate {
   appliedVariantId?: string | null;
   notes?: string | null;
   rawDescription?: string | null;
+  isPlaceholder?: boolean;
   requirementsStatus?: string | null;
   createdAt?: Date | string;
   applications?: unknown[];
@@ -363,7 +364,9 @@ function trackerCandidateRank(job: TrackerDedupeCandidate): number {
   let score = 0;
   if (hasJobSavedApplicationHistory(job)) score += 1000;
   if (isUserCreatedOrPasted(job)) score += 300;
-  if (job.rawDescription !== undefined && !isPlaceholderDescription(job.rawDescription)) {
+  if (job.isPlaceholder !== undefined) {
+    if (!job.isPlaceholder) score += 100;
+  } else if (job.rawDescription !== undefined && !isPlaceholderDescription(job.rawDescription)) {
     score += 100;
   }
   if (job.requirementsStatus === "ready") score += 20;

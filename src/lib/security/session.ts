@@ -33,15 +33,36 @@ function fromBase64Url(value: string): Uint8Array {
   return bytes;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+let cachedHmacSecret: string | null = null;
+let cachedHmacKeyPromise: Promise<CryptoKey> | null = null;
+
+function getHmacKey(secret: string): Promise<CryptoKey> {
+  if (cachedHmacKeyPromise && cachedHmacSecret === secret) {
+    return cachedHmacKeyPromise;
+  }
+  cachedHmacSecret = secret;
+  cachedHmacKeyPromise = crypto.subtle
+    .importKey(
+      "raw",
+      TEXT_ENCODER.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    )
+    .catch((err) => {
+      if (cachedHmacSecret === secret) {
+        cachedHmacSecret = null;
+        cachedHmacKeyPromise = null;
+      }
+      throw err;
+    });
+  return cachedHmacKeyPromise;
+}
+
 async function hmacSign(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  const key = await getHmacKey(secret);
+  const signature = await crypto.subtle.sign("HMAC", key, TEXT_ENCODER.encode(payload));
   return toBase64Url(new Uint8Array(signature));
 }
 

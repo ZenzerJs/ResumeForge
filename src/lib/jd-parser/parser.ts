@@ -11,10 +11,17 @@ const ALIAS_TERMS_WITH_REGEX = Object.entries(TECH_ALIASES).map(([alias, canonic
   regex: new RegExp(`\\b${escapeRegExp(alias)}\\b`, "i"),
 }));
 
-const DOMAIN_TERMS_WITH_REGEX = DOMAIN_TERMS_DICTIONARY.map((term) => ({
-  canonical: term,
-  regex: new RegExp(`\\b${escapeRegExp(term)}\\b`, "i"),
-}));
+const DOMAIN_CANONICAL_BY_LOWER = new Map<string, string>(
+  DOMAIN_TERMS_DICTIONARY.map((term) => [term.toLowerCase(), term])
+);
+
+const COMBINED_DOMAIN_TERMS_REGEX = new RegExp(
+  `\\b(?:${[...DOMAIN_TERMS_DICTIONARY]
+    .sort((a, b) => b.length - a.length)
+    .map((term) => escapeRegExp(term))
+    .join("|")})\\b`,
+  "gi"
+);
 
 export function parseJobDescription(rawText: string): JobRequirements {
   if (!rawText || !rawText.trim()) {
@@ -76,9 +83,12 @@ export function parseJobDescription(rawText: string): JobRequirements {
       }
     }
 
-    // Match domain terms
-    for (const { canonical, regex } of DOMAIN_TERMS_WITH_REGEX) {
-      if (regex.test(trimmed)) {
+    // Match domain terms in a single combined alternation pass
+    COMBINED_DOMAIN_TERMS_REGEX.lastIndex = 0;
+    let domainMatch: RegExpExecArray | null;
+    while ((domainMatch = COMBINED_DOMAIN_TERMS_REGEX.exec(trimmed)) !== null) {
+      const canonical = DOMAIN_CANONICAL_BY_LOWER.get(domainMatch[0].toLowerCase());
+      if (canonical) {
         domainTermsSet.add(canonical);
       }
     }

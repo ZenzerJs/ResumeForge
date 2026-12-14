@@ -32,6 +32,7 @@ import {
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { fetchEvidenceCached, fetchResumesCached } from "@/lib/client-cache";
 import { DEMO_EVIDENCE, DEMO_JOB, DEMO_RESUME_SOURCE } from "@/lib/demo-samples";
 import { readApiResponse } from "@/lib/api-error";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -845,8 +846,7 @@ export function TailorWorkspace() {
         return;
       }
 
-      const res = await fetch("/api/evidence");
-      const { ok, data: json } = await readApiResponse<{
+      const json = await fetchEvidenceCached<{
         success?: boolean;
         guest?: boolean;
         data?: Array<{
@@ -858,15 +858,15 @@ export function TailorWorkspace() {
           verifiedSummary?: string;
           bullets?: Array<{ id: string; text: string }>;
         }>;
-      }>(res);
+      }>();
 
-      if (ok && json?.success && Array.isArray(json.data) && !json.guest) {
+      if (json?.success && Array.isArray(json.data) && !json.guest) {
         setVerifiedEvidenceCount(json.data.filter((item) => item.status === "verified").length);
         setEvidenceMetadata(buildMap(json.data));
         return;
       }
 
-      setVerifiedEvidenceCount(ok && json?.guest ? 0 : null);
+      setVerifiedEvidenceCount(json?.guest ? 0 : null);
 
       if (typeof window !== "undefined") {
         const raw = localStorage.getItem("resumeforge_guest_evidence");
@@ -972,13 +972,15 @@ export function TailorWorkspace() {
         }
       } catch {}
       try {
-        const [res] = await Promise.all([fetch("/api/resumes"), loadEvidenceMetadata(false)]);
-        const { ok, data: json } = await readApiResponse<{
-          success?: boolean;
-          data?: { id: string; isMaster: boolean; isProtected: boolean; typstSource: string; factSnapshot?: ResumeFacts | null }[];
-          validationContext?: TailoringValidationContext | null;
-        }>(res);
-        if (ok && json?.success && Array.isArray(json.data)) {
+        const [json] = await Promise.all([
+          fetchResumesCached<{
+            success?: boolean;
+            data?: { id: string; isMaster: boolean; isProtected: boolean; typstSource: string; factSnapshot?: ResumeFacts | null }[];
+            validationContext?: TailoringValidationContext | null;
+          }>(),
+          loadEvidenceMetadata(false),
+        ]);
+        if (json?.success && Array.isArray(json.data)) {
           const master = json.data.find((resume) => resume.isMaster);
           setResumeReady(Boolean(master?.isProtected && master.factSnapshot));
           const resume = master ?? json.data[0];

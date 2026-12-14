@@ -102,10 +102,22 @@ SAFE DEFAULT: when unsure about JD adjustment, use adjustmentReasoning: [] and j
   return buildComposedSystemPrompt(taskInstructions);
 }
 
+export const MAX_QUALITATIVE_RAW_DESCRIPTION_CHARS = 16_000;
+export const MAX_QUALITATIVE_TYPST_CHARS = 24_000;
+
+function capPromptText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars)}\n...[truncated]`;
+}
+
 export function buildQualitativeReviewUserPrompt(
   input: QualitativeReviewPromptInput
 ): string {
   const { typstContent, jobRequirements, rawDescription, deterministicResult } = input;
+  const boundedRawDescription = rawDescription
+    ? capPromptText(rawDescription, MAX_QUALITATIVE_RAW_DESCRIPTION_CHARS)
+    : "No raw text provided.";
+  const boundedTypstContent = capPromptText(typstContent, MAX_QUALITATIVE_TYPST_CHARS);
 
   return `Evaluate this resume draft against the job posting and deterministic findings.
 
@@ -117,7 +129,7 @@ TARGET JOB:
 - Domain Terms: ${jobRequirements.domainTerms.join(", ") || "None"}
 
 RAW JOB DESCRIPTION:
-${rawDescription || "No raw text provided."}
+${boundedRawDescription}
 
 DETERMINISTIC EVALUATOR FINDINGS (baseline — do not invent a competing score):
 - Overall baseline: ${deterministicResult.overallScore} / 100
@@ -132,7 +144,7 @@ ${deterministicResult.skillEvaluations
 
 CANDIDATE RESUME (TYPST):
 \`\`\`typst
-${typstContent}
+${boundedTypstContent}
 \`\`\`
 
 Respond with ONE raw JSON object matching the canonical schema. Prefer jdContextAdjustment: 0 unless you have a specific JD quote.`;

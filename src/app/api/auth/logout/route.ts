@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { readCookie } from "@/lib/security/auth-request";
+import { invalidateSessionVersionCache, readCookie } from "@/lib/security/auth-request";
 import { buildClearedSessionCookie, getSessionCookieName, readSessionToken } from "@/lib/security/session";
 import { auth } from "@/lib/auth/better-auth";
 
@@ -15,6 +15,7 @@ export async function POST(request?: Request): Promise<NextResponse> {
         where: { id: session.userId },
         data: { sessionVersion: { increment: 1 } },
       }).catch(() => undefined);
+      invalidateSessionVersionCache(session.userId);
     }
 
     const cookieHeader = request.headers.get("cookie") || "";
@@ -36,6 +37,7 @@ export async function POST(request?: Request): Promise<NextResponse> {
   }
   const response = NextResponse.json({ success: true });
   response.headers.set("Set-Cookie", buildClearedSessionCookie());
+  response.headers.set("Clear-Site-Data", '"cache"');
   for (const cookie of extraSetCookies) {
     response.headers.append("Set-Cookie", cookie);
   }

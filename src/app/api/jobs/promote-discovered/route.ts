@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { sanitizeError } from "@/lib/ai/redact";
 import { isSafeHref } from "@/lib/security/safe-fetch";
 import { requireUserId } from "@/lib/security/auth-request";
+import { computeJobDerivedColumns } from "@/lib/db/jobs";
 
 export async function POST(req: Request) {
   try {
@@ -33,15 +34,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Discovered job not found" }, { status: 404 });
     }
 
+    const rawDescription = `${discovered.roleTitle} at ${discovered.company} (${discovered.location}).${isSafeHref(discovered.applyUrl) ? ` Application Link: ${discovered.applyUrl}` : ""}`;
+    const derived = computeJobDerivedColumns({
+      company: discovered.company,
+      roleTitle: discovered.roleTitle,
+      rawDescription,
+      notes: discovered.location ? `Location: ${discovered.location}` : null,
+    });
+
     // Create active job record for tailoring & tracking
     const activeJob = await prisma.job.create({
       data: {
         userId: gated,
         company: discovered.company,
         roleTitle: discovered.roleTitle,
-        rawDescription: `${discovered.roleTitle} at ${discovered.company} (${discovered.location}).${isSafeHref(discovered.applyUrl) ? ` Application Link: ${discovered.applyUrl}` : ""}`,
+        rawDescription,
         source: "pittcsc_auto",
         status: "SAVED",
+        ...derived,
       },
     });
 

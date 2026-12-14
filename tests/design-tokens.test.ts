@@ -204,7 +204,7 @@ describe("Design tokens & Ember Ink taste invariants", () => {
     expect(reducedBlock).toContain("animation: none !important");
   });
 
-  it("uses cherry-picked named simple-icons imports and currentColor in BrandIcon", () => {
+  it("uses path-only brand icon map (no runtime simple-icons import) and currentColor in BrandIcon", () => {
     const brandIconSrc = fs.readFileSync(
       path.join(SRC_DIR, "components/design-system/brand-icon.tsx"),
       "utf8",
@@ -212,8 +212,8 @@ describe("Design tokens & Ember Ink taste invariants", () => {
 
     expect(brandIconSrc).toContain("export function BrandIcon");
     expect(brandIconSrc).toContain("export function hasBrandIcon");
-    expect(brandIconSrc).toContain('from "simple-icons"');
-    expect(brandIconSrc).not.toMatch(/import\s+\*\s+as\s+\w+\s+from\s+["']simple-icons["']/);
+    expect(brandIconSrc).toContain('from "./brand-icon-paths"');
+    expect(brandIconSrc).not.toMatch(/from\s+["']simple-icons["']/);
     expect(brandIconSrc).not.toMatch(/require\(["']simple-icons["']\)/);
     expect(brandIconSrc).toContain('fill="currentColor"');
     expect(brandIconSrc).toContain('aria-hidden="true"');

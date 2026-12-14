@@ -180,10 +180,16 @@ export function PracticeWorkspace() {
     let cancelled = false;
     async function loadJobs() {
       let loaded: TrackedJobOption[] = [];
+      const [trackedRes, singleJobRes] = await Promise.all([
+        fetch("/api/jobs?scope=tracked").catch(() => null),
+        paramJobId
+          ? fetch(`/api/jobs/${encodeURIComponent(paramJobId)}`).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       try {
-        const res = await fetch("/api/jobs?scope=tracked");
-        if (res.ok) {
-          const data = await res.json();
+        if (trackedRes?.ok) {
+          const data = await trackedRes.json();
           const apiJobs = Array.isArray(data?.data)
             ? data.data
             : Array.isArray(data?.jobs)
@@ -212,14 +218,11 @@ export function PracticeWorkspace() {
       } catch {
         // Ignore parse error
       }
-      if (paramJobId && !loaded.some((j) => j.id === paramJobId)) {
+      if (paramJobId && !loaded.some((j) => j.id === paramJobId) && singleJobRes?.ok) {
         try {
-          const jobRes = await fetch(`/api/jobs/${encodeURIComponent(paramJobId)}`);
-          if (jobRes.ok) {
-            const jobJson = await jobRes.json();
-            if (jobJson?.success && jobJson.data && typeof jobJson.data.id === "string") {
-              loaded.push(jobJson.data);
-            }
+          const jobJson = await singleJobRes.json();
+          if (jobJson?.success && jobJson.data && typeof jobJson.data.id === "string") {
+            loaded.push(jobJson.data);
           }
         } catch {
           // Fallback handled by resolvePracticeJobSelection

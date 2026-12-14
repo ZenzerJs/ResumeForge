@@ -440,6 +440,11 @@ export function createModelMock(modelName: string) {
         if (!row.status) row.status = "SAVED";
         if (!row.source) row.source = "pasted";
         if (!row.extractedRequirements) row.extractedRequirements = "{}";
+        if (!row.workplaceType) row.workplaceType = "UNSPECIFIED";
+        if (row.isPlaceholder === undefined) row.isPlaceholder = false;
+        if (row.postedAt === undefined) row.postedAt = null;
+        if (row.salaryLabel === undefined) row.salaryLabel = null;
+        if (row.dedupeKey === undefined) row.dedupeKey = null;
       }
       if (tableKey === "resumeVariant") {
         if (!row.status) row.status = "DRAFT";
@@ -610,10 +615,18 @@ function sortItems(items: any[], orderBy: any): any[] {
 
   return cloned.sort((a, b) => {
     for (const order of orderEntries) {
-      for (const [key, dir] of Object.entries(order)) {
+      for (const [key, spec] of Object.entries(order)) {
         const valA = a[key];
         const valB = b[key];
         if (valA === valB) continue;
+        const dir = typeof spec === "object" && spec !== null ? (spec as { sort?: string }).sort : spec;
+        const nulls = typeof spec === "object" && spec !== null ? (spec as { nulls?: string }).nulls : undefined;
+        if (valA == null || valB == null) {
+          if (valA == null && valB == null) continue;
+          if (nulls === "last") return valA == null ? 1 : -1;
+          if (nulls === "first") return valA == null ? -1 : 1;
+          return valA == null ? 1 : -1;
+        }
         const direction = dir === "desc" ? -1 : 1;
         if (valA > valB) return direction;
         if (valA < valB) return -direction;

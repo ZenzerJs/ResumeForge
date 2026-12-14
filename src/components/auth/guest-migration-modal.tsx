@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { CloudUpload, X, CheckCircle2, Loader2, FileText, AlertTriangle, RefreshCw, ShieldAlert } from "lucide-react";
+import { clearClientCache } from "@/lib/client-cache";
 import {
   GuestEvidenceOrderIndexSchema,
   GuestEvidenceStatusSchema,
@@ -379,6 +380,7 @@ export function GuestMigrationModal({
           localStorage.removeItem("resumeforge_migration_dismissed");
           localStorage.removeItem(lockKey);
           localStorage.setItem("resumeforge_draft_migrated", "true");
+          clearClientCache();
           window.dispatchEvent(
             new CustomEvent("resumeforge:guest-draft-migrated", { detail: { strategy } })
           );

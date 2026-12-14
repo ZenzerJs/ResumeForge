@@ -112,7 +112,17 @@ function normalizeIsoTimestamp(value?: string | Date | null): string | null {
   return date.toISOString();
 }
 
-export async function getEvidenceItems(statusFilter?: string, userId?: string) {
+export interface EvidenceListOptions {
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export async function getEvidenceItems(
+  statusFilter?: string,
+  userId?: string,
+  options?: EvidenceListOptions
+) {
   const where: Record<string, unknown> = {};
   if (statusFilter === "active") {
     where.status = { not: "archived" };
@@ -120,6 +130,32 @@ export async function getEvidenceItems(statusFilter?: string, userId?: string) {
     where.status = statusFilter;
   }
   if (userId) where.userId = userId;
+
+  const pagination = {
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+  };
+
+  if (options?.summary) {
+    const items = await prisma.evidenceItem.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      ...pagination,
+    });
+    return items.map((item) => ({
+      ...item,
+      tags: parseJsonArray(item.tags),
+      bullets: [] as Array<{
+        id: string;
+        evidenceId: string;
+        text: string;
+        technologies: string[];
+        roleAffinity: string[];
+        verified: boolean;
+        orderIndex: number;
+      }>,
+    }));
+  }
 
   const items = await prisma.evidenceItem.findMany({
     where,
@@ -129,6 +165,7 @@ export async function getEvidenceItems(statusFilter?: string, userId?: string) {
       },
     },
     orderBy: { createdAt: "desc" },
+    ...pagination,
   });
 
   return items.map((item) => ({
@@ -246,7 +283,7 @@ export async function updateEvidenceItem(
       where: { id, ...(userId ? { userId } : {}) },
       select: { id: true, userId: true, updatedAt: true },
     });
-    if (!existing) return false;
+    if (!existing) return null;
 
     const expectedIso = normalizeIsoTimestamp(input.expectedUpdatedAt);
     const currentIso = normalizeIsoTimestamp(existing.updatedAt);
@@ -263,6 +300,32 @@ export async function updateEvidenceItem(
     if (input.verifiedSummary !== undefined) updateData.verifiedSummary = input.verifiedSummary;
     if (input.status !== undefined) updateData.status = input.status;
     if (input.tags !== undefined) updateData.tags = JSON.stringify(input.tags);
+
+    const needsBulletSync =
+      input.bullets !== undefined ||
+      (input.status === "verified" && input.bullets === undefined);
+
+    if (Object.keys(updateData).length > 0 && !needsBulletSync) {
+      const updatedDirect = await tx.evidenceItem.update({
+        where: { id },
+        data: updateData,
+        include: {
+          bullets: {
+            orderBy: { orderIndex: "asc" },
+          },
+        },
+      });
+      await invalidateOpenProposalBatches(tx, existing.userId ?? userId);
+      return {
+        ...updatedDirect,
+        tags: parseJsonArray(updatedDirect.tags),
+        bullets: updatedDirect.bullets.map((b) => ({
+          ...b,
+          technologies: parseJsonArray(b.technologies),
+          roleAffinity: parseJsonArray(b.roleAffinity),
+        })),
+      };
+    }
 
     if (Object.keys(updateData).length > 0) {
       await tx.evidenceItem.update({
@@ -299,21 +362,38 @@ export async function updateEvidenceItem(
 
       const reuseCount = Math.min(existingBullets.length, input.bullets.length);
       if (reuseCount > 0) {
-        await Promise.all(
-          Array.from({ length: reuseCount }, (_, i) => {
-            const b = input.bullets![i];
-            return tx.bullet.update({
-              where: { id: existingBullets[i].id },
-              data: {
-                text: b.text,
-                technologies: JSON.stringify(b.technologies || []),
-                roleAffinity: JSON.stringify(b.roleAffinity || []),
-                verified: b.verified ?? true,
-                orderIndex: b.orderIndex ?? i,
-              },
-            });
-          })
-        );
+        const changedUpdates: Array<ReturnType<typeof tx.bullet.update>> = [];
+        for (let i = 0; i < reuseCount; i++) {
+          const prev = existingBullets[i];
+          const next = input.bullets![i];
+          const nextTech = JSON.stringify(next.technologies || []);
+          const nextAffinity = JSON.stringify(next.roleAffinity || []);
+          const nextVerified = next.verified ?? true;
+          const nextOrder = next.orderIndex ?? i;
+          if (
+            prev.text !== next.text ||
+            prev.technologies !== nextTech ||
+            prev.roleAffinity !== nextAffinity ||
+            prev.verified !== nextVerified ||
+            prev.orderIndex !== nextOrder
+          ) {
+            changedUpdates.push(
+              tx.bullet.update({
+                where: { id: prev.id },
+                data: {
+                  text: next.text,
+                  technologies: nextTech,
+                  roleAffinity: nextAffinity,
+                  verified: nextVerified,
+                  orderIndex: nextOrder,
+                },
+              })
+            );
+          }
+        }
+        if (changedUpdates.length > 0) {
+          await Promise.all(changedUpdates);
+        }
       }
 
       if (input.bullets.length > existingBullets.length) {
@@ -341,14 +421,27 @@ export async function updateEvidenceItem(
     }
 
     await invalidateOpenProposalBatches(tx, existing.userId ?? userId);
-    return true;
+    const refreshed = await tx.evidenceItem.findFirst({
+      where: { id, ...(userId ? { userId } : {}) },
+      include: {
+        bullets: {
+          orderBy: { orderIndex: "asc" },
+        },
+      },
+    });
+    if (!refreshed) return null;
+    return {
+      ...refreshed,
+      tags: parseJsonArray(refreshed.tags),
+      bullets: refreshed.bullets.map((b) => ({
+        ...b,
+        technologies: parseJsonArray(b.technologies),
+        roleAffinity: parseJsonArray(b.roleAffinity),
+      })),
+    };
   });
 
-  if (!updated) return null;
-
-  // Transaction committed; re-read outside the transaction callback so the
-  // updated row (including synced bullets) is returned to callers.
-  return await getEvidenceItemById(id, userId);
+  return updated;
 }
 
 export async function archiveEvidenceItem(id: string, userId?: string) {

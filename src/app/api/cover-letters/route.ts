@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import { getCoverLetters, createCoverLetter, getCoverLettersByJobId } from "@/lib/db/cover-letters";
+import {
+  getCoverLetters,
+  getCoverLettersSummary,
+  createCoverLetter,
+  getCoverLettersByJobId,
+  getCoverLettersSummaryByJobId,
+} from "@/lib/db/cover-letters";
 import { getJobById } from "@/lib/db/jobs";
 import { sanitizeError } from "@/lib/ai/redact";
 import { z } from "zod";
@@ -18,6 +24,18 @@ const CreateCoverLetterSchema = z.object({
   status: z.enum(["DRAFT", "FINAL"]).optional(),
 });
 
+const PRIVATE_CACHE_HEADERS = {
+  "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+  Vary: "Cookie",
+};
+
+function parseOptionalInt(raw: string | null, min: number, max: number): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
 export async function GET(request: Request) {
   try {
     const userId = await getRequestUserId(request);
@@ -27,18 +45,26 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get("jobId");
+    const summary = searchParams.get("fields") === "summary";
+    const limit = parseOptionalInt(searchParams.get("limit"), 1, 200);
+    const offset = parseOptionalInt(searchParams.get("offset"), 0, 100_000);
+    const paginationOptions = { limit, offset };
 
     if (jobId) {
       const job = await getJobById(jobId, userId);
       if (!job) {
-        return NextResponse.json({ success: true, data: [] });
+        return NextResponse.json({ success: true, data: [] }, { headers: PRIVATE_CACHE_HEADERS });
       }
-      const letters = await getCoverLettersByJobId(jobId, userId);
-      return NextResponse.json({ success: true, data: letters });
+      const letters = summary
+        ? await getCoverLettersSummaryByJobId(jobId, userId, paginationOptions)
+        : await getCoverLettersByJobId(jobId, userId, paginationOptions);
+      return NextResponse.json({ success: true, data: letters }, { headers: PRIVATE_CACHE_HEADERS });
     }
 
-    const letters = await getCoverLetters(userId);
-    return NextResponse.json({ success: true, data: letters });
+    const letters = summary
+      ? await getCoverLettersSummary(userId, paginationOptions)
+      : await getCoverLetters(userId, paginationOptions);
+    return NextResponse.json({ success: true, data: letters }, { headers: PRIVATE_CACHE_HEADERS });
   } catch (err) {
     return NextResponse.json(
       {

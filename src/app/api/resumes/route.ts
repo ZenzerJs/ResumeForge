@@ -12,26 +12,55 @@ const CreateResumeSchema = z.object({
   typstSource: z.string().min(1, "typstSource is required").max(200_000),
 });
 
+const PRIVATE_CACHE_HEADERS = {
+  "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+  Vary: "Cookie",
+};
+
+function parseOptionalInt(raw: string | null, min: number, max: number): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
 export async function GET(request: Request) {
   try {
     const userId = await getRequestUserId(request);
     if (!userId) {
       return NextResponse.json({ success: true, data: [], guest: true, validationContext: null });
     }
+    const { searchParams } = new URL(request.url);
+    const summary = searchParams.get("fields") === "summary";
+    const skipValidation = summary || searchParams.get("includeValidation") === "false";
+    const limit = parseOptionalInt(searchParams.get("limit"), 1, 200);
+    const offset = parseOptionalInt(searchParams.get("offset"), 0, 100_000);
+
+    if (skipValidation) {
+      const resumes = await getResumes(userId, { summary, limit, offset });
+      return NextResponse.json(
+        { success: true, data: resumes, validationContext: null },
+        { headers: PRIVATE_CACHE_HEADERS }
+      );
+    }
+
     const [resumes, ownedEvidence] = await Promise.all([
-      getResumes(userId),
-      getEvidenceItems(undefined, userId),
+      getResumes(userId, { limit, offset }),
+      getEvidenceItems("active", userId),
     ]);
     const master = resumes.find((r) => r.isMaster);
     let validationContext: TailoringValidationContext | null = null;
-    if (master?.factSnapshot) {
+    if (master && "factSnapshot" in master && master.factSnapshot) {
       validationContext = buildTailoringValidationContext(
         master.factSnapshot as unknown as ResumeFacts,
         ownedEvidence,
         { ownerId: userId, authoritativeEvidence: true }
       );
     }
-    return NextResponse.json({ success: true, data: resumes, validationContext });
+    return NextResponse.json(
+      { success: true, data: resumes, validationContext },
+      { headers: PRIVATE_CACHE_HEADERS }
+    );
   } catch (err) {
     return NextResponse.json(
       { success: false, error: "Failed to fetch resumes", message: sanitizeError(err) },
