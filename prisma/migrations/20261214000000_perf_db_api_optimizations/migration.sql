@@ -29,12 +29,20 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 UPDATE "Job"
 SET
   "isPlaceholder" = (
-    trim(COALESCE("rawDescription", '')) = ''
+    btrim(COALESCE("rawDescription", ''), E' \t\r\n') = ''
     OR COALESCE("rawDescription", '') LIKE '[Pending Import]%'
     OR COALESCE("rawDescription", '') ~* '(tier 1 bulk import|full job description not yet imported|apply at company site|view full details on company site)'
     OR (
       strpos(COALESCE("rawDescription", ''), 'Markdown Content:') > 0
-      AND length(trim(regexp_replace(COALESCE("rawDescription", ''), '^#?[^\n]*\n*Title:[\s\S]*?Markdown Content:\s*', '', 'i'))) < 60
+      AND length(
+        btrim(
+          substring(
+            COALESCE("rawDescription", '')
+            FROM strpos(COALESCE("rawDescription", ''), 'Markdown Content:') + 17
+          ),
+          E' \t\r\n'
+        )
+      ) < 60
     )
   ),
   "workplaceType" = CASE
