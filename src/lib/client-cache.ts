@@ -12,6 +12,26 @@ interface CacheEntry<T> {
 
 const DEFAULT_TTL_MS = 30_000;
 const store = new Map<string, CacheEntry<unknown>>();
+const invalidatedAt = new Map<string, number>();
+let lastClearedAt = 0;
+
+function matchesKeyOrPrefix(key: string, keyOrPrefix: string): boolean {
+  return (
+    key === keyOrPrefix ||
+    key.startsWith(`${keyOrPrefix}?`) ||
+    key.startsWith(`${keyOrPrefix}/`)
+  );
+}
+
+function getLatestInvalidation(key: string): number {
+  let latest = lastClearedAt;
+  for (const [prefix, ts] of invalidatedAt.entries()) {
+    if (matchesKeyOrPrefix(key, prefix) && ts > latest) {
+      latest = ts;
+    }
+  }
+  return latest;
+}
 
 export function getCachedClientValue<T>(key: string, ttlMs = DEFAULT_TTL_MS): T | undefined {
   if (typeof window === "undefined") return undefined;
@@ -21,21 +41,39 @@ export function getCachedClientValue<T>(key: string, ttlMs = DEFAULT_TTL_MS): T 
   return entry.value;
 }
 
-export function seedClientCache<T>(key: string, value: T): void {
+export function seedClientCache<T>(
+  key: string,
+  value: T,
+  options?: { seededAt?: number }
+): void {
   if (typeof window === "undefined") return;
-  store.set(key, { value, fetchedAt: Date.now() });
+  const now = Date.now();
+  const seededAt = options?.seededAt;
+  if (seededAt !== undefined) {
+    if (seededAt <= getLatestInvalidation(key)) return;
+    const existing = store.get(key);
+    if (existing && existing.value !== undefined && existing.fetchedAt >= seededAt) {
+      return;
+    }
+  }
+  store.set(key, {
+    value,
+    fetchedAt: seededAt !== undefined ? Math.min(now, seededAt) : now,
+  });
 }
 
 export function invalidateClientCache(keyOrPrefix: string): void {
   if (typeof window === "undefined") return;
+  invalidatedAt.set(keyOrPrefix, Date.now());
   for (const key of store.keys()) {
-    if (key === keyOrPrefix || key.startsWith(`${keyOrPrefix}?`) || key.startsWith(`${keyOrPrefix}/`)) {
+    if (matchesKeyOrPrefix(key, keyOrPrefix)) {
       store.delete(key);
     }
   }
 }
 
 export function clearClientCache(): void {
+  lastClearedAt = Date.now();
   store.clear();
 }
 

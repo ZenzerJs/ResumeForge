@@ -15,15 +15,18 @@ export async function prefetchResumesAndEvidence(): Promise<SeedCacheEntry[]> {
   if (isDemoMode()) return [];
   try {
     const userId = await getServerUserId();
+    const seededAt = Date.now();
     if (!userId) {
       return [
         {
           key: RESUMES_CACHE_KEY,
           value: { success: true, data: [], guest: true, validationContext: null },
+          seededAt,
         },
         {
           key: EVIDENCE_CACHE_KEY,
           value: { success: true, data: [], guest: true },
+          seededAt,
         },
       ];
     }
@@ -48,6 +51,7 @@ export async function prefetchResumesAndEvidence(): Promise<SeedCacheEntry[]> {
       {
         key: RESUMES_CACHE_KEY,
         value: serializeForClient({ success: true, data: resumes, validationContext }),
+        seededAt,
       },
       {
         key: EVIDENCE_CACHE_KEY,
@@ -56,6 +60,7 @@ export async function prefetchResumesAndEvidence(): Promise<SeedCacheEntry[]> {
           data: ownedEvidence,
           ...(counts ? { counts } : {}),
         }),
+        seededAt,
       },
     ];
   } catch {
@@ -67,10 +72,11 @@ export async function prefetchLibraryEvidence(): Promise<SeedCacheEntry[]> {
   if (isDemoMode()) return [];
   try {
     const userId = await getServerUserId();
+    const seededAt = Date.now();
     if (!userId) {
       return [
-        { key: EVIDENCE_CACHE_KEY, value: { success: true, data: [], guest: true } },
-        { key: `${EVIDENCE_CACHE_KEY}?status=active`, value: { success: true, data: [], guest: true } },
+        { key: EVIDENCE_CACHE_KEY, value: { success: true, data: [], guest: true }, seededAt },
+        { key: `${EVIDENCE_CACHE_KEY}?status=active`, value: { success: true, data: [], guest: true }, seededAt },
       ];
     }
 
@@ -89,6 +95,7 @@ export async function prefetchLibraryEvidence(): Promise<SeedCacheEntry[]> {
           data: allItems,
           ...(counts ? { counts } : {}),
         }),
+        seededAt,
       },
       {
         key: `${EVIDENCE_CACHE_KEY}?status=active`,
@@ -97,6 +104,7 @@ export async function prefetchLibraryEvidence(): Promise<SeedCacheEntry[]> {
           data: activeItems,
           ...(counts ? { counts } : {}),
         }),
+        seededAt,
       },
     ];
   } catch {
