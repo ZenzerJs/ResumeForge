@@ -10,6 +10,12 @@ describe("Job Ingestion Deduplication & Sanitization Pipeline", () => {
     expect(cleaned).toBe("https://jobs.lever.co/certn/abc-123");
   });
 
+  it.each(["gh_jid", "ashby_jid"])("preserves %s requisitions sharing a careers page", (param) => {
+    const fingerprint = (id: string) =>
+      generateJobFingerprint("Example", "Engineer", `https://example.com/jobs?${param}=${id}&gh_src=ref`);
+    expect(fingerprint("1")).not.toEqual(fingerprint("2"));
+  });
+
   it("2. canonicalizeUrl preserves non-tracking query parameters while removing trailing slash", () => {
     const rawUrl = "https://boards.greenhouse.io/shopify/jobs/555/?content=true";
     const cleaned = canonicalizeUrl(rawUrl);

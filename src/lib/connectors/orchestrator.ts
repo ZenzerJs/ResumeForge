@@ -80,23 +80,28 @@ export async function syncSingleConnector(
   try {
     const rawListings: RawJobListing[] = await connector.fetchJobs(params);
     const now = new Date();
-    const keyedListings = rawListings.map((item) => ({
-      item,
-      fingerprint: generateJobFingerprint(item.companyName, item.title, item.applyUrl),
-    }));
-    const fingerprints = Array.from(new Set(keyedListings.map((k) => k.fingerprint)));
+    // A connector may report the same posting on multiple pages. Enrich/write once,
+    // preferring the newest valid date and preserving source order on ties.
+    const keyedListings = new Map<string, RawJobListing>();
+    for (const item of rawListings) {
+      const fingerprint = generateJobFingerprint(item.companyName, item.title, item.applyUrl);
+      const previous = keyedListings.get(fingerprint);
+      if (!previous || (item.postedAt && item.postedAt <= now &&
+          (!previous.postedAt || !(previous.postedAt <= now) || item.postedAt > previous.postedAt))) {
+        keyedListings.set(fingerprint, item);
+      }
+    }
+    const fingerprints = [...keyedListings.keys()];
     const existingRows =
       fingerprints.length > 0
         ? await prisma.ingestedJob.findMany({
             where: { fingerprint: { in: fingerprints } },
             select: {
-              id: true,
               fingerprint: true,
+              updatedAt: true,
               postedAt: true,
-              createdAt: true,
               description: true,
               location: true,
-              workplaceType: true,
               parsedRequirements: true,
             },
           })
@@ -104,98 +109,62 @@ export async function syncSingleConnector(
     const existingByFingerprint = new Map(existingRows.map((row) => [row.fingerprint, row]));
 
     const toCreate: Prisma.IngestedJobCreateManyInput[] = [];
-    const toUpdate: Array<ReturnType<typeof prisma.ingestedJob.update>> = [];
-    const queuedNewFingerprints = new Set<string>();
+    const toUpdate: Array<ReturnType<typeof prisma.ingestedJob.updateMany>> = [];
 
-    for (const { item, fingerprint } of keyedListings) {
+    for (const [fingerprint, item] of keyedListings) {
       const existing = existingByFingerprint.get(fingerprint);
       const nextWorkplaceType = mapWorkplaceTypeToPrisma(item.workplaceType);
-      const needsEnrichment =
-        !existing ||
+      const changed = !existing ||
         existing.description !== item.descriptionPlain ||
         existing.location !== item.location ||
-        existing.workplaceType !== nextWorkplaceType ||
         !ParsedIngestedRequirementsSchema.safeParse(existing.parsedRequirements).success;
-
-      const enrichment = needsEnrichment
-        ? computeIngestedJobEnrichment({
-            description: item.descriptionPlain,
-            location: item.location,
-          })
-        : null;
-
+      const previousDate = existing?.postedAt ? new Date(existing.postedAt) : null;
+      const validPrevious = previousDate && previousDate <= now ? previousDate : null;
+      const postedAt = item.postedAt && item.postedAt <= now && (!validPrevious || item.postedAt > validPrevious)
+        ? item.postedAt : validPrevious;
+      const data = {
+        title: item.title,
+        location: item.location,
+        workplaceType: nextWorkplaceType,
+        isCanadianEligible: item.isCanadianEligible,
+        description: item.descriptionPlain,
+        descriptionHtml: item.descriptionHtml,
+        applyUrl: item.applyUrl,
+        postedAt,
+        salaryMin: item.compensation?.min ?? null,
+        salaryMax: item.compensation?.max ?? null,
+        salaryCurrency: item.compensation?.currency || "CAD",
+        rawMetadata: (item.metadata || {}) as Prisma.InputJsonValue,
+        ...(changed && computeIngestedJobEnrichment({
+          description: item.descriptionPlain,
+          location: item.location,
+        })),
+      };
       if (existing) {
-        toUpdate.push(
-          prisma.ingestedJob.update({
-            where: { fingerprint },
-            data: {
-              title: item.title,
-              location: item.location,
-              workplaceType: nextWorkplaceType,
-              isCanadianEligible: item.isCanadianEligible,
-              description: item.descriptionPlain,
-              descriptionHtml: item.descriptionHtml,
-              applyUrl: item.applyUrl,
-              postedAt:
-                item.postedAt &&
-                item.postedAt <= now &&
-                (!existing.postedAt || item.postedAt.getTime() > new Date(existing.postedAt).getTime())
-                  ? item.postedAt
-                  : existing.postedAt ?? null,
-              salaryMin: item.compensation?.min,
-              salaryMax: item.compensation?.max,
-              salaryCurrency: item.compensation?.currency || "CAD",
-              rawMetadata: (item.metadata || {}) as Prisma.InputJsonValue,
-              ...(enrichment
-                ? {
-                    lat: enrichment.lat,
-                    lng: enrichment.lng,
-                    cityNorm: enrichment.cityNorm,
-                    parsedRequirements: enrichment.parsedRequirements as unknown as Prisma.InputJsonValue,
-                  }
-                : {}),
-            },
-          }),
-        );
-      } else if (!queuedNewFingerprints.has(fingerprint)) {
-        queuedNewFingerprints.add(fingerprint);
+        // The fingerprint is unique. Returning a count avoids transferring full job bodies.
+        // Skip a stale sync if a newer sync or promotion changed the row after the read.
+        toUpdate.push(prisma.ingestedJob.updateMany({
+          where: { fingerprint, updatedAt: existing.updatedAt },
+          data,
+        }));
+      } else {
         toCreate.push({
+          ...data,
           fingerprint,
           externalId: item.externalId,
           source: prismaSource,
           companyName: item.companyName,
-          title: item.title,
-          location: item.location,
-          workplaceType: nextWorkplaceType,
-          isCanadianEligible: item.isCanadianEligible,
-          description: item.descriptionPlain,
-          descriptionHtml: item.descriptionHtml,
-          applyUrl: item.applyUrl,
-          postedAt: item.postedAt && item.postedAt <= now ? item.postedAt : null,
-          salaryMin: item.compensation?.min,
-          salaryMax: item.compensation?.max,
-          salaryCurrency: item.compensation?.currency || "CAD",
-          rawMetadata: (item.metadata || {}) as Prisma.InputJsonValue,
-          lat: enrichment?.lat ?? null,
-          lng: enrichment?.lng ?? null,
-          cityNorm: enrichment?.cityNorm ?? null,
-          parsedRequirements: (enrichment ??
-            computeIngestedJobEnrichment({
-              description: item.descriptionPlain,
-              location: item.location,
-            })).parsedRequirements as unknown as Prisma.InputJsonValue,
         });
       }
     }
 
-    if (toCreate.length > 0) {
-      await prisma.ingestedJob.createMany({ data: toCreate, skipDuplicates: true });
-    }
+    const insertedCount = toCreate.length
+      ? (await prisma.ingestedJob.createMany({ data: toCreate, skipDuplicates: true })).count
+      : 0;
     const BATCH_SIZE = 50;
     for (let i = 0; i < toUpdate.length; i += BATCH_SIZE) {
       await prisma.$transaction(toUpdate.slice(i, i + BATCH_SIZE));
     }
-    const insertedCount = toCreate.length;
 
     // Record Sync Log
     await prisma.connectorSyncLog.create({
@@ -252,7 +221,7 @@ export async function syncAllConnectors(options?: {
   sources?: SourceConnector[];
 }): Promise<SyncResult[]> {
   const targetKeys = options?.sources
-    ? options.sources.filter((s) => s in CONNECTORS)
+    ? [...new Set(options.sources.filter((s) => Object.hasOwn(CONNECTORS, s)))]
     : (Object.keys(CONNECTORS) as SourceConnector[]);
 
   const tasks = targetKeys.map((key) => syncSingleConnector(CONNECTORS[key]));
@@ -283,44 +252,46 @@ export async function promoteIngestedJobToTrackedJob(
   ingestedJobId: string,
   userId?: string
 ) {
-  const ingested = await prisma.ingestedJob.findUnique({
-    where: { id: ingestedJobId },
-    include: { trackedJob: true },
-  });
+  return prisma.$transaction(async (tx) => {
+    // Serialize concurrent saves of this posting before checking the shared job link.
+    await tx.$queryRaw`SELECT id FROM "IngestedJob" WHERE id = ${ingestedJobId} FOR UPDATE`;
+    const ingested = await tx.ingestedJob.findUnique({
+      where: { id: ingestedJobId },
+      include: { trackedJob: true },
+    });
 
-  if (!ingested) {
-    throw new Error(`IngestedJob ${ingestedJobId} not found.`);
-  }
+    if (!ingested) {
+      throw new Error(`IngestedJob ${ingestedJobId} not found.`);
+    }
 
-  // Format rich notes with Location, Workplace, Apply Link, and Salary so TrackerFeed helpers parse them
-  const notesParts = [
-    `Ingested from ${ingested.source}`,
-    ingested.location ? `Location: ${ingested.location}` : null,
-    ingested.workplaceType && ingested.workplaceType !== "UNSPECIFIED"
-      ? `Workplace: ${ingested.workplaceType.toLowerCase()}`
-      : null,
-    ingested.applyUrl ? `Apply Link: ${ingested.applyUrl}` : null,
-    ingested.postedAt ? `Posted: ${new Date(ingested.postedAt).toLocaleDateString()}` : null,
-    ingested.salaryMin || ingested.salaryMax
-      ? `Salary: ${ingested.salaryCurrency || "CAD"} ${ingested.salaryMin ? `$${ingested.salaryMin.toLocaleString()}` : ""}${ingested.salaryMin && ingested.salaryMax ? " - " : ""}${ingested.salaryMax ? `$${ingested.salaryMax.toLocaleString()}` : ""}`
-      : null,
-  ].filter(Boolean);
-
-  const parsedIngested = ParsedIngestedRequirementsSchema.safeParse(ingested.parsedRequirements);
-  const extractedRequirementsJson = parsedIngested.success
-    ? serializeRequirementsWithMeta(parsedIngested.data.requirements, "ingested")
-    : !isPlaceholderDescription(ingested.description)
-      ? serializeRequirementsWithMeta(parseJobDescription(ingested.description), "auto")
-      : JSON.stringify({ requiredSkills: [], preferredSkills: [], domainTerms: [] });
-
-  // Promote to a shared catalog Job (userId: null) and upsert the caller's personal JobApplication
-  return await prisma.$transaction(async (tx) => {
+    // Promote to a shared catalog Job (userId: null) and upsert the caller's personal JobApplication
     let targetJob =
       ingested.trackedJob && ingested.trackedJob.userId === null
         ? ingested.trackedJob
         : null;
 
     if (!targetJob) {
+      // Format rich notes with Location, Workplace, Apply Link, and Salary so TrackerFeed helpers parse them
+      const notesParts = [
+        `Ingested from ${ingested.source}`,
+        ingested.location ? `Location: ${ingested.location}` : null,
+        ingested.workplaceType && ingested.workplaceType !== "UNSPECIFIED"
+          ? `Workplace: ${ingested.workplaceType.toLowerCase()}`
+          : null,
+        ingested.applyUrl ? `Apply Link: ${ingested.applyUrl}` : null,
+        ingested.postedAt ? `Posted: ${new Date(ingested.postedAt).toLocaleDateString()}` : null,
+        ingested.salaryMin || ingested.salaryMax
+          ? `Salary: ${ingested.salaryCurrency || "CAD"} ${ingested.salaryMin ? `${ingested.salaryMin.toLocaleString()}` : ""}${ingested.salaryMin && ingested.salaryMax ? " - " : ""}${ingested.salaryMax ? `${ingested.salaryMax.toLocaleString()}` : ""}`
+          : null,
+      ].filter(Boolean);
+
+      const parsedIngested = ParsedIngestedRequirementsSchema.safeParse(ingested.parsedRequirements);
+      const extractedRequirementsJson = parsedIngested.success
+        ? serializeRequirementsWithMeta(parsedIngested.data.requirements, "ingested")
+        : !isPlaceholderDescription(ingested.description)
+          ? serializeRequirementsWithMeta(parseJobDescription(ingested.description), "auto")
+          : JSON.stringify({ requiredSkills: [], preferredSkills: [], domainTerms: [] });
+
       targetJob = await tx.job.create({
         data: {
           userId: null,

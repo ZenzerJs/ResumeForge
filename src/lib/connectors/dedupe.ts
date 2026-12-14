@@ -8,9 +8,9 @@ const TRACKING_PARAMS = [
   "utm_content",
   "ref",
   "source",
-  "gh_jid",
+  "gh_src",
   "lever-source",
-  "ashby_jid",
+  "ashby_src",
   "fbclid",
   "gclid",
   "trk",
@@ -25,6 +25,12 @@ export function canonicalizeUrl(rawUrl: string): string {
     const url = new URL(rawUrl);
     for (const param of TRACKING_PARAMS) {
       url.searchParams.delete(param);
+    }
+    // Custom career pages use gh_jid and ashby_jid as the actual posting ID.
+    // Neither identifies a Lever job, whose ID is already in the path.
+    if (url.hostname === "jobs.lever.co") {
+      url.searchParams.delete("gh_jid");
+      url.searchParams.delete("ashby_jid");
     }
     const cleanSearch = url.searchParams.toString();
     const query = cleanSearch ? `?${cleanSearch}` : "";
