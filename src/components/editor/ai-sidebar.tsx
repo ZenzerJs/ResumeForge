@@ -118,7 +118,7 @@ const SEVERITY_COLORS = {
   MINOR: "text-text-secondary bg-elevated/60 border-hairline",
 };
 
-export function AiSidebar({
+export const AiSidebar = React.memo(function AiSidebar({
   source,
   isPublicDemo,
   onApplyToBuffer,
@@ -1347,4 +1347,4 @@ export function AiSidebar({
       )}
     </div>
   );
-}
+});

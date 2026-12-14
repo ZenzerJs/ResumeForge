@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useDeferredValue } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -65,6 +65,7 @@ import {
 } from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
 import { resolveDefaultEditorMode, createBlankResumeTypst } from "@/lib/editor/mode-utils";
+import { isResumeLayoutV2Enabled } from "@/lib/typst/resume-document";
 import {
   buildLibraryHref,
   normalizeEditorModeParam,
@@ -662,16 +663,25 @@ export function EditorWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoadingDocument]);
 
+  const baselineSourceRef = useRef<string>(baselineSource);
+  baselineSourceRef.current = baselineSource;
+
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (source !== baselineSource) {
+      if (sourceRef.current !== baselineSourceRef.current) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [source, baselineSource]);
+  }, []);
+
+  useEffect(() => {
+    void import("@/lib/typst/compiler").then(({ warmupTypstCompiler }) => {
+      warmupTypstCompiler();
+    });
+  }, []);
 
   useEffect(() => {
     void loadCanonicalDocument();
@@ -732,8 +742,17 @@ export function EditorWorkspace() {
     };
   }, []);
 
+  const hasCompiledInitialRef = useRef(false);
+
   const runCompile = useCallback(async (codeToCompile: string) => {
     if (!codeToCompile || codeToCompile.trim().length === 0) return;
+    if (isResumeLayoutV2Enabled() && codeToCompile.includes("// ResumeForge layout v2")) {
+      compileGeneration.current += 1;
+      setIsCompiling(false);
+      setSvg(null);
+      setError(null);
+      return;
+    }
     const generation = ++compileGeneration.current;
     setIsCompiling(true);
 
@@ -758,9 +777,19 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     if (!source) return;
+    if (isResumeLayoutV2Enabled() && source.includes("// ResumeForge layout v2")) {
+      compileGeneration.current += 1;
+      hasCompiledInitialRef.current = true;
+      setIsCompiling(false);
+      setSvg(null);
+      setError(null);
+      return;
+    }
+    const delayMs = hasCompiledInitialRef.current ? COMPILE_DEBOUNCE_MS : 0;
     const timer = window.setTimeout(() => {
+      hasCompiledInitialRef.current = true;
       void runCompile(source);
-    }, COMPILE_DEBOUNCE_MS);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [source, runCompile]);
 
@@ -768,10 +797,8 @@ export function EditorWorkspace() {
   const isSavingShortcutRef = useRef<boolean>(false);
   const shortcutToastTimerRef = useRef<number | null>(null);
   const sourceRef = useRef<string>(source);
-
-  useEffect(() => {
-    sourceRef.current = source;
-  }, [source]);
+  sourceRef.current = source;
+  const deferredSource = useDeferredValue(source);
 
   const handleShortcutSave = useCallback(async () => {
     const currentSource = sourceRef.current;
@@ -944,9 +971,27 @@ export function EditorWorkspace() {
 
   const [pendingResetTemplate, setPendingResetTemplate] = useState<boolean>(false);
 
-  const handleResetTemplate = () => {
+  const handleResetTemplate = useCallback(() => {
     setPendingResetTemplate(true);
-  };
+  }, []);
+
+  const handleCloseAiSheet = useCallback(() => {
+    setIsAiSheetOpen(false);
+  }, []);
+
+  const handleDismissRepair = useCallback(() => {
+    setRepairContext(null);
+  }, []);
+
+  const handleApplyLayout = useCallback(
+    (nextSource: string, expectedBaseSource?: string) => {
+      if (expectedBaseSource !== undefined && sourceRef.current !== expectedBaseSource) {
+        return;
+      }
+      handleSourceChange(nextSource);
+    },
+    [handleSourceChange],
+  );
 
   const performResetTemplate = async () => {
     setPendingResetTemplate(false);
@@ -1925,7 +1970,8 @@ export function EditorWorkspace() {
           <PreviewPanel
             svg={svg}
             error={error}
-            source={source}
+            source={deferredSource}
+            liveSourceRef={sourceRef}
             isCompiling={isCompiling}
             masterFacts={masterFacts}
             extractedRequirements={activeJobContext?.extractedRequirements}
@@ -1934,9 +1980,9 @@ export function EditorWorkspace() {
               docMetadata.type === "MASTER_RESUME" ||
               (docMetadata.type === "LOCAL_FALLBACK" &&
                 !hasAiPatchedBuffer &&
-                !isDocumentPatched(source))
+                !isDocumentPatched(deferredSource))
             }
-            onApplyLayout={handleSourceChange}
+            onApplyLayout={handleApplyLayout}
             onResetTemplate={handleResetTemplate}
             onTriggerRepair={handleTriggerRepair}
           />,
@@ -1945,7 +1991,7 @@ export function EditorWorkspace() {
       {hosts &&
         createPortal(
           <AiSidebar
-            source={source}
+            source={deferredSource}
             isPublicDemo={isDemoMode}
             onApplyToBuffer={handleApplyRepair}
             isCollapsed={isXlDesktop ? (isAiPoppedOut ? false : isAiCollapsed) : false}
@@ -1956,11 +2002,11 @@ export function EditorWorkspace() {
               isXlDesktop && !isAiPoppedOut
                 ? toggleAiSidebarCollapse
                 : isDesktop && !isXlDesktop
-                  ? () => setIsAiSheetOpen(false)
+                  ? handleCloseAiSheet
                   : undefined
             }
             repairContext={repairContext}
-            onDismissRepair={() => setRepairContext(null)}
+            onDismissRepair={handleDismissRepair}
             onModeChange={setAiMode}
             onRequestExpand={handleExpandAiPanel}
           />,
