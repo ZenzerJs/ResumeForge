@@ -9,16 +9,16 @@ import { getSessionCookieName, readSessionToken } from "@/lib/security/session";
 export const dynamic = "force-dynamic";
 
 const HERO_PRELOAD_IMAGES = [
-  "/landing/hero-1.avif",
-  "/landing/hero-2.avif",
-  "/landing/hero-3.avif",
-  "/landing/hero-4.avif",
-  "/landing/hero-5.avif",
+  ".webp",
+  ".webp",
+  ".webp",
+  ".webp",
+  ".webp",
 ] as const;
 
 export default async function Home() {
   for (const href of HERO_PRELOAD_IMAGES) {
-    preload(href, { as: "image", type: "image/avif", fetchPriority: "high" });
+    preload(href, { as: "image", type: "image/webp", fetchPriority: "high" });
   }
   const token = (await cookies()).get(getSessionCookieName())?.value;
   const session = await sessionIsCurrent(await readSessionToken(token));
