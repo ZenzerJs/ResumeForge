@@ -96,8 +96,8 @@ export async function GET(req: NextRequest) {
 
     if (search) {
       const ftsIds = await findFtsMatchingIngestedJobIds(search, {
-        source: validSource,
-        workplaceType: validWorkplaceType,
+        source: source && source !== "ALL" ? source : undefined,
+        workplaceType: workplace && workplace in WorkplaceType ? workplace : undefined,
       });
       const searchOr: Prisma.IngestedJobWhereInput[] = [
         { companyName: { contains: search, mode: "insensitive" } },

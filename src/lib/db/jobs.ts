@@ -411,7 +411,7 @@ export async function getJobsList(query: JobListQuery = {}) {
   const trimmedLoc = query.location?.trim();
 
   const qFtsIds = trimmedQ
-    ? await findFtsMatchingJobIds(trimmedQ, { userId: query.userId })
+    ? await findFtsMatchingJobIds(trimmedQ, { userId: query.userId ?? undefined })
     : null;
 
   if (trimmedQ) {
@@ -545,7 +545,6 @@ export async function getJobsList(query: JobListQuery = {}) {
       notes: true,
       isPlaceholder: true,
       createdAt: true,
-      updatedAt: true,
       extractedRequirements: true,
       applications: {
         where: query.userId ? { userId: query.userId } : { id: "__none__" },
