@@ -1083,3 +1083,191 @@ Limits are local to one browser workspace and depend on storage and Web Locks. C
 - tests/ai-usage.test.ts
 - tests/byok-vault.test.ts
 - tests/tailor-task-sequence.test.ts
+
+## RF-32 · Personal writing preferences · 2026-12-13
+
+Added validated writing preferences (`spelling`: `us` | `uk` | `ca`, `bulletLength`: `concise` | `balanced` | `detailed`, `tone`: `direct` | `formal` | `conversational`) with independent enum fallback, scoped workspace defaults via `workspaceStorage`, and per-document overrides (`variant:<id>`, `resume:<id>`, `job:<id>`). Settings shows a live synthetic example preview before saving, and Tailor/Editor surfaces expose a compact Writing style override control without touching master resumes, saved cover letters, quoted evidence, product/technology names, quantities, or citation IDs.
+
+Patch and cover-letter prompts append the resolved writing preferences instruction block, `selectPatchData` and `patchReviewSections` surface a `Writing preferences` section in RF-31 review dialogs when provided, and `/api/ai/generate-patches` includes `writingPreferencesVersion` (`wp:v1:...`) in `shareAiResponse` request identities so changing preferences invalidates prior in-flight/reusable matches. The no-key `buildCoverLetterTemplate` continues using verified summaries verbatim.
+
+Local verification passed `npm run lint` (after fixing an `ai-sidebar.tsx` `useCallback` dependency warning), `npm run typecheck`, `npm run test` (1,332 tests across 176 files), and `npm run build` (64 routes). During initial verification, `tests/patch-request-review.test.ts` failed because `selectPatchData` emitted the new review section even when `writingPreferences` was omitted and `buildWritingPreferencesInstruction` did not echo the exact summary string; fixed both and re-verified. Playwright ran via a dedicated subagent: default `globalSetup` failed because local PostgreSQL on port 5432 was unreachable, so an isolated scratch config without `globalSetup`/`storageState` ran `e2e/writing-preferences.spec.ts`, `e2e/ai-usage.spec.ts`, `e2e/ai-efficiency.spec.ts`, and `e2e/ai-privacy.spec.ts` (15 passed, 0 failed, 0 skipped after fixing sidebar-expand timing in `e2e/writing-preferences.spec.ts`).
+
+Preferences are browser-workspace scoped via `workspaceStorage` (no database migration or live provider calls). Next handoff item is RF-34 (compare alternate rewrites).
+
+### RF-32 changed and created files
+
+- src/lib/ai/writing-preferences.ts
+- src/lib/ai/types.ts
+- src/lib/ai/prompt-template.ts
+- src/lib/ai/cover-letter-schema.ts
+- src/lib/ai/cover-letter-prompt.ts
+- src/lib/ai/gateway.ts
+- src/app/api/ai/generate-patches/route.ts
+- src/app/api/demo/generate-patches/route.ts
+- src/app/api/ai/generate-cover-letter/route.ts
+- src/app/api/cover-letters/generate/route.ts
+- src/app/api/demo/generate-cover-letter/route.ts
+- src/components/settings/writing-preferences-settings.tsx
+- src/components/settings/settings-workspace.tsx
+- src/components/ai/writing-preferences-override.tsx
+- src/components/tailor/tailor-workspace.tsx
+- src/components/tailor/cover-letter-panel.tsx
+- src/components/editor/editor-workspace.tsx
+- src/components/editor/ai-sidebar.tsx
+- tests/writing-preferences.test.ts
+- e2e/writing-preferences.spec.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md
+
+## RF-34 · Compare alternate rewrites · 2026-12-13
+
+Added optional single-bullet alternate rewrites on `PatchProposal` (`alternateOf?: string`) with server-side mutual exclusion in `applyPatchProposals` and `applyProposalBatch` (`Only one rewrite per bullet can be applied.`) plus `appendAlternateProposalToBatch` inside a `Serializable` transaction validating batch revision tokens, master/job/evidence fingerprints, and evidence citations/claims identically to primary patches.
+
+`POST /api/ai/generate-alternate-patch` generates one alternate rewrite on explicit request only, deduplicates concurrent double-clicks via `shareAiResponse` (`generate-alternate-patch:v1`), rejects stale master edits (`409 stale_resume_or_job`), and blocks invalid citations (`422 evidence_unavailable`). In `PatchDiffReview` and `TailorWorkspace`, each `MODIFY_BULLET`/`TWEAK_SUMMARY` card offers an explicit `Compare alternate` button with a cost hint, displays Option A vs Option B side-by-side (wording, character length, sources, rationale) with mutual exclusion and `Reject both`, preserves previously accepted decisions on other bullets, and aborts in-flight alternate requests if inputs change.
+
+Local verification passed `npm run lint`, `npm run typecheck`, `npm run test` (1,335 tests across 177 files), and `npm run build` (65 routes). Playwright ran via a dedicated subagent using the isolated scratch config (because local PostgreSQL on port 5432 was offline for `globalSetup`): `e2e/alternate-rewrites.spec.ts` (1), `e2e/writing-preferences.spec.ts` (3), `e2e/ai-usage.spec.ts` (2), `e2e/ai-efficiency.spec.ts` (3), and `e2e/ai-privacy.spec.ts` (7) passed **16 of 16** (after fixing `verifiedProviders`, `ResumeFacts` shape, and `Set` ordering in `e2e/alternate-rewrites.spec.ts`).
+
+Alternate requests are enabled for signed-in batches in Tailor (not demo-local). Next handoff item is RF-07 (job intelligence).
+
+### RF-34 changed and created files
+
+- src/lib/ai/patch-schema.ts
+- src/lib/ai/patch-application.ts
+- src/lib/ai/patch-batches.ts
+- src/lib/ai/share-ai-response.ts
+- src/lib/ai/types.ts
+- src/lib/ai/prompt-template.ts
+- src/lib/ai/gateway.ts
+- src/app/api/ai/generate-alternate-patch/route.ts
+- src/components/tailor/patch-diff-review.tsx
+- src/components/tailor/tailor-workspace.tsx
+- tests/alternate-rewrites.test.ts
+- e2e/alternate-rewrites.spec.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md
+
+## RF-07 · Tracker job intelligence · 13 December 2026
+
+Commit 1fde393 completes the inherited local changes. Tracker separates constraints and preferences, cites posting excerpts and links missing skills to a practice prompt. Corrections use the current workspace. Tracker has no authoritative source-check time, so it shows “Not checked yet”. A saved application edit is not a check. Aged listings stay accessible and only confirmed closure marks a role closed.
+
+Lint, typecheck, 1,339 tests across 178 files and build passed. RF-07 passed production Chromium before and after edits. Final 28/28 related browser checks passed in regular and demo modes. The revised isolation fixture binds two owners against the same storage. No live provider calls. Devin declined access to the untrusted worktree. Its read-only assignments ran from the trusted checkout. Next, combine separately tested evidence reuse and job comparison locally.
+
+Files
+- src/lib/jobs/job-intelligence.ts
+- src/components/tracker/job-detail-pane.tsx
+- src/components/practice/practice-workspace.tsx
+- tests/job-intelligence.test.ts
+- e2e/job-intelligence.spec.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md
+
+## RF-18 & RF-22 · Evidence reuse insights and Discover job comparison · 13 December 2026
+
+Combined `codex/rf18-evidence-reuse` (`9742060`) and `codex/rf22-job-comparison` (`40539a8`) via `codex/rf07-18-22-verification` (`d022170`). RF-18 adds `/api/evidence/usage` (`getEvidenceUsage`) separating accepted variant citations from open pending suggestions with strict owner/job isolation and archive provenance retention. RF-22 adds `job-comparison.ts` and `JobComparison` in Discover comparing up to 4 unique requisitions while preserving original pay currency/period and rechecking listing availability via `GET /api/connectors/jobs?id=...`.
+
+## RF-19, RF-37 & RF-20 · Posting changes, skill gap roadmap & practice progression · 13 December 2026
+
+Merged `codex/rf19-posting-changes` (`f0826cc`), `codex/rf37-skill-gap-roadmap` (`3d872dd`), and `codex/rf20-practice-progression` (`041e058`) into `codex/rf19-20-37-verification`:
+
+- **RF-19:** Semantic posting comparison ignoring markup/whitespace/tracking URLs, non-mutating `/api/jobs/[id]/posting-changes` route (rate-limited in `middleware.ts`, using `safeFetch`/Tier 2), explicit-closure-only availability, and `Keep saved` / `Review changes` / `Update working copy` UI in `job-detail-pane.tsx`.
+- **RF-37:** Distinct eligible posting aggregation with dictionary synonym normalization, exact exclusion counts, verified-only coverage (`Covered`, `Planned — unverified`, `Learning need`), role/time filters, contributing-job drilldown, and `/practice?skill=...` links in `LibraryWorkspace` / `PracticeWorkspace`.
+- **RF-20:** Owner-scoped (`workspaceStorage`) attempt records (`independent`, `with_hints`, `retry`), confidence, review scheduling with injectable clock, per-problem/language drafts & opt-in pausable timers, target role links without inflating global solved counts, and non-destructive code resets in `DsaWorkspace` / `InterviewHub` / `PracticeWorkspace`.
+
+Combined verification on `codex/rf19-20-37-verification` passed `npm run lint` (0 warnings), `npm run typecheck`, focused Vitest (7 files, 36 tests: `job-intelligence`, `evidence-usage`, `job-comparison`, `posting-changes`, `skill-gap-roadmap`, `practice-progression`, `design-tokens`), and `npm run build` (66 routes). Individual feature branches passed their full Vitest suites and Chromium Playwright checks prior to merge. Next: orchestrate RF-08, RF-38, and RF-16.
+
+## RF-08, RF-16 & RF-38 · Application event history, portable workspace backup & claim-grounded interview questions · 13 December 2026
+
+Merged `codex/rf08-application-events` (`1924f82`), `codex/rf16-workspace-backup` (`6769382`), and `codex/rf38-claim-questions` (`d567d95`) into `codex/rf08-16-38-verification`:
+
+- **RF-08 (`1924f82`):** Added strictly additive `ApplicationEvent` schema columns/indexes (`prisma/migrations/20261213120000_application_event_history/migration.sql`), transactional `GET`/`POST /api/jobs/[id]/events`, idempotent saved-to-applied transitions scoped per application, export-only PDF/DOCX/ZIP recording separated from explicit `Confirm submission as applied`, correction provenance & deterministic ordering (`occurredAt`, `recordedAt`, `id`), `ApplicationTimeline` in `JobDetailPane`/`ApplySheet`/`OutcomesPanel`, and `workspaceStorage`-scoped guest/demo event history. Local PostgreSQL was offline, so the additive migration remains unapplied locally and repository `globalSetup` DB tests require a running PostgreSQL instance.
+- **RF-16 (`6769382`):** Added versioned portable workspace backup export/import (`src/lib/backup/workspace-backup.ts`) and Settings UI (`src/components/settings/workspace-backup-settings.tsx` in `SettingsWorkspace`) excluding all provider/API keys, tokens, and session markers, validating schema/citations/attachment limits/archive paths before any write, defaulting master conflicts to a separate draft, and rolling back staged writes cleanly on simulated quota errors.
+- **RF-38 (`d567d95`, E2E updated in `8cec1f5`):** Added deterministic local claim-based interview prep (`src/lib/practice/claim-questions.ts`, `ClaimQuestionsPanel` in `PracticeWorkspace`) preferring saved submitted revisions over edited master drafts, opening original supporting evidence excerpts without invoking `/api/ai/*`, and persisting private notes in `workspaceStorage`. During combined verification, `e2e/claim-questions.spec.ts` initially failed in the authless environment because it directly imported `PrismaClient` (requiring `DATABASE_URL`/live PostgreSQL); converted `e2e/claim-questions.spec.ts` to mocked `/api/**` routes matching `e2e/application-events.spec.ts` and `e2e/workspace-backup.spec.ts`.
+
+Combined verification on `codex/rf08-16-38-verification` passed `npm.cmd run lint` (0 warnings), `npm.cmd run typecheck`, `npm.cmd run test` (186 files, 1,388 tests including `application-events.test.ts`, `workspace-backup.test.ts`, `claim-questions.test.ts`, and `design-tokens.test.ts`), `npm.cmd run build` (66/66 static pages), and isolated Chromium Playwright verification (`e2e/application-events.spec.ts`, `e2e/workspace-backup.spec.ts`, `e2e/claim-questions.spec.ts`: 5/5 passed). All 36 unblocked audit items are now implemented and verified; only the 4 policy-gated items (`RF-10`, `RF-13`, `RF-15`, `RF-39`) plus checkbox reconciliation of earlier items remain.
+
+## RF-10, RF-13, RF-15 & RF-39 · Guest migration, password recovery, archive & undo, and outcome insights · 13 December 2026
+
+Recorded approved policies (`d5b4395`) and merged `codex/rf10-guest-migration` (`f3db9ea`), `codex/rf13-password-recovery` (`a04c4c9`), `codex/rf15-archive-undo` (`c0053a5`), and `codex/rf39-outcome-insights` (`dffa12c`) into `codex/rf10-13-15-39-verification`:
+
+- **RF-10 (`f3db9ea`, E2E updated in `4cd683e`):** Full guest inventory and conflict preview (`src/lib/guest-migration-inventory.ts`), jobs-only migration prompting, default draft preservation requiring explicit master replacement confirmation (`guest-migration-modal.tsx`), scoped ID remapping, batched idempotent retry client (`guest-migration-client.ts`), account-switch rejection, concurrent requisition deduplication (`api/auth/migrate-guest-drafts/route.ts`), and correction-aware event migration.
+- **RF-13 (`a04c4c9`, UI fixes in `4cd683e`):** Password recovery against legacy `User.passwordHash` preserving `Account_identity_only` CHECK and `prisma/schema.prisma` unchanged (`src/lib/auth/password-recovery.ts`), expiring hashed single-use `Verification` tokens with supersession and session revocation, loopback/non-prod `local-mail-sink.ts` + `/api/auth/local-mailbox`, keyboard-accessible `LoginForm` recovery + `/reset-password` (`ResetPasswordForm`).
+- **RF-15 (`c0053a5`, E2E updated in `4cd683e`):** Replaced destructive Delete row actions with reversible Archive/Restore (`job-list-row.tsx`, `use-archive-undo.tsx`), persistent `/tracker/archived` route and sub-nav tab, shared-catalog user isolation and viewer-scoped authenticated undo (`api/jobs/bulk-archive/route.ts`, `bulk-archive.ts`), and failed-write row/focus restoration + live-region alerts.
+- **RF-39 (`dffa12c`, E2E updated in `4cd683e`):** Submission-date cohort aggregation (`src/lib/applications/outcome-insights.ts`, `src/lib/db/stats.ts`, `api/stats/outcomes/route.ts`, `outcomes-panel.tsx`), explicit employer `response`/`rejected` normalization excluding exports/drafts/synthetic/other-user rows, exact `n/N` denominators, inspectable contributing rows + active date window, and `< 10` sample comparison suppression without causal claims.
+
+During Chromium verification (`4cd683e`), caught and fixed two real RF-13 issues (`ResetPasswordForm` wiping `successMessage` when stripping `?token=` via `history.replaceState` triggered Next.js 15 `useSearchParams()`, and `LoginForm` checking `!navigator.onLine` only inside `catch`) plus three E2E mock/storage issues (`rf15_e2e_seeded` guard on reload, `rf:v2:guest:` prefix in `guest-migration.spec.ts`, and complete `SessionUser` mock in `outcome-insights.spec.ts`). Final verification on `codex/rf10-13-15-39-verification` passed `npm.cmd run lint` (0 warnings), `npm.cmd run typecheck`, `npm.cmd run check:env` (42 env names), `npm.cmd run test` (189 files / 1,420 tests), `npm.cmd run build` (70/70 static pages), and isolated Chromium Playwright (`11/11` passed across `guest-migration.spec.ts`, `password-recovery.spec.ts`, `archive-undo.spec.ts`, `outcome-insights.spec.ts`). **All 40 audit items in `docs/plans/resumeforge-audit-handoff.md` are now implemented and verified.**
+
+## Final audit handoff reconciliation · 13 December 2026
+
+Reconciled all remaining verified automated checks across `RF-01..05, 09, 11, 12, 14, 17, 21, 23..31, 40` in `docs/plans/resumeforge-audit-handoff.md` against prior `docs/implementation-log.md` verification entries, leaving **120 checked (`[x]`)** and **5 unchecked (`[ ]`)**:
+
+- `RF-04-2 · I`: deferred because `Job` / `JobApplication` lacks a due/follow-up date field.
+- `RF-21-3 · M`, `RF-26-3 · M`, `RF-28-3 · M`, `RF-40-4 · M`: manual assistive-technology, native print preview, physical mobile keyboard, and manual archive inspection checks not performed by automated suites.
+
+Policy item `#40` (`User-controlled local export only until retention is agreed`) remains `Open` in `Decisions awaiting approval`, and the strictly additive RF-08 migration (`prisma/migrations/20261213120000_application_event_history/migration.sql`) remains unapplied locally until PostgreSQL (`localhost:5432`) is running.
+
+## RF-38 and RF-40 · Submission provenance · 13 December 2026
+
+Branch codex/submission-provenance from 712e461. Commit 06f92c7 captures the locked, verified title and excerpt at patch acceptance. Submitted Practice uses only saved excerpts. Drafts retain current evidence lookup. No speculative historical backfill. Apply the additive citation migration before running this version against an existing database. No existing database was migrated here.
+
+Commit 9570667 requires a successfully recorded export before confirming submission. Changed document inputs or variant selection invalidate pending and completed exports. The browser test simulates a committed submission with a dropped response and checks the exact replay and downloaded SHA-256. This leaves durable archive retention under the existing RF-40 decision.
+
+Passed lint, typecheck, environment parity, Prisma validation, 1,421 Vitest tests across 189 files, production build (70 static pages), 12 isolated PostgreSQL tests and 12 mocked Chromium cases across six specs. Repeated lint and typecheck after final edits. A standalone migration probe initially reused a cached SELECT * plan across ALTER TABLE. Explicit post-migration columns fixed the probe. The disposable database preserved legacy rows, checks and foreign keys. Standalone Prisma validation initially lacked DATABASE_URL and passed with a process-only unreachable loopback URL. No external providers or deployment. Next, address RF-04-2 and remaining manual checks separately.
+
+Files
+- prisma/schema.prisma
+- prisma/migrations/20261213210000_citation_source_excerpt/migration.sql
+- src/lib/ai/patch-batches.ts
+- src/lib/practice/claim-questions.ts
+- src/components/practice/claim-questions-panel.tsx
+- tests/claim-questions.test.ts
+- tests/integration/postgres-contract.test.ts
+- e2e/claim-questions.spec.ts
+- src/components/tracker/apply-sheet.tsx
+- e2e/application-events.spec.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md
+
+## RF-04-2 · Application dates · 2026-12-13 · a7ef5ad
+
+Home and Tracker use the earliest applicable date per active row. Deadlines count while Saved. Follow-ups count until Archived or Rejected. No date means no applicable date. Home hides the schedule when there are no active dates. Date edits stay in the guest workspace or the viewer's own JobApplication and create no timeline events. Apply the additive 20261213220000_application_dates migration before running against an existing database. No persistent database was changed.
+
+Local working tree verification including the concurrent Word fix passed lint, typecheck, 1,430 tests in 190 files, production build and 13 isolated PostgreSQL tests. A separate SQL probe preserved an existing applied row with both new values null. Three Chromium date cases passed in Los Angeles time across March 8–9 after the spring clock change, including filter totals, guest reload and clearing dates without losing notes. Account tests exercised API and PostgreSQL. Browser fixtures were guest-only. Two parallel workers exhausted their credits during the work. Remaining checks were completed locally. Next, finish the archive check.
+
+Files
+- prisma/schema.prisma
+- src/app/api/jobs/[id]/route.ts
+- src/app/api/jobs/route.ts
+- src/components/landing/home-landing.tsx
+- src/components/tracker/job-detail-pane.tsx
+- src/components/tracker/job-types.ts
+- src/components/tracker/tracker-feed.tsx
+- src/lib/db/applications.ts
+- src/lib/db/jobs.ts
+- tests/integration/postgres-contract.test.ts
+- tests/jobs-api.test.ts
+- e2e/application-dates.spec.ts
+- prisma/migrations/20261213220000_application_dates/migration.sql
+- src/components/landing/application-schedule.tsx
+- src/components/tracker/application-dates-editor.tsx
+- src/components/tracker/use-local-day.ts
+- src/lib/jobs/application-dates.ts
+- tests/application-dates.test.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md
+
+## RF-40-4 · Archive inspection and Word export · 2026-12-13 · d13b4ce
+
+The first downloaded ZIP exposed a literal Typst pagebreak directive in Word. The fallback DOCX parser now separates paragraphs there and lets Word paginate. The source .typ remains intact. The rebuilt Example Studio Backend Engineer ZIP for Alex Rivera had eight payloads and a manifest. Verified exact names, role, prepared state, byte lengths and SHA-256 hashes. No seeded unrelated evidence or credential markers appeared, including in extracted PDF text and DOCX XML. ZIP SHA-256 was 9db9ca3989848dd3c649dbad33c5a5e76bbcadc1607bf5a58597837592408286. Read the inclusion toggle and session-only retention copy. The previous ZIP is held until closing the sheet or switching jobs. Durable retention remains out of scope.
+
+Passed 21 focused tests and the shared final verification including lint, typecheck, 1,430 Vitest tests, production build, 13 PostgreSQL tests and four production Chromium cases including the regenerated ZIP. Five earlier Chromium probes covered the archive and accessibility checks. Devin SWE-2.1 High could not obtain interactive tool confirmation. A supplied-diff retry also stalled. Both sessions were stopped without a review result. Local inspection and tests supplied the evidence. No deployment.
+
+Remaining manual work
+- RF-21-3. Grayscale render preserved headings and bullets. PDF text extraction gave name, experience, bullets, dates, skills. Confirm actual spoken order and native grayscale print preview.
+- RF-26-3. Reduced-motion Chromium at 320×568 and 320×300 showed exit and errors with stable 13px code text. Next verify overlap on a phone with the software keyboard open.
+- RF-28-3. Keyboard focus restoration and accessibility tree labels passed. Confirm reading and dismissal using a real screen reader.
+
+Files
+- src/lib/export/docx.ts
+- tests/docx-export.test.ts
+- docs/plans/resumeforge-audit-handoff.md
+- docs/implementation-log.md

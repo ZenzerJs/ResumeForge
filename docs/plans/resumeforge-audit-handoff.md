@@ -24,13 +24,13 @@ These are proposals. Record the chosen policy, approver and date here when resol
 | Item | Decision | Proposed default until decided | Decision owner | Status |
 | --- | --- | --- | --- | --- |
 | #1 | Missing component display and threshold semantics | Show Unscored for unavailable fit and unavailable components as N/A. Preserve either-score threshold for eligible rows. | Product owner | Approved 2026-12-12 |
-| #10 | Conflict handling for an existing master | Import as a separate draft. Require explicit confirmation for each replacement. | Product owner and affected account holder | Open |
-| #13 | Mail service, eligibility, expiry and session revocation | Local mail sink only. No external delivery. | Product owner and auth maintainer | Open |
-| #13 | Password store for recovery: legacy `User.passwordHash` or Better Auth email/password, which conflicts with the `Account_identity_only` CHECK | Recover against legacy `User.passwordHash`. Keep the CHECK unchanged. | Product owner and security reviewer | Open |
-| #15 | Archive retention, undo period and permanent deletion | Reversible archive only. No purge job. | Product owner | Open |
+| #10 | Conflict handling for an existing master | Import as a separate draft. Require explicit confirmation for each replacement. | Product owner and affected account holder | Approved 2026-12-13 |
+| #13 | Mail service, eligibility, expiry and session revocation | Local mail sink only. No external delivery. Expiring single-use tokens and session revocation. | Product owner and auth maintainer | Approved 2026-12-13 |
+| #13 | Password store for recovery: legacy `User.passwordHash` or Better Auth email/password, which conflicts with the `Account_identity_only` CHECK | Recover against legacy `User.passwordHash`. Keep the CHECK unchanged. | Product owner and security reviewer | Approved 2026-12-13 |
+| #15 | Archive retention, undo period and permanent deletion | Reversible archive only. Archived view and keyboard-accessible undo. No purge job. | Product owner | Approved 2026-12-13 |
 | #40 | Exact file retention, storage quota and deletion | User-controlled local export only until retention is agreed. | Product owner | Open |
 | #35 | Pricing and timeout policy | Use provider-published rates with visible last-checked dates. Show Unknown for missing rates. Reserve before dispatch and count timeouts. | Product owner | Approved 2026-12-13 |
-| #39 | Minimum cohort size and comparison rules | Show counts and denominators. Withhold trend claims. | Product owner | Open |
+| #39 | Minimum cohort size and comparison rules | Cohort by submission date; response = interview/offer/rejected/employer-response (excluding exports); show counts and denominators; minimum sample = 10 before trend claims. | Product owner | Approved 2026-12-13 |
 
 ## Sizing and rollback by item
 
@@ -203,10 +203,10 @@ Separate score eligibility from arithmetic. Model missing evidence, missing requ
 
 **Acceptance tests**
 
-- [ ] **RF-01-1 · U** Score J0 and J1 with no verified evidence. Both lack a personal score. The compatibility fallback never reaches a fit badge. Existing core-stack arithmetic remains unchanged.
-- [ ] **RF-01-2 · I** At threshold 70, test (compatibility, final) pairs (70,69), (69,70), (70,70) and (69,69). For eligible rows under the current either-score rule, include the first three only. Repeat with missing requirements and missing evidence independently. Exclude every ineligible row even at (100,100). Verify totals, page boundaries and ordering across two pages. With filter off, unknown jobs remain browsable.
-- [ ] **RF-01-3 · B** Open Discover as G. Explain unavailable scoring and offer Add evidence. Add verified evidence and reload. J1 shows the matching skill and missing requirements. J0 offers review.
-- [ ] **RF-01-4 · U** Preferred-only with one of two matches gives 50 overall and no displayed required score despite the internal 80. Required-only with one of two matches gives 50 overall and no displayed preferred score despite the internal 70. Both empty gives Unscored despite 75. Keep a valid zero visible. A failed extraction offers retry.
+- [x] **RF-01-1 · U** Score J0 and J1 with no verified evidence. Both lack a personal score. The compatibility fallback never reaches a fit badge. Existing core-stack arithmetic remains unchanged.
+- [x] **RF-01-2 · I** At threshold 70, test (compatibility, final) pairs (70,69), (69,70), (70,70) and (69,69). For eligible rows under the current either-score rule, include the first three only. Repeat with missing requirements and missing evidence independently. Exclude every ineligible row even at (100,100). Verify totals, page boundaries and ordering across two pages. With filter off, unknown jobs remain browsable.
+- [x] **RF-01-3 · B** Open Discover as G. Explain unavailable scoring and offer Add evidence. Add verified evidence and reload. J1 shows the matching skill and missing requirements. J0 offers review.
+- [x] **RF-01-4 · U** Preferred-only with one of two matches gives 50 overall and no displayed required score despite the internal 80. Required-only with one of two matches gives 50 overall and no displayed preferred score despite the internal 70. Both empty gives Unscored despite 75. Keep a valid zero visible. A failed extraction offers retry.
 
 <a id="item-2"></a>
 
@@ -227,9 +227,9 @@ Keep search, sort and a Filters button visible. Move secondary controls into an 
 
 **Acceptance tests**
 
-- [ ] **RF-02-1 · B** At 390 × 844 with default text, target a visible first title and employer within the first 500 px. At 320 px and 200% zoom, no clipped controls or horizontal page scroll.
-- [ ] **RF-02-2 · B** Change city, radius and salary. Cancel restores the old query. Apply sends one list request and resets to page one.
-- [ ] **RF-02-3 · B** Open by keyboard. Focus enters the sheet, Escape restores the trigger and removing a chip announces the updated count.
+- [x] **RF-02-1 · B** At 390 × 844 with default text, target a visible first title and employer within the first 500 px. At 320 px and 200% zoom, no clipped controls or horizontal page scroll.
+- [x] **RF-02-2 · B** Change city, radius and salary. Cancel restores the old query. Apply sends one list request and resets to page one.
+- [x] **RF-02-3 · B** Open by keyboard. Focus enters the sheet, Escape restores the trigger and removing a chip announces the updated count.
 
 <a id="item-3"></a>
 
@@ -251,9 +251,9 @@ Choose one next action from the selected goal. Allow local extraction and saving
 
 **Acceptance tests**
 
-- [ ] **RF-03-1 · B** G pastes J1, extracts requirements and saves with no AI configuration. Reload restores the same role and text without inserting demo evidence.
-- [ ] **RF-03-2 · B** A opens a saved job, follows Add evidence and returns. The selected job and tab survive. Unsaved typing is preserved or explicitly protected.
-- [ ] **RF-03-3 · B** Request AI edits with missing prerequisites. Name the first missing requirement and show a usable alternative. Completed steps remain accessible.
+- [x] **RF-03-1 · B** G pastes J1, extracts requirements and saves with no AI configuration. Reload restores the same role and text without inserting demo evidence.
+- [x] **RF-03-2 · B** A opens a saved job, follows Add evidence and returns. The selected job and tab survive. Unsaved typing is preserved or explicitly protected.
+- [x] **RF-03-3 · B** Request AI edits with missing prerequisites. Name the first missing requirement and show a usable alternative. Completed steps remain accessible.
 
 <a id="item-4"></a>
 
@@ -275,9 +275,9 @@ Start with Continue, upcoming deadlines and jobs awaiting follow-up. Derive each
 
 **Acceptance tests**
 
-- [ ] **RF-04-1 · B** A first-time guest sees the original landing page. After saving J1, Continue opens J1. Removing J1 prevents a dead link.
-- [ ] **RF-04-2 · I** Freeze time around local midnight. Due today and overdue counts agree with filtered tracker rows, including jobs with no due date.
-- [ ] **RF-04-3 · B** Fail one dashboard request. Other sections and New job keep working. Switching A to B removes A's details before B renders.
+- [x] **RF-04-1 · B** A first-time guest sees the original landing page. After saving J1, Continue opens J1. Removing J1 prevents a dead link.
+- [x] **RF-04-2 · I** Freeze time around local midnight. Due today and overdue counts agree with filtered tracker rows, including jobs with no due date.
+- [x] **RF-04-3 · B** Fail one dashboard request. Other sections and New job keep working. Switching A to B removes A's details before B renders.
 
 <a id="item-5"></a>
 
@@ -299,9 +299,9 @@ Compare a selected baseline and variant at section and bullet level. Label addit
 
 **Acceptance tests**
 
-- [ ] **RF-05-1 · U** Move a bullet and edit a second bullet. Report one move and one edit. Repeated text in another section stays distinct.
-- [ ] **RF-05-2 · B** Switch from side-by-side to stacked mobile view. Change labels remain understandable without color. Keyboard navigation reaches each change and citation.
-- [ ] **RF-05-3 · I** Restore R2 from an earlier version. A new editable draft appears. Hash of R1 and old versions remains unchanged. Missing source shows a recoverable error.
+- [x] **RF-05-1 · U** Move a bullet and edit a second bullet. Report one move and one edit. Repeated text in another section stays distinct.
+- [x] **RF-05-2 · B** Switch from side-by-side to stacked mobile view. Change labels remain understandable without color. Keyboard navigation reaches each change and citation.
+- [x] **RF-05-3 · I** Restore R2 from an earlier version. A new editable draft appears. Hash of R1 and old versions remains unchanged. Missing source shows a recoverable error.
 
 <a id="item-6"></a>
 
@@ -350,9 +350,9 @@ Separate explicit constraints from preferences and unknowns. Cite matching posti
 
 **Acceptance tests**
 
-- [ ] **RF-07-1 · U** J3 and J4 remain distinct. A tracking copy merges with its original. Remote with a residency restriction is labeled accurately.
-- [ ] **RF-07-2 · I** Expired, unreachable and undated fixtures receive different states. A timeout never marks a job closed. Saved applications remain accessible.
-- [ ] **RF-07-3 · B** Select a missing skill. Show source text and a relevant practice option. User correction changes only their record.
+- [x] **RF-07-1 · U** J3 and J4 remain distinct. A tracking copy merges with its original. Remote with a residency restriction is labeled accurately.
+- [x] **RF-07-2 · I** Expired, unreachable and undated fixtures receive different states. A timeout never marks a job closed. Saved applications remain accessible.
+- [x] **RF-07-3 · B** Select a missing skill. Show source text and a relevant practice option. User correction changes only their record.
 
 <a id="item-8"></a>
 
@@ -375,9 +375,9 @@ Record actor, event type, application identifier, occurrence time, recorded time
 
 **Acceptance tests**
 
-- [ ] **RF-08-1 · I** Replay the same saved-to-applied request after a lost response. One application and one applied event exist. A second account remains independent.
-- [ ] **RF-08-2 · B** Export R2 without applying. The timeline records export only. Confirm submission and show its timestamp and snapshot.
-- [ ] **RF-08-3 · I** Backdate an interview and correct its time. Timeline follows occurrence time, handles ties deterministically and retains the correction.
+- [x] **RF-08-1 · I** Replay the same saved-to-applied request after a lost response. One application and one applied event exist. A second account remains independent.
+- [x] **RF-08-2 · B** Export R2 without applying. The timeline records export only. Confirm submission and show its timestamp and snapshot.
+- [x] **RF-08-3 · I** Backdate an interview and correct its time. Timeline follows occurrence time, handles ties deterministically and retains the correction.
 
 <a id="item-9"></a>
 
@@ -411,10 +411,10 @@ Trace every reader and writer of resume, evidence, job, letter and practice data
 
 **Acceptance tests**
 
-- [ ] **RF-09-1 · B** In a fresh isolated guest context seed the migrated marker and a synthetic source. Open Editor, Home and Tailor. No marker appears in forms, preview, recent jobs or network requests. Legacy content remains recoverable through the intended owner flow.
-- [ ] **RF-09-2 · B** Use mocked A in two tabs. Sign out in one, then sign in as B. Browser Back, reload and tab refocus never show A's source or metadata. A separate guest draft survives.
-- [ ] **RF-09-3 · I** Delay or fail the session request. Show a neutral loading or retry state and make no ownership-dependent write. A late A response cannot hydrate B.
-- [ ] **RF-09-4 · B** Open a genuinely new guest draft, edit, reload and close the browser. It persists under its guest scope. A signed-in master and its hash stay unchanged.
+- [x] **RF-09-1 · B** In a fresh isolated guest context seed the migrated marker and a synthetic source. Open Editor, Home and Tailor. No marker appears in forms, preview, recent jobs or network requests. Legacy content remains recoverable through the intended owner flow.
+- [x] **RF-09-2 · B** Use mocked A in two tabs. Sign out in one, then sign in as B. Browser Back, reload and tab refocus never show A's source or metadata. A separate guest draft survives.
+- [x] **RF-09-3 · I** Delay or fail the session request. Show a neutral loading or retry state and make no ownership-dependent write. A late A response cannot hydrate B.
+- [x] **RF-09-4 · B** Open a genuinely new guest draft, edit, reload and close the browser. It persists under its guest scope. A signed-in master and its hash stay unchanged.
 
 <a id="item-10"></a>
 
@@ -439,10 +439,10 @@ Inventory eligible jobs, notes, statuses, cover letters and evidence. Show count
 
 **Acceptance tests**
 
-- [ ] **RF-10-1 · I** Migrate a jobs-only guest and a letter with two citations. Prompt appears even without a resume. Job, note, status and valid references survive. Missing references require review.
-- [ ] **RF-10-2 · I** Migrate 51 evidence items. Fail the second batch after 50. Retry produces exactly 51 records with no duplicates. Unconfirmed data stays local.
-- [ ] **RF-10-3 · B** Dismiss the prompt, reopen it later, then switch accounts mid-transfer. No records transfer to the wrong account. Existing master remains unchanged without confirmation.
-- [ ] **RF-10-4 · I** Try two simultaneous imports of the same guest job and a different requisition with the same title. Keep each distinct job once.
+- [x] **RF-10-1 · I** Migrate a jobs-only guest and a letter with two citations. Prompt appears even without a resume. Job, note, status and valid references survive. Missing references require review.
+- [x] **RF-10-2 · I** Migrate 51 evidence items. Fail the second batch after 50. Retry produces exactly 51 records with no duplicates. Unconfirmed data stays local.
+- [x] **RF-10-3 · B** Dismiss the prompt, reopen it later, then switch accounts mid-transfer. No records transfer to the wrong account. Existing master remains unchanged without confirmation.
+- [x] **RF-10-4 · I** Try two simultaneous imports of the same guest job and a different requisition with the same title. Keep each distinct job once.
 
 <a id="item-11"></a>
 
@@ -465,9 +465,9 @@ Build a small labeled corpus for design, product, data, operations and engineeri
 
 **Acceptance tests**
 
-- [ ] **RF-11-1 · U** Parse J2. Portfolio and prototyping are mandatory, Figma preferred and coding excluded. Every term points to an original phrase.
-- [ ] **RF-11-2 · U** Compare plain text, sanitized HTML and bullet lists. Go must not match Google. SQL must not count as PostgreSQL without an explicit alias rule.
-- [ ] **RF-11-3 · I** Correct a requirement, rescan and reopen. User correction remains labeled. Report precision and recall per role family against a held-out fixture set, including false positives.
+- [x] **RF-11-1 · U** Parse J2. Portfolio and prototyping are mandatory, Figma preferred and coding excluded. Every term points to an original phrase.
+- [x] **RF-11-2 · U** Compare plain text, sanitized HTML and bullet lists. Go must not match Google. SQL must not count as PostgreSQL without an explicit alias rule.
+- [x] **RF-11-3 · I** Correct a requirement, rescan and reopen. User correction remains labeled. Report precision and recall per role family against a held-out fixture set, including false positives.
 
 <a id="item-12"></a>
 
@@ -489,9 +489,9 @@ Use one validated serializer and parser for all controls. Include city, radius, 
 
 **Acceptance tests**
 
-- [ ] **RF-12-1 · U** Round-trip all supported filters including mixed-case input and search text with an ampersand. Unknown city removes radius. Invalid page becomes one.
-- [ ] **RF-12-2 · B** Choose Toronto, 50 km and a salary threshold. Reload and open the copied URL in another guest tab. Controls and first request agree without an intermediate unfiltered fetch.
-- [ ] **RF-12-3 · B** Navigate page two, change search, then use Back and Forward. List and controls match the chosen history policy. Clear all removes filters and returns page one.
+- [x] **RF-12-1 · U** Round-trip all supported filters including mixed-case input and search text with an ampersand. Unknown city removes radius. Invalid page becomes one.
+- [x] **RF-12-2 · B** Choose Toronto, 50 km and a salary threshold. Reload and open the copied URL in another guest tab. Controls and first request agree without an intermediate unfiltered fetch.
+- [x] **RF-12-3 · B** Navigate page two, change search, then use Back and Forward. List and controls match the chosen history policy. Clear all removes filters and returns page one.
 
 <a id="item-13"></a>
 
@@ -518,9 +518,9 @@ Decide supported sign-in methods, email service and recovery policy before enabl
 
 **Acceptance tests**
 
-- [ ] **RF-13-1 · I** Submit existing, unknown and social-only fixture addresses. Public acknowledgments are equivalent. Only eligible users receive recovery instructions through the fake sink.
-- [ ] **RF-13-2 · I** Use a valid link once. Expired, superseded and already-used links return safe retry guidance. Old sessions are invalidated under the chosen policy.
-- [ ] **RF-13-3 · B** Exercise keyboard-only recovery, offline submission and delivery failure. Preserve user input where safe. No credential or recovery value appears in logs or analytics.
+- [x] **RF-13-1 · I** Submit existing, unknown and social-only fixture addresses. Public acknowledgments are equivalent. Only eligible users receive recovery instructions through the fake sink.
+- [x] **RF-13-2 · I** Use a valid link once. Expired, superseded and already-used links return safe retry guidance. Old sessions are invalidated under the chosen policy.
+- [x] **RF-13-3 · B** Exercise keyboard-only recovery, offline submission and delivery failure. Preserve user input where safe. No credential or recovery value appears in logs or analytics.
 
 <a id="item-14"></a>
 
@@ -542,9 +542,9 @@ Centralize filename generation across formats, including the package contents. O
 
 **Acceptance tests**
 
-- [ ] **RF-14-1 · U** Use accented names, empty role, reserved device names, slashes, repeated spaces and long company names. Emit a safe filename with exactly one correct extension.
-- [ ] **RF-14-2 · B** Export J3 then J4 using the same company and role. Distinguish variants with a user-visible version choice. Preview matches downloaded name in every format.
-- [ ] **RF-14-3 · I** Change the active source during compilation. Prevent an older document being saved under the newer name. Keep the draft and provide a retry.
+- [x] **RF-14-1 · U** Use accented names, empty role, reserved device names, slashes, repeated spaces and long company names. Emit a safe filename with exactly one correct extension.
+- [x] **RF-14-2 · B** Export J3 then J4 using the same company and role. Distinguish variants with a user-visible version choice. Preview matches downloaded name in every format.
+- [x] **RF-14-3 · I** Change the active source during compilation. Prevent an older document being saved under the newer name. Keep the draft and provide a retry.
 
 <a id="item-15"></a>
 
@@ -566,9 +566,9 @@ Offer reversible archive first. Include an Archived view and keyboard-accessible
 
 **Acceptance tests**
 
-- [ ] **RF-15-1 · B** Archive a saved guest job with a local letter. Undo restores the same ID and data. After reload the Archived view can still restore it.
-- [ ] **RF-15-2 · I** Archive A's application to a shared catalog job. B's application and the catalog entry remain unchanged. Repeating archive has no additional effect.
-- [ ] **RF-15-3 · B** Simulate a failed write. Restore the row, focus its action and announce failure. Cancelling confirmation makes zero writes.
+- [x] **RF-15-1 · B** Archive a saved guest job with a local letter. Undo restores the same ID and data. After reload the Archived view can still restore it.
+- [x] **RF-15-2 · I** Archive A's application to a shared catalog job. B's application and the catalog entry remain unchanged. Repeating archive has no additional effect.
+- [x] **RF-15-3 · B** Simulate a failed write. Restore the row, focus its action and announce failure. Cancelling confirmation makes zero writes.
 
 <a id="item-16"></a>
 
@@ -591,10 +591,10 @@ Define a versioned allowlist for resumes, evidence, jobs, notes, drafts, citatio
 
 **Acceptance tests**
 
-- [ ] **RF-16-1 · I** Round-trip G into an empty isolated profile. Compare text, timestamps, verified status and relationships. No broken references. Reimporting the same backup does not duplicate content.
-- [ ] **RF-16-2 · U** Reject an unknown future version, malformed object, missing citation, oversized attachment and unsafe archive path before any write. Show actionable counts.
-- [ ] **RF-16-3 · B** Try restoring over R1. Default creates a separate draft. Cancellation leaves all hashes unchanged. A simulated quota failure preserves original data.
-- [ ] **RF-16-4 · I** Seed fake sensitive markers in provider and session storage. Inspect the unpacked backup. None appear anywhere, including nested metadata or filenames.
+- [x] **RF-16-1 · I** Round-trip G into an empty isolated profile. Compare text, timestamps, verified status and relationships. No broken references. Reimporting the same backup does not duplicate content.
+- [x] **RF-16-2 · U** Reject an unknown future version, malformed object, missing citation, oversized attachment and unsafe archive path before any write. Show actionable counts.
+- [x] **RF-16-3 · B** Try restoring over R1. Default creates a separate draft. Cancellation leaves all hashes unchanged. A simulated quota failure preserves original data.
+- [x] **RF-16-4 · I** Seed fake sensitive markers in provider and session storage. Inspect the unpacked backup. None appear anywhere, including nested metadata or filenames.
 
 <a id="item-17"></a>
 
@@ -616,9 +616,9 @@ Build a local checklist using the selected job, exact document revision, letter 
 
 **Acceptance tests**
 
-- [ ] **RF-17-1 · U** J1 with a J2 salutation, placeholder signature and missing proof flags all three with source locations. A company in employment history alone triggers no mismatch.
-- [ ] **RF-17-2 · B** Fix one field and recompile. Resolved warning disappears. User can acknowledge a deliberate two-page resume. Editing afterward invalidates stale results.
-- [ ] **RF-17-3 · I** Compilation fails or the source changes mid-check. Do not issue a ready state, export a mismatched package or mark the job applied.
+- [x] **RF-17-1 · U** J1 with a J2 salutation, placeholder signature and missing proof flags all three with source locations. A company in employment history alone triggers no mismatch.
+- [x] **RF-17-2 · B** Fix one field and recompile. Resolved warning disappears. User can acknowledge a deliberate two-page resume. Editing afterward invalidates stale results.
+- [x] **RF-17-3 · I** Compilation fails or the source changes mid-check. Do not issue a ready state, export a mismatched package or mark the job applied.
 
 <a id="item-18"></a>
 
@@ -640,9 +640,9 @@ Separate potential relevance from actual accepted citations and submitted uses. 
 
 **Acceptance tests**
 
-- [ ] **RF-18-1 · U** Two bullets from E1 cited three times on J1 count as one job. Rejected edits and unopened suggestions contribute zero accepted uses.
-- [ ] **RF-18-2 · I** Archive E1. Historical snapshots retain provenance. New suggestions exclude it. Another account cannot affect counts.
-- [ ] **RF-18-3 · B** Open the usage count and reconcile every row. A newly created item shows an honest empty state with an edit action.
+- [x] **RF-18-1 · U** Two bullets from E1 cited three times on J1 count as one job. Rejected edits and unopened suggestions contribute zero accepted uses. See [evidence usage tests](../../tests/evidence-usage.test.ts).
+- [x] **RF-18-2 · I** Archive E1. Historical snapshots retain provenance. New suggestions exclude it. Another account cannot affect counts. See [evidence usage tests](../../tests/evidence-usage.test.ts) and [PostgreSQL contract](../../tests/integration/postgres-contract.test.ts).
+- [x] **RF-18-3 · B** Open the usage count and reconcile every row. A newly created item shows an honest empty state with an edit action. See [browser evidence usage coverage](../../e2e/evidence-usage.spec.ts).
 
 <a id="item-19"></a>
 
@@ -664,9 +664,9 @@ Compare a newly authorized public fetch with the last stored version. Normalize 
 
 **Acceptance tests**
 
-- [ ] **RF-19-1 · U** Markup-only and tracking URL changes yield no content warning. Removing remote eligibility and moving a deadline both appear with old and new values.
-- [ ] **RF-19-2 · I** Mock timeout, rate limit and an unavailable posting. Retain prior content and show the last successful check. Only reliable closure evidence changes availability.
-- [ ] **RF-19-3 · B** Decline update and reload. Original remains. Accept later and recalculate current fit while prior R2 submission stays unchanged.
+- [x] **RF-19-1 · U** Markup-only and tracking URL changes yield no content warning. Removing remote eligibility and moving a deadline both appear with old and new values. See [posting change tests](../../tests/posting-changes.test.ts).
+- [x] **RF-19-2 · I** Mock timeout, rate limit and an unavailable posting. Retain prior content and show the last successful check. Only reliable closure evidence changes availability. See [posting change tests](../../tests/posting-changes.test.ts).
+- [x] **RF-19-3 · B** Decline update and reload. Original remains. Accept later and recalculate current fit while prior R2 submission stays unchanged. See [browser posting change coverage](../../e2e/posting-changes.spec.ts).
 
 <a id="item-20"></a>
 
@@ -688,9 +688,9 @@ Add explicit attempt records, confidence, hint use and review dates. Start with 
 
 **Acceptance tests**
 
-- [ ] **RF-20-1 · U** With a frozen clock record independent success, success with hints and retry. Review ordering follows documented policy. Opening a solution alone does not mark solved.
-- [ ] **RF-20-2 · B** Switch Python to JavaScript, reload, then return. Each draft and timer is correct. Resetting code leaves attempt history intact unless separately confirmed.
-- [ ] **RF-20-3 · I** Complete one problem for two targets. Global solved count stays one and each target sees its link. A different account sees neither history nor draft.
+- [x] **RF-20-1 · U** With a frozen clock record independent success, success with hints and retry. Review ordering follows documented policy. Opening a solution alone does not mark solved. See [practice progression tests](../../tests/practice-progression.test.ts).
+- [x] **RF-20-2 · B** Switch Python to JavaScript, reload, then return. Each draft and timer is correct. Resetting code leaves attempt history intact unless separately confirmed. See [browser practice progression coverage](../../e2e/practice-progression.spec.ts).
+- [x] **RF-20-3 · I** Complete one problem for two targets. Global solved count stays one and each target sees its link. A different account sees neither history nor draft. See [practice progression tests](../../tests/practice-progression.test.ts).
 
 <a id="item-21"></a>
 
@@ -712,8 +712,8 @@ Extend preview with extracted text, phone width and grayscale views. Mark readin
 
 **Acceptance tests**
 
-- [ ] **RF-21-1 · I** Export R2 with columns, accented text and bullets. Compare extracted names, headings and dates against fixture expectations. Flag missing fields without changing content.
-- [ ] **RF-21-2 · B** Switch text, PDF and mobile modes at 320 px. Zoom remains usable, scrolling stays inside preview where needed and source edits survive.
+- [x] **RF-21-1 · I** Export R2 with columns, accented text and bullets. Compare extracted names, headings and dates against fixture expectations. Flag missing fields without changing content.
+- [x] **RF-21-2 · B** Switch text, PDF and mobile modes at 320 px. Zoom remains usable, scrolling stays inside preview where needed and source edits survive.
 - [ ] **RF-21-3 · M** Read a generated file with a screen reader and inspect grayscale print preview. Record reading order and lost distinctions. Distinguish observed findings from automated hints.
 
 <a id="item-22"></a>
@@ -736,9 +736,9 @@ Compare two to four selected requisitions. Show salary with original currency an
 
 **Acceptance tests**
 
-- [ ] **RF-22-1 · U** Compare CAD annual, USD hourly and undisclosed pay. Never rank raw values across incompatible units. Missing pay displays Unknown.
-- [ ] **RF-22-2 · B** Compare J3 and J4 with the same title. Identify each by location or requisition. Mobile stacked cards retain row labels and keyboard controls.
-- [ ] **RF-22-3 · I** One role expires after selection. Keep the other choices, show the updated state and preserve saved data when the user removes a comparison column.
+- [x] **RF-22-1 · U** Compare CAD annual, USD hourly and undisclosed pay. Never rank raw values across incompatible units. Missing pay displays Unknown. See [job comparison tests](../../tests/job-comparison.test.ts).
+- [x] **RF-22-2 · B** Compare J3 and J4 with the same title. Identify each by location or requisition. Mobile stacked cards retain row labels and keyboard controls. See [browser job comparison coverage](../../e2e/job-comparison.spec.ts).
+- [x] **RF-22-3 · I** One role expires after selection. Keep the other choices, show the updated state and preserve saved data when the user removes a comparison column. See [job comparison tests](../../tests/job-comparison.test.ts).
 
 <a id="item-23"></a>
 
@@ -760,9 +760,9 @@ Compare normalized facts against the selected master revision. Explain the sourc
 
 **Acceptance tests**
 
-- [ ] **RF-23-1 · U** Compare month-only dates, year-only dates, Present and reversed ranges. Only definite contradictions receive strong warnings. Overlap alone stays informational.
-- [ ] **RF-23-2 · B** Change contact email in R2. Show both source locations. Acknowledge the exception and then change it again. New mismatch reappears.
-- [ ] **RF-23-3 · I** Choose to correct the variant. Validate proposed edits and evidence, then verify R1 and historical submissions remain byte-identical.
+- [x] **RF-23-1 · U** Compare month-only dates, year-only dates, Present and reversed ranges. Only definite contradictions receive strong warnings. Overlap alone stays informational.
+- [x] **RF-23-2 · B** Change contact email in R2. Show both source locations. Acknowledge the exception and then change it again. New mismatch reappears.
+- [x] **RF-23-3 · I** Choose to correct the variant. Validate proposed edits and evidence, then verify R1 and historical submissions remain byte-identical.
 
 <a id="item-24"></a>
 
@@ -784,9 +784,9 @@ Start with navigation commands and scoped title search. Support Ctrl+K and Cmd+K
 
 **Acceptance tests**
 
-- [ ] **RF-24-1 · B** Open using shortcut and touch trigger. Arrows move through results, Enter selects, Escape restores focus. Avoid conflicts with editor shortcuts and text composition.
-- [ ] **RF-24-2 · I** Delay the first search response. Only the newest query results render. A session change immediately clears previous suggestions and counts.
-- [ ] **RF-24-3 · B** Choose a saved job while editing an unsaved resume. Saving, cancelling and leaving each follow the existing unsaved-work contract.
+- [x] **RF-24-1 · B** Open using shortcut and touch trigger. Arrows move through results, Enter selects, Escape restores focus. Avoid conflicts with editor shortcuts and text composition.
+- [x] **RF-24-2 · I** Delay the first search response. Only the newest query results render. A session change immediately clears previous suggestions and counts.
+- [x] **RF-24-3 · B** Choose a saved job while editing an unsaved resume. Saving, cancelling and leaving each follow the existing unsaved-work contract.
 
 <a id="item-25"></a>
 
@@ -808,9 +808,9 @@ Store a bounded list of scoped IDs, document kind and last-opened time. Resolve 
 
 **Acceptance tests**
 
-- [ ] **RF-25-1 · U** Open R2, J1, R2. R2 appears once at the top. A renamed job resolves to its current title.
-- [ ] **RF-25-2 · I** Delete or revoke access to a recent object. The list omits it without leaking the old title. A change of account resets the visible list.
-- [ ] **RF-25-3 · B** Clear recent items. Reopen the underlying job from Tracker and confirm its content and application status are unaffected.
+- [x] **RF-25-1 · U** Open R2, J1, R2. R2 appears once at the top. A renamed job resolves to its current title.
+- [x] **RF-25-2 · I** Delete or revoke access to a recent object. The list omits it without leaking the old title. A change of account resets the visible list.
+- [x] **RF-25-3 · B** Clear recent items. Reopen the underlying job from Tracker and confirm its content and application status are unaffected.
 
 <a id="item-26"></a>
 
@@ -832,8 +832,8 @@ Add a reversible focus mode that keeps document identity, save status, edit surf
 
 **Acceptance tests**
 
-- [ ] **RF-26-1 · B** Enter from an edited R2, type, toggle preview and exit. Cursor, selection, scroll position and undo history survive.
-- [ ] **RF-26-2 · B** Open a dialog while focused. Escape closes the dialog before exiting focus mode. Hidden controls drop out of the tab order.
+- [x] **RF-26-1 · B** Enter from an edited R2, type, toggle preview and exit. Cursor, selection, scroll position and undo history survive.
+- [x] **RF-26-2 · B** Open a dialog while focused. Escape closes the dialog before exiting focus mode. Hidden controls drop out of the tab order.
 - [ ] **RF-26-3 · M** At 320 px and with reduced motion, verify visible exit and errors, stable text sizing and no toolbar overlap with the software keyboard.
 
 <a id="item-27"></a>
@@ -856,9 +856,9 @@ Version layout preferences. Clamp saved widths against the current viewport. Kee
 
 **Acceptance tests**
 
-- [ ] **RF-27-1 · U** Load invalid JSON, outdated versions, negative widths and oversized values. Recover safe defaults without writing over drafts.
-- [ ] **RF-27-2 · B** Resize at 1440 px, reopen at 390 px, then return to desktop. Mobile remains usable and prior desktop arrangement returns.
-- [ ] **RF-27-3 · B** Block storage or a pop-out window. Keep controls reachable in the main window. Reset affects preferences only.
+- [x] **RF-27-1 · U** Load invalid JSON, outdated versions, negative widths and oversized values. Recover safe defaults without writing over drafts.
+- [x] **RF-27-2 · B** Resize at 1440 px, reopen at 390 px, then return to desktop. Mobile remains usable and prior desktop arrangement returns.
+- [x] **RF-27-3 · B** Block storage or a pop-out window. Keep controls reachable in the main window. Reset affects preferences only.
 
 <a id="item-28"></a>
 
@@ -880,8 +880,8 @@ Teach one concept at its first relevant action. Show a short example and a direc
 
 **Acceptance tests**
 
-- [ ] **RF-28-1 · B** First-time G opens Evidence Bank. Explain verification and offer a sample preview. Dismiss and reload. Guidance stays dismissed for G only.
-- [ ] **RF-28-2 · B** A has existing verified evidence. Skip introductory instructions. Reopen help manually without losing the active job.
+- [x] **RF-28-1 · B** First-time G opens Evidence Bank. Explain verification and offer a sample preview. Dismiss and reload. Guidance stays dismissed for G only.
+- [x] **RF-28-2 · B** A has existing verified evidence. Skip introductory instructions. Reopen help manually without losing the active job.
 - [ ] **RF-28-3 · M** Keyboard and screen-reader users can read and dismiss guidance without focus theft. No automatic navigation, timed dismissal or required animation.
 
 <a id="item-29"></a>
@@ -904,9 +904,9 @@ Begin with reversible actions such as archive or apply labels. Distinguish page 
 
 **Acceptance tests**
 
-- [ ] **RF-29-1 · B** Select a page, change filters and revisit. Clear or visibly reconcile hidden selections. The confirmation count must equal submitted IDs.
-- [ ] **RF-29-2 · I** Submit ten IDs including duplicate, stale and inaccessible entries. Process eligible IDs once. Report failures without disclosing another user's data.
-- [ ] **RF-29-3 · B** Fail two writes and retry. Successful rows are unchanged. Undo restores only records modified by the operation, respecting intervening edits.
+- [x] **RF-29-1 · B** Select a page, change filters and revisit. Clear or visibly reconcile hidden selections. The confirmation count must equal submitted IDs.
+- [x] **RF-29-2 · I** Submit ten IDs including duplicate, stale and inaccessible entries. Process eligible IDs once. Report failures without disclosing another user's data.
+- [x] **RF-29-3 · B** Fail two writes and retry. Successful rows are unchanged. Undo restores only records modified by the operation, respecting intervening edits.
 
 <a id="item-30"></a>
 
@@ -928,9 +928,9 @@ Prototype a resizable desktop side pane with previous and next controls. Keep an
 
 **Acceptance tests**
 
-- [ ] **RF-30-1 · B** Open row 24, move to the next listing, then close. Return to the selected row with the same page, scroll position and filters.
-- [ ] **RF-30-2 · I** Delay J3, open J4 and fail J3. J4 stays visible and receives no stale error. Saving J4 during loading reuses its pending request.
-- [ ] **RF-30-3 · B** Resize using keyboard and pointer. At a narrow breakpoint switch to a dialog without clipping Apply, Save or Close. Initial F30 still requests one summary page.
+- [x] **RF-30-1 · B** Open row 24, move to the next listing, then close. Return to the selected row with the same page, scroll position and filters.
+- [x] **RF-30-2 · I** Delay J3, open J4 and fail J3. J4 stays visible and receives no stale error. Saving J4 during loading reuses its pending request.
+- [x] **RF-30-3 · B** Resize using keyboard and pointer. At a narrow breakpoint switch to a dialog without clipping Apply, Save or Close. Initial F30 still requests one summary page.
 
 <a id="item-31"></a>
 
@@ -953,9 +953,9 @@ Generate the preview from the same structured input used to build the request. S
 
 **Acceptance tests**
 
-- [ ] **RF-31-1 · I** Use synthetic contact and evidence markers. Inspect an intercepted provider payload. Selected exclusions are absent, included facts match the preview and the source remains intact.
-- [ ] **RF-31-2 · B** Cancel before sending. P sees zero requests. Change the provider or resume while preview is open. Require an updated preview before submission.
-- [ ] **RF-31-3 · I** Simulate provider error text containing a fake credential marker. The UI, saved state, logs and diagnostic export contain no marker.
+- [x] **RF-31-1 · I** Use synthetic contact and evidence markers. Inspect an intercepted provider payload. Selected exclusions are absent, included facts match the preview and the source remains intact.
+- [x] **RF-31-2 · B** Cancel before sending. P sees zero requests. Change the provider or resume while preview is open. Require an updated preview before submission.
+- [x] **RF-31-3 · I** Simulate provider error text containing a fake credential marker. The UI, saved state, logs and diagnostic export contain no marker.
 
 <a id="item-32"></a>
 
@@ -978,9 +978,9 @@ Allow a small validated preference set with document overrides and a reset. Appl
 
 **Acceptance tests**
 
-- [ ] **RF-32-1 · U** Switch spelling convention and length. Product names, quantities and cited IDs remain unchanged. Invalid enum values fall back safely.
-- [ ] **RF-32-2 · I** Set an override for R2. R1 and the account default remain unchanged. The next generation uses the correct preference version.
-- [ ] **RF-32-3 · B** Reset preferences and reopen a saved letter. Its original wording remains. The no-key template continues using verified summaries verbatim.
+- [x] **RF-32-1 · U** Switch spelling convention and length. Product names, quantities and cited IDs remain unchanged. Invalid enum values fall back safely. See [writing preference tests](../../tests/writing-preferences.test.ts).
+- [x] **RF-32-2 · I** Set an override for R2. R1 and the account default remain unchanged. The next generation uses the correct preference version. See [writing preference tests](../../tests/writing-preferences.test.ts) and [browser writing preference coverage](../../e2e/writing-preferences.spec.ts).
+- [x] **RF-32-3 · B** Reset preferences and reopen a saved letter. Its original wording remains. The no-key template continues using verified summaries verbatim. See [writing preference tests](../../tests/writing-preferences.test.ts) and [browser writing preference coverage](../../e2e/writing-preferences.spec.ts).
 
 <a id="item-33"></a>
 
@@ -1029,9 +1029,9 @@ Offer one optional alternate for a selected bullet. Compare wording, length, sup
 
 **Acceptance tests**
 
-- [ ] **RF-34-1 · I** Generate one normal batch. No alternate request until explicitly requested. Double-click creates one additional request for the selected bullet only.
-- [ ] **RF-34-2 · B** Reject both versions. Original remains untouched. Select an alternate and apply once. Only the selected bullet changes.
-- [ ] **RF-34-3 · I** Edit the original while an alternative is in flight. The old alternative cannot apply to the updated source. Invalid citations fail identically for both choices.
+- [x] **RF-34-1 · I** Generate one normal batch. No alternate request until explicitly requested. Double-click creates one additional request for the selected bullet only. See [alternate rewrite tests](../../tests/alternate-rewrites.test.ts) and [browser alternate rewrite coverage](../../e2e/alternate-rewrites.spec.ts).
+- [x] **RF-34-2 · B** Reject both versions. Original remains untouched. Select an alternate and apply once. Only the selected bullet changes. See [alternate rewrite tests](../../tests/alternate-rewrites.test.ts) and [browser alternate rewrite coverage](../../e2e/alternate-rewrites.spec.ts).
+- [x] **RF-34-3 · I** Edit the original while an alternative is in flight. The old alternative cannot apply to the updated source. Invalid citations fail identically for both choices. See [alternate rewrite tests](../../tests/alternate-rewrites.test.ts).
 
 <a id="item-35"></a>
 
@@ -1109,9 +1109,9 @@ Aggregate distinct eligible postings after #1 and #11. Normalize synonyms, separ
 
 **Acceptance tests**
 
-- [ ] **RF-37-1 · U** Among ten eligible distinct fixtures, seven require Docker and two prefer it. Duplicate one role and add J0. Counts remain seven and two out of ten. Show the exclusion.
-- [ ] **RF-37-2 · I** Add a planned Docker project. The gap remains. Verify a qualifying achievement and refresh. Coverage changes with a visible source.
-- [ ] **RF-37-3 · B** Filter by role and time. Clicking a count lists the exact contributing jobs. With no usable roles, explain how to begin.
+- [x] **RF-37-1 · U** Among ten eligible distinct fixtures, seven require Docker and two prefer it. Duplicate one role and add J0. Counts remain seven and two out of ten. Show the exclusion. See [skill gap roadmap tests](../../tests/skill-gap-roadmap.test.ts).
+- [x] **RF-37-2 · I** Add a planned Docker project. The gap remains. Verify a qualifying achievement and refresh. Coverage changes with a visible source. See [skill gap roadmap tests](../../tests/skill-gap-roadmap.test.ts).
+- [x] **RF-37-3 · B** Filter by role and time. Clicking a count lists the exact contributing jobs. With no usable roles, explain how to begin. See [browser skill gap roadmap coverage](../../e2e/skill-gap-roadmap.spec.ts).
 
 <a id="item-38"></a>
 
@@ -1133,9 +1133,11 @@ Use the selected submission snapshot from #40 when present. Otherwise label the 
 
 **Acceptance tests**
 
-- [ ] **RF-38-1 · U** A submitted bullet contains a verified 35% reduction. Ask how it was measured. For a bullet without a number, do not introduce one.
-- [ ] **RF-38-2 · B** Edit the current master after submission. Practice still cites the saved revision and opens the original supporting excerpt.
-- [ ] **RF-38-3 · I** Disable providers and run local practice. Questions still work with zero provider calls. When no snapshot exists, users can choose a labeled draft.
+- [x] **RF-38-1 · U** A submitted bullet contains a verified 35% reduction. Ask how it was measured. For a bullet without a number, do not introduce one.
+- [x] **RF-38-2 · B** Edit the current master after submission. Practice still cites the saved revision and opens the original supporting excerpt.
+
+  New citations retain the verified excerpt at patch acceptance. Older submissions without saved excerpts explain the limitation. See [claim tests](../../tests/claim-questions.test.ts) and [Practice browser coverage](../../e2e/claim-questions.spec.ts).
+- [x] **RF-38-3 · I** Disable providers and run local practice. Questions still work with zero provider calls. When no snapshot exists, users can choose a labeled draft.
 
 <a id="item-39"></a>
 
@@ -1157,9 +1159,9 @@ Depend on #8 and #40. Define the cohort by submission date, deduplicate applicat
 
 **Acceptance tests**
 
-- [ ] **RF-39-1 · U** Create ten submitted applications with three interviews, two other responses and five pending. Show 3/10 interviews, 5/10 responses and five pending under that definition.
-- [ ] **RF-39-2 · I** Correct one interview and replay a duplicate event. Results reconcile to unique eligible applications. Drafts, tests and another user's data are excluded.
-- [ ] **RF-39-3 · B** Filter to a small cohort. Counts remain visible and trend claims are suppressed. Users can inspect the contributing rows and date window.
+- [x] **RF-39-1 · U** Create ten submitted applications with three interviews, two other responses and five pending. Show 3/10 interviews, 5/10 responses and five pending under that definition.
+- [x] **RF-39-2 · I** Correct one interview and replay a duplicate event. Results reconcile to unique eligible applications. Drafts, tests and another user's data are excluded.
+- [x] **RF-39-3 · B** Filter to a small cohort. Counts remain visible and trend claims are suppressed. Users can inspect the contributing rows and date window.
 
 <a id="item-40"></a>
 
@@ -1183,10 +1185,12 @@ First produce a manifest of selected posting text, variant revision, exported fi
 
 **Acceptance tests**
 
-- [ ] **RF-40-1 · I** Freeze a package for J1 and R2. Modify the working resume, letter and job. Re-download the snapshot. File hashes and manifest still match the originals.
-- [ ] **RF-40-2 · B** Export without submitting. No applied event is added. Confirm twice after a simulated lost response. One submission references one complete snapshot.
-- [ ] **RF-40-3 · I** Fail after one file is prepared. No partial package appears as complete. Retry safely. B cannot list or retrieve A's package.
-- [ ] **RF-40-4 · M** Inspect the archive for meaningful filenames, correct company and no provider secrets or unrelated evidence. Confirm the user can see exactly what will be retained.
+- [x] **RF-40-1 · I** Freeze a package for J1 and R2. Modify the working resume, letter and job. Re-download the snapshot. File hashes and manifest still match the originals.
+- [x] **RF-40-2 · B** Export without submitting. No applied event is added. Confirm twice after a simulated lost response. One submission references one complete snapshot.
+
+  [Browser coverage](../../e2e/application-events.spec.ts) includes variant switches, delayed and failed export recording, and a dropped response after a simulated commit. The retry preserves the exact timestamp, idempotency key and downloaded ZIP hash.
+- [x] **RF-40-3 · I** Fail after one file is prepared. No partial package appears as complete. Retry safely. B cannot list or retrieve A's package.
+- [x] **RF-40-4 · M** Inspect the archive for meaningful filenames, correct company and no provider secrets or unrelated evidence. Confirm the user can see exactly what will be retained.
 
 ## Engineering and release checklist
 
