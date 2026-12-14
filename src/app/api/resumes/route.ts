@@ -13,7 +13,8 @@ const CreateResumeSchema = z.object({
 });
 
 const PRIVATE_CACHE_HEADERS = {
-  "Cache-Control": "private, max-age=15, stale-while-revalidate=30",
+  "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+  Vary: "Cookie",
 };
 
 function parseOptionalInt(raw: string | null, min: number, max: number): number | undefined {

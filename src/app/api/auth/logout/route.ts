@@ -37,6 +37,7 @@ export async function POST(request?: Request): Promise<NextResponse> {
   }
   const response = NextResponse.json({ success: true });
   response.headers.set("Set-Cookie", buildClearedSessionCookie());
+  response.headers.set("Clear-Site-Data", '"cache"');
   for (const cookie of extraSetCookies) {
     response.headers.append("Set-Cookie", cookie);
   }
