@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Briefcase, Loader2, RefreshCw, Compass, LayoutList, Send, Bookmark, BarChart3 } from "lucide-react";
+import { Briefcase, Loader2, RefreshCw, Compass, LayoutList, Send, Bookmark, BarChart3, Archive } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface TrackerSubNavProps {
@@ -27,6 +27,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
   const isFeed = pathname === "/tracker/feed" || pathname.startsWith("/tracker/feed/");
   const isApplied = pathname.startsWith("/tracker/applied");
   const isSaved = pathname.startsWith("/tracker/saved");
+  const isArchived = pathname.startsWith("/tracker/archived");
   const isOutcomes = pathname.startsWith("/tracker/outcomes");
   const isAll = pathname === "/tracker" || pathname === "/tracker/";
 
@@ -199,6 +200,15 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
             >
               <Bookmark className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Saved
+            </Link>
+            <Link prefetch={false}
+              href="/tracker/archived"
+              className={linkClass(isArchived)}
+              aria-current={isArchived ? "page" : undefined}
+              data-testid="tracker-tab-archived"
+            >
+              <Archive className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Archived
             </Link>
             <Link prefetch={false}
               href="/tracker/outcomes"
