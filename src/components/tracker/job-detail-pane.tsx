@@ -94,6 +94,10 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 
 const ALL_STATUSES = Object.keys(STATUS_LABELS) as JobStatus[];
 
+// Keeps unsaved per-job note drafts across job switches and mobile sheet close/reopen
+// without lifting keystroke state into TrackerFeed.
+const draftNotesByJobId = new Map<string, string>();
+
 interface JobDetailPaneProps {
   job: JobItem;
   notesValue?: string;
@@ -144,10 +148,23 @@ export function JobDetailPane({
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [applySheetOpen, setApplySheetOpen] = useState(false);
   const [prepSheetOpen, setPrepSheetOpen] = useState(false);
-  const [localNotes, setLocalNotes] = useState(() => notesValue ?? job.notes ?? "");
+  const [localNotes, setLocalNotes] = useState(
+    () => draftNotesByJobId.get(job.id) ?? notesValue ?? job.notes ?? ""
+  );
 
   useEffect(() => {
-    setLocalNotes(notesValue ?? job.notes ?? "");
+    const savedNotes = job.notes ?? "";
+    const draft = draftNotesByJobId.get(job.id);
+    if (draft !== undefined) {
+      if (draft === savedNotes) {
+        draftNotesByJobId.delete(job.id);
+        setLocalNotes(notesValue ?? savedNotes);
+      } else {
+        setLocalNotes(draft);
+      }
+      return;
+    }
+    setLocalNotes(notesValue ?? savedNotes);
   }, [job.id, notesValue, job.notes]);
   const activeJobIdRef = useRef(job.id);
   activeJobIdRef.current = job.id;
@@ -836,6 +853,11 @@ export function JobDetailPane({
                     onChange={(e) => {
                       const next = e.target.value;
                       setLocalNotes(next);
+                      if (next === (job.notes ?? "")) {
+                        draftNotesByJobId.delete(job.id);
+                      } else {
+                        draftNotesByJobId.set(job.id, next);
+                      }
                       onNotesChange?.(job.id, next);
                     }}
                     className="w-full bg-input border border-outline-variant rounded-[6px] p-3 text-sm font-mono-data text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors resize-y min-h-[120px] mb-3"
