@@ -224,12 +224,15 @@ describe("PERF-02b compiler measurement deduplication and selective page renderi
     expect(
       needsExtendedFonts('#entry(role: "Managed $5M budget")\n#entry(role: "Saved $2M annually")'),
     ).toBe(false);
-    // Math mode (inline + multiline), New Computer Modern variants, and semibold weight trigger extended fonts.
+    // Math mode (inline, quoted prose, after bare URL, multiline), NewCM/DejaVu variants, and semibold trigger extended fonts.
     expect(needsExtendedFonts('Solved $O(n log n)$ optimization.')).toBe(true);
+    expect(needsExtendedFonts('Described "$x^2$" as optimal.')).toBe(true);
+    expect(needsExtendedFonts('See https://example.com and $O(n)$ runtime.')).toBe(true);
     expect(needsExtendedFonts('$\n  x = y + 1\n$')).toBe(true);
     expect(needsExtendedFonts('#set text(font: "New Computer Modern")')).toBe(true);
     expect(needsExtendedFonts('#set text(font: "NewComputerModern10")')).toBe(true);
     expect(needsExtendedFonts('#show math.equation: set text(font: "NewComputerModernMath")')).toBe(true);
+    expect(needsExtendedFonts('#text(font: "DejaVu Sans Mono", weight: "bold")[CLI]')).toBe(true);
     expect(needsExtendedFonts('#text(weight: "semibold")[Summary]')).toBe(true);
   });
 
