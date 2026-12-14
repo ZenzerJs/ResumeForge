@@ -340,6 +340,109 @@ export async function createProposalBatch(input: CreateBatchInput): Promise<{ ba
   });
 }
 
+export interface AppendAlternateInput {
+  userId: string;
+  batchId: string;
+  revisionToken: string;
+  sourcePatchId: string;
+  alternate: PatchProposal;
+  expectedMasterFingerprint?: string;
+  expectedJobFingerprint?: string;
+  expectedCitationFingerprint?: string;
+}
+
+export async function appendAlternateProposalToBatch(input: AppendAlternateInput): Promise<{
+  batch: BatchPublic;
+  alternate: PatchProposal;
+  validationContext: TailoringValidationContext;
+}> {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "PatchProposalBatch" WHERE "id" = ${input.batchId} AND "userId" = ${input.userId} FOR UPDATE`;
+    const batch = await tx.patchProposalBatch.findFirst({ where: { id: input.batchId, userId: input.userId } });
+    if (!batch || batch.status !== "OPEN" || batch.expiresAt <= new Date()) {
+      throw new PatchBatchError("stale_resume_or_job", "Proposal batch is unavailable or already applied.", { httpStatus: 409 });
+    }
+    if (batch.revisionToken !== input.revisionToken) {
+      throw new PatchBatchError("stale_resume_or_job", "Proposal revision is stale.", { httpStatus: 409 });
+    }
+    await Promise.all([
+      tx.$queryRaw`SELECT "id" FROM "Resume" WHERE "id" = ${batch.masterResumeId} FOR SHARE`,
+      tx.$queryRaw`SELECT "id" FROM "Job" WHERE "id" = ${batch.jobId} FOR SHARE`,
+      tx.$queryRaw`SELECT "id" FROM "EvidenceItem" WHERE "userId" = ${input.userId} FOR SHARE`,
+      tx.$queryRaw`SELECT b."id" FROM "Bullet" b JOIN "EvidenceItem" e ON e."id" = b."evidenceId" WHERE e."userId" = ${input.userId} FOR SHARE OF b`,
+    ]);
+    const [master, job, evidence] = await Promise.all([
+      tx.resume.findFirst({ where: { id: batch.masterResumeId, userId: input.userId, isMaster: true, isProtected: true } }),
+      tx.job.findFirst({ where: { id: batch.jobId, OR: [{ userId: input.userId }, { userId: null }] } }),
+      tx.evidenceItem.findMany({ where: { userId: input.userId }, include: { bullets: { orderBy: [{ orderIndex: "asc" }, { id: "asc" }] } } }),
+    ]);
+    if (!master?.factSnapshot || !job) {
+      throw new PatchBatchError("stale_resume_or_job", "Master resume or job changed. Generate proposals again.", { httpStatus: 409 });
+    }
+    const mHash = masterHash(master);
+    const jHash = jobHash(job);
+    if (
+      mHash !== batch.masterFingerprint ||
+      jHash !== batch.jobFingerprint ||
+      (input.expectedMasterFingerprint && input.expectedMasterFingerprint !== mHash) ||
+      (input.expectedJobFingerprint && input.expectedJobFingerprint !== jHash)
+    ) {
+      throw new PatchBatchError("stale_resume_or_job", "Source changed while alternate was generated. Generate again.", { httpStatus: 409 });
+    }
+    if (input.expectedCitationFingerprint && input.expectedCitationFingerprint !== allEvidenceHash(evidence)) {
+      throw new PatchBatchError("evidence_changed", "Evidence Bank changed while alternate was generated. Generate again.", { httpStatus: 409 });
+    }
+    const proposals = proposalList(batch.proposals);
+    if (evidenceHash(evidence, proposals) !== batch.citationFingerprint) {
+      throw new PatchBatchError("evidence_changed", "Cited evidence changed. Generate proposals again.", { httpStatus: 409 });
+    }
+    const sourcePatch = proposals.find(p => p.id === input.sourcePatchId);
+    if (!sourcePatch || sourcePatch.alternateOf) {
+      throw new PatchBatchError("stale_resume_or_job", "Original proposal is unavailable in this batch.", { httpStatus: 409 });
+    }
+    const normalizedAlternate = PatchProposalSchema.parse({
+      ...input.alternate,
+      id: randomUUID(),
+      operation: sourcePatch.operation,
+      targetSection: sourcePatch.targetSection,
+      targetId: sourcePatch.targetId,
+      before: sourcePatch.before,
+      alternateOf: sourcePatch.id,
+    });
+    if (normalizedAlternate.after.trim() === sourcePatch.after.trim()) {
+      throw new PatchBatchError("missing_patch_anchor", "Alternate rewrite matches the existing suggestion.", { httpStatus: 422 });
+    }
+    validateProposalCitations([normalizedAlternate], evidence, input.userId);
+    const [verifiedAlternate] = validateProposalClaims([normalizedAlternate], evidence);
+    const nextProposals = [
+      ...proposals.filter(p => p.alternateOf !== sourcePatch.id),
+      normalizedAlternate,
+    ];
+    const cHash = evidenceHash(evidence, nextProposals);
+    const nextRevisionToken = sha({ mHash, jHash, cHash, proposals: nextProposals });
+    const validationContext = buildServerValidationContext(master, evidence, input.userId);
+    await tx.patchProposalBatch.update({
+      where: { id: batch.id },
+      data: {
+        proposals: nextProposals as unknown as Prisma.InputJsonValue,
+        citationFingerprint: cHash,
+        revisionToken: nextRevisionToken,
+      },
+    });
+    return {
+      batch: {
+        batchId: batch.id,
+        revisionToken: nextRevisionToken,
+        baseTypstSource: master.typstSource,
+        jobId: job.id,
+        evidenceRevision: validationContext.revision,
+      },
+      alternate: verifiedAlternate,
+      validationContext,
+    };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
 function validateProposalClaims(proposals: PatchProposal[], evidence: EvidenceSnapshot[]) {
   return proposals.map(proposal => {
     const claim = assessPatchClaim(proposal, evidence);
@@ -428,6 +531,14 @@ export async function applyProposalBatch(input: ApplyBatchInput) {
     if (selected.length !== selectedSet.size) {
       throw new PatchBatchError("stale_resume_or_job", "Unknown proposal ID.", { httpStatus: 409 });
     }
+    const selectedGroups = new Set<string>();
+    for (const p of selected) {
+      const groupKey = p.alternateOf ?? p.id;
+      if (selectedGroups.has(groupKey)) {
+        throw new PatchBatchError("missing_patch_anchor", "Only one rewrite per bullet can be applied.", { httpStatus: 409 });
+      }
+      selectedGroups.add(groupKey);
+    }
     validateProposalClaims(selected, evidence);
     let reconstructed;
     try {
@@ -447,7 +558,16 @@ export async function applyProposalBatch(input: ApplyBatchInput) {
         operation: p.operation, targetSection: p.targetSection, targetId: p.targetId,
         beforeContent: p.before, afterContent: p.after, evidenceCitations: JSON.stringify(p.evidenceIds),
         rationale: p.rationale, confidence: p.confidence, status: "ACCEPTED",
-        citations: { create: validateAndBuildPatchCitations(p, registry) },
+        citations: { create: validateAndBuildPatchCitations(p, registry).map(ref => {
+          // The verified rows are locked above. Never accept source text from a proposal.
+          const item = ref.evidenceId
+            ? evidence.find(row => row.id === ref.evidenceId)
+            : evidence.find(row => row.bullets.some(b => b.id === ref.bulletId));
+          const excerpt = ref.bulletId
+            ? item?.bullets.find(b => b.id === ref.bulletId)?.text
+            : item?.verifiedSummary;
+          return { ...ref, sourceTitle: item?.title, sourceExcerpt: excerpt };
+        }) },
       })) },
     }, include: { patches: { include: { citations: true } } } });
     await tx.patchProposalBatch.update({ where: { id: batch.id }, data: { status: "CONSUMED", consumedAt: new Date() } });

@@ -1,5 +1,17 @@
-import { EvidenceItemForPrompt, GeneratePatchesInput, TailorFeedbackContext } from "./types";
+import {
+  EvidenceItemForPrompt,
+  GenerateAlternatePatchInput,
+  GeneratePatchesInput,
+  TailorFeedbackContext,
+} from "./types";
 import { buildComposedSystemPrompt } from "./master-prompt";
+import {
+  buildWritingPreferencesInstruction,
+  formatWritingPreferencesSummary,
+  parseWritingPreferences,
+  writingPreferencesVersion,
+  type WritingPreferences,
+} from "./writing-preferences";
 
 function formatFeedback(feedback: TailorFeedbackContext) {
   return `- Overview Commentary: ${feedback.overviewCommentary}` +
@@ -12,7 +24,10 @@ function formatFeedback(feedback: TailorFeedbackContext) {
  * Enforces: zero-hallucination, mandatory evidence citations, explicit gap reporting,
  * Typst-clean output, and the PatchProposal JSON schema contract from docs/ai-guardrails.md.
  */
-export function buildPatchSystemPrompt(tailorFeedback?: TailorFeedbackContext): string {
+export function buildPatchSystemPrompt(
+  tailorFeedback?: TailorFeedbackContext,
+  writingPreferences?: WritingPreferences
+): string {
   let taskInstructions = `## TASK-SPECIFIC: STRUCTURED RESUME PATCH GENERATION
 
 Your task is to analyze a master resume (in Typst markup format) against a job description's extracted requirements, and propose specific, evidence-backed edits to tailor the resume for the target role.`;
@@ -67,12 +82,19 @@ You MUST return a single valid JSON object matching this exact schema:
 
 Return ONLY the JSON object. No markdown fences, no prose, no explanations outside the JSON.`;
 
+  if (writingPreferences) {
+    taskInstructions += `\n\n${buildWritingPreferencesInstruction(parseWritingPreferences(writingPreferences))}`;
+  }
+
   return buildComposedSystemPrompt(taskInstructions);
 }
 
 // Mask before clipping so credentials or contact details crossing a limit stay hidden.
 export function selectPatchData(input: GeneratePatchesInput, mask = (text: string) => text) {
   const { masterTypst, jobRequirements, evidenceItems, tailorFeedback } = input;
+  const writingPreferences = input.writingPreferences
+    ? parseWritingPreferences(input.writingPreferences)
+    : undefined;
   const evidence = mask(evidenceItems
     .slice(0, 40)
     .map((item) => formatEvidenceItem(item))
@@ -92,6 +114,12 @@ export function selectPatchData(input: GeneratePatchesInput, mask = (text: strin
       overviewCommentary: mask(tailorFeedback.overviewCommentary),
       nextStepsAdvice: tailorFeedback.nextStepsAdvice?.map(mask),
     },
+    ...(writingPreferences
+      ? {
+          writingPreferences,
+          writingPreferencesVersion: writingPreferencesVersion(writingPreferences),
+        }
+      : {}),
   };
 }
 
@@ -103,6 +131,9 @@ export function patchReviewSections(data: SelectedPatchData) {
     { title: "Job requirements", value: data.requirements },
     { title: "Verified evidence", value: data.evidence },
     ...(data.tailorFeedback ? [{ title: "Tailor feedback", value: formatFeedback(data.tailorFeedback) }] : []),
+    ...(data.writingPreferences
+      ? [{ title: "Writing preferences", value: formatWritingPreferencesSummary(data.writingPreferences) }]
+      : []),
   ];
 }
 
@@ -155,4 +186,74 @@ function formatEvidenceItem(item: EvidenceItemForPrompt): string {
 - Tags: ${item.tags.join(", ") || "none"}
 - Bullets:
 ${bullets || "  (no bullets)"}`;
+}
+
+export function buildAlternatePatchSystemPrompt(writingPreferences?: WritingPreferences): string {
+  let taskInstructions = `## TASK-SPECIFIC: SINGLE-BULLET ALTERNATE REWRITE
+
+Your task is to propose ONE meaningfully different alternative rewrite for a single selected resume bullet or summary, strictly grounded in the Evidence Bank.
+
+## CONSTRAINTS
+1. **EXACT BEFORE MATCH**: Copy \`before\` verbatim without altering a single character.
+2. **DISTINCT PHRASING OR EMPHASIS**: Propose an \`after\` that differs meaningfully from the current suggestion (for example, highlighting a different verified skill, tighter framing, or an alternate verified outcome from the Evidence Bank) while staying within the 1-page character budget (+15% max).
+3. **TYPST SYNTAX**: Preserve valid Typst emphasis (\`*bold*\`, \`_italic_\`) and escape special characters.
+4. **STRICT CITATIONS**: Cite only valid verified \`evidenceIds\` from the Evidence Bank.
+
+## OUTPUT FORMAT — STRICT JSON SCHEMA
+Return ONE JSON object matching this exact schema:
+\`\`\`json
+{
+  "patch": {
+    "id": "alt-<short-id>",
+    "operation": "MODIFY_BULLET" | "TWEAK_SUMMARY",
+    "targetSection": "<same targetSection>",
+    "targetId": "<optional targetId>",
+    "before": "<exact verbatim before text>",
+    "after": "<meaningfully different proposed replacement>",
+    "evidenceIds": ["<evidence-item-or-bullet-id>"],
+    "rationale": "<why this alternate phrasing emphasizes a useful angle>",
+    "confidence": 0.0 to 1.0
+  }
+}
+\`\`\`
+
+Return ONLY the JSON object. No markdown fences or prose.`;
+
+  if (writingPreferences) {
+    taskInstructions += `\n\n${buildWritingPreferencesInstruction(parseWritingPreferences(writingPreferences))}`;
+  }
+
+  return buildComposedSystemPrompt(taskInstructions);
+}
+
+export function buildAlternatePatchUserPrompt(input: GenerateAlternatePatchInput): string {
+  const { jobRequirements, evidenceItems, sourcePatch } = input;
+  const evidence = evidenceItems
+    .slice(0, 40)
+    .map((item) => formatEvidenceItem(item))
+    .join("\n\n")
+    .slice(0, 24_000);
+
+  return `## TARGET JOB REQUIREMENTS
+- Role: ${jobRequirements.roleTitle || "Not specified"}
+- Company: ${jobRequirements.company || "Not specified"}
+- Required Skills: ${jobRequirements.requiredSkills.join(", ") || "None specified"}
+- Preferred Skills: ${jobRequirements.preferredSkills.join(", ") || "None specified"}
+- Domain Concepts: ${jobRequirements.domainTerms.join(", ") || "None specified"}
+
+## SELECTED BULLET TO REWRITE (Propose ONE alternate version)
+- Operation: ${sourcePatch.operation}
+- Section: ${sourcePatch.targetSection}
+- Original (\`before\` — MUST stay verbatim):
+${sourcePatch.before}
+
+- Existing Suggestion (\`after\` — propose a different angle/wording):
+${sourcePatch.after}
+
+- Existing Cited IDs: ${sourcePatch.evidenceIds.join(", ") || "none"}
+
+## EVIDENCE BANK (Your ONLY source of truth)
+${evidence || "No evidence items available."}
+
+Return ONE valid JSON object with a \`patch\` field proposing an alternate rewrite for ONLY this bullet.`;
 }

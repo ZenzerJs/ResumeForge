@@ -1,6 +1,13 @@
 "use client";
 
 import { fetchWithUsage } from "@/lib/ai/usage";
+import { getRate } from "@/lib/ai/pricing";
+import { usesStandardEndpoint } from "@/lib/ai/request-preview";
+import {
+  resolveWritingPreferences,
+  WRITING_PREFERENCES_CHANGED_EVENT,
+} from "@/lib/ai/writing-preferences";
+import { WritingPreferencesOverride } from "@/components/ai/writing-preferences-override";
 
 import { useServerReview } from "@/components/ai/server-review";
 
@@ -689,6 +696,10 @@ export function TailorWorkspace() {
     evidenceRevision?: string;
   } | null>(null);
   const [patchReviewGeneration, setPatchReviewGeneration] = useState(0);
+  const [alternateLoadingIds, setAlternateLoadingIds] = useState<Set<string>>(() => new Set());
+  const [alternateErrors, setAlternateErrors] = useState<Record<string, string>>({});
+  const alternateControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const [alternateCostHint, setAlternateCostHint] = useState<string>("1 extra AI request for this bullet only");
   const [demoPatchBaseSource, setDemoPatchBaseSource] = useState<string | null>(null);
   const [isDemo, setIsDemo] = useState(false);
   const [resumeReady, setResumeReady] = useState<boolean | null>(null);
@@ -1337,6 +1348,12 @@ export function TailorWorkspace() {
   const patchInputRevision = React.useRef(0);
   const invalidatePatchRequest = useCallback(() => {
     patchInputRevision.current++;
+    for (const altController of alternateControllersRef.current.values()) {
+      altController.abort();
+    }
+    alternateControllersRef.current.clear();
+    setAlternateLoadingIds(new Set());
+    setAlternateErrors({});
     const controller = generatePatchesAbortRef.current;
     if (!controller) return;
     controller.abort();
@@ -1358,6 +1375,163 @@ export function TailorWorkspace() {
       if (scope.scopeResolved !== false) void loadEvidenceMetadata(Boolean(scope.demoMode || !scope.userId));
     }
   }), [invalidatePatchRequest, loadEvidenceMetadata, refreshProviderStatus]);
+  useEffect(() => {
+    window.addEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidatePatchRequest);
+    return () => window.removeEventListener(WRITING_PREFERENCES_CHANGED_EVENT, invalidatePatchRequest);
+  }, [invalidatePatchRequest]);
+
+  const handleRequestAlternate = useCallback(
+    async (sourcePatch: PatchProposal) => {
+      if (isDemo || !extractedRequirements || alternateControllersRef.current.has(sourcePatch.id)) {
+        return;
+      }
+      const controller = new AbortController();
+      alternateControllersRef.current.set(sourcePatch.id, controller);
+      setAlternateLoadingIds((prev) => new Set(prev).add(sourcePatch.id));
+      setAlternateErrors((prev) => {
+        if (!prev[sourcePatch.id]) return prev;
+        const next = { ...prev };
+        delete next[sourcePatch.id];
+        return next;
+      });
+
+      const expectedBase = masterTypstSource || activeVariantContent;
+      const expectedJobId = savedJobIdRef.current;
+      const expectedInputRevision = patchInputRevision.current;
+
+      try {
+        const aiSettings = await resolveClientProviderConfig();
+        if (controller.signal.aborted) return;
+        if (!aiSettings) {
+          setAlternateErrors((prev) => ({
+            ...prev,
+            [sourcePatch.id]: "Configure an AI provider in Settings before requesting an alternate.",
+          }));
+          return;
+        }
+
+        const activeWritingDocId = activeVariantId
+          ? `variant:${activeVariantId}`
+          : masterResumeId && masterResumeId !== "demo-local"
+            ? `resume:${masterResumeId}`
+            : expectedJobId
+              ? `job:${expectedJobId}`
+              : "local-draft";
+
+        const res = await fetchWithUsage(aiSettings, "/api/ai/generate-alternate-patch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            providerConfig: {
+              provider: aiSettings.provider,
+              apiKey: aiSettings.apiKey,
+              baseUrl: aiSettings.baseUrl || undefined,
+              model: aiSettings.model || undefined,
+            },
+            jobId: expectedJobId || undefined,
+            batchId: patchBatch?.batchId,
+            revisionToken: patchBatch?.revisionToken,
+            jobRequirements: {
+              requiredSkills: extractedRequirements.requiredSkills,
+              preferredSkills: extractedRequirements.preferredSkills,
+              domainTerms: extractedRequirements.domainTerms,
+              roleTitle: roleTitle || undefined,
+              company: company || undefined,
+            },
+            patch: {
+              id: sourcePatch.id,
+              operation: sourcePatch.operation,
+              targetSection: sourcePatch.targetSection,
+              targetId: sourcePatch.targetId,
+              before: sourcePatch.before,
+              after: sourcePatch.after,
+              evidenceIds: sourcePatch.evidenceIds,
+            },
+            writingPreferences: resolveWritingPreferences(activeWritingDocId).preferences,
+          }),
+        });
+
+        const { ok, data: json } = await readApiResponse<{
+          success?: boolean;
+          error?: string;
+          data?: {
+            alternate?: PatchProposal;
+            batch?: {
+              batchId: string;
+              revisionToken: string;
+              baseTypstSource: string;
+              jobId: string;
+              evidenceRevision?: string;
+            } | null;
+            validationContext?: TailoringValidationContext | null;
+          };
+        }>(res, "Could not generate alternate rewrite.");
+
+        if (
+          controller.signal.aborted ||
+          workspaceInvalidated() ||
+          patchInputRevision.current !== expectedInputRevision ||
+          savedJobIdRef.current !== expectedJobId ||
+          (masterTypstSource || activeVariantContent) !== expectedBase
+        ) {
+          return;
+        }
+
+        if (!ok || !json?.success || !json.data?.alternate) {
+          setAlternateErrors((prev) => ({
+            ...prev,
+            [sourcePatch.id]: json?.error || "Could not generate alternate rewrite.",
+          }));
+          return;
+        }
+
+        const alt = json.data.alternate;
+        setPatchVerified((prev) => [
+          ...prev.filter((p) => p.alternateOf !== sourcePatch.id),
+          alt,
+        ]);
+        setPatchDecisions((prev) => ({
+          ...prev,
+          [alt.id]: "pending",
+        }));
+        if (json.data.batch) {
+          setPatchBatch(json.data.batch);
+        }
+        if (json.data.validationContext) {
+          setValidationContext(json.data.validationContext);
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
+        setAlternateErrors((prev) => ({
+          ...prev,
+          [sourcePatch.id]:
+            err instanceof Error ? err.message : "Could not generate alternate rewrite.",
+        }));
+      } finally {
+        alternateControllersRef.current.delete(sourcePatch.id);
+        setAlternateLoadingIds((prev) => {
+          if (!prev.has(sourcePatch.id)) return prev;
+          const next = new Set(prev);
+          next.delete(sourcePatch.id);
+          return next;
+        });
+      }
+    },
+    [
+      isDemo,
+      extractedRequirements,
+      masterTypstSource,
+      activeVariantContent,
+      activeVariantId,
+      masterResumeId,
+      patchBatch,
+      roleTitle,
+      company,
+    ]
+  );
 
   const handleGeneratePatches = async () => {
     const inputRevision = patchInputRevision.current;
@@ -1416,6 +1590,13 @@ export function TailorWorkspace() {
         if (!jobId) throw new Error("Failed to save job posting before patch generation.");
       }
 
+      const activeWritingDocId = activeVariantId
+        ? `variant:${activeVariantId}`
+        : masterResumeId && masterResumeId !== "demo-local"
+          ? `resume:${masterResumeId}`
+          : savedJobIdRef.current
+            ? `job:${savedJobIdRef.current}`
+            : "local-draft";
       const url = isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches";
       const decision = await privacy.review("patches", url, {
         providerConfig: {
@@ -1431,6 +1612,7 @@ export function TailorWorkspace() {
           roleTitle: roleTitle || undefined,
           company: company || undefined,
         },
+        writingPreferences: resolveWritingPreferences(activeWritingDocId).preferences,
         ...(isDemo ? (demoContext || {}) : { jobId }),
       }, () =>
         !controller.signal.aborted &&
@@ -1525,7 +1707,16 @@ export function TailorWorkspace() {
       }
       setPatchDecisions(initialDecisions);
       setAcknowledgedSkills(new Set());
+      setAlternateErrors({});
       setPatchVerified(verifiedList);
+      const activeRate = usesStandardEndpoint(aiSettings.provider, aiSettings.baseUrl)
+        ? getRate(aiSettings.provider, aiSettings.model || "")
+        : null;
+      setAlternateCostHint(
+        activeRate
+          ? `1 extra AI request · est. rate $${activeRate.input}/$${activeRate.output} per 1M tokens`
+          : "1 extra AI request · rate Unknown"
+      );
       setPatchRejected(json.data.rejected || []);
       setPatchGaps(json.data.gaps || []);
       setPatchBatch(json.data.batch || null);
@@ -2976,6 +3167,26 @@ export function TailorWorkspace() {
                   </div>
                 </div>
 
+                <WritingPreferencesOverride
+                  documentId={
+                    activeVariantId
+                      ? `variant:${activeVariantId}`
+                      : masterResumeId && masterResumeId !== "demo-local"
+                        ? `resume:${masterResumeId}`
+                        : savedJobId
+                          ? `job:${savedJobId}`
+                          : "local-draft"
+                  }
+                  documentLabel={
+                    activeVariantId
+                      ? "this variant"
+                      : masterResumeId && masterResumeId !== "demo-local"
+                        ? "master resume"
+                        : "this draft"
+                  }
+                  compact
+                />
+
                 {(patchVerified.length > 0 || patchRejected.length > 0 || patchGaps.length > 0) &&
                 masterResumeId &&
                 (savedJobId || masterResumeId === "demo-local") ? (
@@ -3011,6 +3222,10 @@ export function TailorWorkspace() {
                     masterResumeId={masterResumeId === "demo-local" ? null : masterResumeId}
                     editorMode={editorMode}
                     preflightById={preflightById}
+                    onRequestAlternate={!isDemo ? handleRequestAlternate : undefined}
+                    alternateLoadingIds={alternateLoadingIds}
+                    alternateErrors={alternateErrors}
+                    alternateCostHint={alternateCostHint}
                     onApplySuccess={(variantId, mergedContent) => {
                       setActiveVariantContent(mergedContent);
                       clearPendingReviewChoices();
@@ -3335,6 +3550,7 @@ export function TailorWorkspace() {
             {savedJobId ? (
               <CoverLetterPanel
                 jobId={savedJobId}
+                variantId={activeVariantId ?? undefined}
                 masterTypstSource={masterTypstSource}
                 evidence={hasVerifiedEvidence ? Object.values(evidenceMetadata) : []}
                 company={company}
