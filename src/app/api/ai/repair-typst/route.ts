@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextResponse } from "next/server";
 import { TypstRepairInputSchema, MAX_REPAIR_SOURCE_LENGTH, MAX_REPAIR_ERROR_LENGTH } from "@/lib/ai/repair-schema";
 import { ProviderConfigSchema } from "@/lib/ai/types";
@@ -11,7 +12,9 @@ import { requireUserId } from "@/lib/security/auth-request";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
 
-export async function POST(request: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(request: Request) {
   const demoMode = isDemoMode();
   if (demoMode) {
     const hasOrigin = Boolean(request.headers.get("origin") || request.headers.get("referer"));

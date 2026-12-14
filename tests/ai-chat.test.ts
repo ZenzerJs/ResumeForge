@@ -163,6 +163,51 @@ describe("Career assistant chat", () => {
     expect(prisma.job.findFirst).not.toHaveBeenCalled();
   });
 
+  it("checks scoped context again and pauses before sharing tool results", async () => {
+    const key = "synthetic-opaque-marker";
+    const post = (digest?: string, continuation: Array<{ role: string; content: string }> = []) =>
+      chatPOST(new Request("http://localhost/api/ai/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          [digest ? "providerConfig" : "previewProvider"]: { provider: "openai", apiKey: key }, continuation,
+          review: { mode: digest ? "send" : "preview", digest, removeContact: true },
+          messages: [{ role: "user", content: "New-marker candidate@example.test " + key }],
+          context: { activeJobId: "job-1", typstSource: "Private résumé body" },
+        }),
+      }));
+    const job = { id: "job-1", roleTitle: "Engineer", company: "Dockside" };
+    vi.mocked(prisma.job.findFirst).mockResolvedValueOnce(job as never);
+    const preview = await post();
+    expect(preview.headers.get("cache-control")).toContain("no-store");
+    const initial = await preview.json();
+    expect(initial.sections[0].value).toContain("Dockside");
+    expect(initial.sections[0].value).toContain("New-marker");
+    expect(JSON.stringify(initial)).not.toMatch(/example.test|synthetic-opaque-marker|Private résumé body/);
+    expect((await post(initial.digest)).status).toBe(409);
+    expect(sendChatCompletion).not.toHaveBeenCalled();
+
+    vi.mocked(prisma.job.findFirst).mockResolvedValueOnce(job as never);
+    vi.mocked(sendChatCompletion).mockResolvedValueOnce({
+      content: "Checking layout",
+      toolCalls: [{ id: "inspect", name: "inspect_layout_budget", arguments: "{}" }],
+    });
+    const stream = await (await post(initial.digest)).text();
+    expect(sendChatCompletion).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendChatCompletion).mock.calls[0][1][1].content).toBe(initial.sections[0].value);
+    const lookup = stream.split("\n\n").find(line => line.includes('"review_lookup"'))!;
+    const { content, result } = JSON.parse(lookup.slice(6));
+    const continuation = [{ role: "assistant", content }, { role: "user", content: result }];
+    const next = await (await post(undefined, continuation)).json();
+    expect(next.sections.at(-1).value).toBe(result);
+    expect((await post(next.digest, [{ role: "user", content: "changed" }])).status).toBe(409);
+    expect(sendChatCompletion).toHaveBeenCalledTimes(1);
+    vi.mocked(sendChatCompletion).mockRejectedValueOnce(new Error(key));
+    const failure = await (await post(next.digest, continuation)).text();
+    expect(failure).toContain('"error"');
+    expect(failure).not.toContain(key);
+    expect(sendChatCompletion).toHaveBeenCalledTimes(2);
+  });
+
   it("chat API route scopes activeJobId lookup and omits unauthorized jobs", async () => {
     vi.mocked(prisma.job.findFirst).mockResolvedValueOnce(null);
     vi.mocked(sendChatCompletion).mockResolvedValueOnce({

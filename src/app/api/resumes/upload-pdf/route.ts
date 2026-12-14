@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parsePdfBuffer, convertTextToTypst, classifyPdfTextFallback } from "@/lib/pdf/parser";
@@ -73,7 +74,9 @@ function isPdfMagic(buffer: Buffer): boolean {
   return buffer.subarray(0, 5).toString("utf8") === "%PDF-";
 }
 
-export async function POST(request: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(request: Request) {
   if (request.method !== "POST") {
     return NextResponse.json({ success: false, error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
   }

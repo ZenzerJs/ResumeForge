@@ -179,25 +179,31 @@ export function BulkPdfDropzone({ onComplete }: Props) {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`group rounded-xl border-2 border-dashed glass-bar transition-all ${
+        className={`group relative rounded-sm text-[rgb(var(--paper-ink))] transition-colors ${
           isDragOver
-            ? "border-primary bg-primary/[0.08] shadow-[var(--shadow-2)]"
-            : "border-primary/40 hover:border-primary/75"
+            ? "bg-primary shadow-[var(--shadow-2)]"
+            : "bg-[rgb(var(--text-primary))] hover:bg-white"
         }`}
       >
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="w-full rounded-xl p-8 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="w-full rounded-sm px-6 py-7 sm:px-24 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-primary/25 bg-inset/80 text-primary group-hover:scale-105 transition-transform">
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute -top-4 right-4 hidden h-24 w-14 origin-top rotate-12 bg-[url('/paperclip.svg')] bg-contain bg-no-repeat sm:block motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out ${
+              isDragOver ? "motion-safe:-translate-y-2 motion-safe:rotate-3" : "motion-safe:[@media(hover:hover)]:group-hover:rotate-6"
+            }`}
+          />
+          <div className="mx-auto mb-2 flex items-center justify-center motion-safe:[@media(hover:hover)]:group-hover:-translate-y-0.5 motion-safe:transition-transform">
             <Upload className="h-5 w-5" aria-hidden="true" />
           </div>
-          <p className="text-sm font-semibold text-foreground">
+          <p className="text-lg font-bold tracking-tight">
             Drag and drop resume PDFs here, or click to select files
           </p>
-          <p className="mt-1 text-xs font-mono text-muted-foreground">
-            Client-side PDF parsing · Extracts roles, projects &amp; impact bullets into your Evidence Bank
+          <p className="mt-1 text-sm">
+            Your browser extracts roles, projects and accomplishments from each PDF.
           </p>
         </button>
         <input

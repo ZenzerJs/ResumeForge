@@ -1,5 +1,11 @@
 "use client";
 
+import { fetchWithUsage, UsageLimitError } from "@/lib/ai/usage";
+
+import { useServerReview } from "@/components/ai/server-review";
+import { REVIEW_CHANGED } from "@/components/ai/request-preview";
+import { workspaceStorage, workspaceSession } from "@/lib/workspace-storage";
+
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -44,7 +50,7 @@ export interface ActiveTailorJobSummary {
 function getSafeSessionStorage(): StorageLike | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage;
+    return workspaceSession;
   } catch {
     return null;
   }
@@ -53,7 +59,7 @@ function getSafeSessionStorage(): StorageLike | null {
 function getSafeLocalStorage(): StorageLike | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage;
+    return workspaceStorage;
   } catch {
     return null;
   }
@@ -300,6 +306,9 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
   const scopeRef = useRef<ApplicationAccountScope>({ scopeResolved: false });
 
   const listRef = useRef<HTMLDivElement>(null);
+  const { review, dialog } = useServerReview();
+  const latest = useRef({ typstSource, jobId, input, messages });
+  latest.current = { typstSource, jobId, input, messages };
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -336,7 +345,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
 
   useEffect(() => {
     try {
-      const stored = sessionStorage.getItem(STORAGE_KEY);
+      const stored = workspaceSession.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) setMessages(parsed);
@@ -354,7 +363,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-40)));
+      workspaceSession.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-40)));
     } catch {
       // ignore
     }
@@ -458,8 +467,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
       };
 
       const nextHistory = [...messages, userMessage];
-      setMessages(nextHistory);
-      setInput("");
+
       setError(null);
       setNoKeyError(false);
       setIsStreaming(true);
@@ -472,84 +480,88 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
       const tools: ToolCallRecord[] = [];
 
       try {
-        const res = await fetch("/api/ai/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            messages: buildChatMessagesWithJobContext(
-              nextHistory.map((m) => ({ role: m.role, content: m.content })),
-              jobSummary
-            ),
-            providerConfig: {
-              provider: aiSettings.provider,
-              apiKey: aiSettings.apiKey,
-              baseUrl: aiSettings.baseUrl || undefined,
-              model: aiSettings.model || undefined,
-            },
-            context: {
-              typstSource,
-              activeJobId,
-            },
-          }),
-        });
-
-        if (!res.ok || !res.body) {
-          const fallback = await res.json().catch(() => null);
-          throw new Error(fallback?.error || `Chat request failed (${res.status})`);
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        const applyChunk = (chunk: ChatStreamChunk) => {
-          if (chunk.type === "text") {
-            assembled += chunk.content;
-            setStreamingContent(assembled);
-          } else if (chunk.type === "tool_start") {
-            tools.push({
-              id: chunk.id,
-              name: chunk.name,
-              args: {},
-              state: "running",
-            });
-            setStreamingTools([...tools]);
-          } else if (chunk.type === "tool_result") {
-            const idx = tools.findIndex((t) => t.id === chunk.id);
-            const record: ToolCallRecord = {
-              id: chunk.id,
-              name: chunk.name,
-              args: {},
-              result: chunk.data,
-              state: "completed",
-            };
-            if (idx >= 0) tools[idx] = record;
-            else tools.push(record);
-            setStreamingTools([...tools]);
-          } else if (chunk.type === "error") {
-            throw new Error(chunk.message);
+        const url = "/api/ai/chat";
+        const conversation = buildChatMessagesWithJobContext(
+          nextHistory.map((m) => ({ role: m.role, content: m.content })), jobSummary
+        );
+        const continuation: Array<{ role: "user" | "assistant"; content: string }> = [];
+        for (let round = 0; round < 5; round++) {
+          const decision = await review(round ? "lookup" : "chat", url, {
+            messages: conversation, continuation, providerConfig: aiSettings,
+            context: { typstSource, activeJobId },
+          }, () => latest.current.typstSource === typstSource && latest.current.jobId === jobId &&
+            (round > 0 || (latest.current.input === input && latest.current.messages === messages)), controller.signal);
+          if (!decision || controller.signal.aborted) return;
+          const res = await fetchWithUsage(decision.usage, url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: decision.body,
+          });
+          if (res.status === 409) throw new Error(REVIEW_CHANGED);
+          if (!res.ok || !res.body) throw new Error("Chat failed.");
+          if (round === 0) {
+            setMessages(nextHistory);
+            setInput("");
           }
-        };
+          let lookup = false;
+          let completed = false;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split("\n\n");
-          buffer = parts.pop() || "";
-          for (const part of parts) {
-            const line = part.split("\n").find((l) => l.startsWith("data: "));
-            if (!line) continue;
-            let parsedChunk: ChatStreamChunk;
-            try {
-              parsedChunk = JSON.parse(line.slice(6)) as ChatStreamChunk;
-            } catch {
-              // skip malformed JSON chunk
-              continue;
+          const applyChunk = (chunk: ChatStreamChunk) => {
+            if (chunk.type === "text") {
+              assembled += chunk.content;
+              setStreamingContent(assembled);
+            } else if (chunk.type === "tool_start") {
+              tools.push({
+                id: chunk.id,
+                name: chunk.name,
+                args: {},
+                state: "running",
+              });
+              setStreamingTools([...tools]);
+            } else if (chunk.type === "tool_result") {
+              const idx = tools.findIndex((t) => t.id === chunk.id);
+              const record: ToolCallRecord = {
+                id: chunk.id,
+                name: chunk.name,
+                args: {},
+                result: chunk.data,
+                state: "completed",
+              };
+              if (idx >= 0) tools[idx] = record;
+              else tools.push(record);
+              setStreamingTools([...tools]);
+            } else if (chunk.type === "review_lookup") {
+              if (chunk.content) continuation.push({ role: "assistant", content: chunk.content });
+              continuation.push({ role: "user", content: chunk.result });
+              lookup = true;
+            } else if (chunk.type === "done") {
+              completed = true;
+            } else if (chunk.type === "error") {
+              throw new Error("Chat failed. Check your AI settings and try again.");
             }
-            applyChunk(parsedChunk);
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split("\n\n");
+            buffer = parts.pop() || "";
+            for (const part of parts) {
+              const line = part.split("\n").find((l) => l.startsWith("data: "));
+              if (!line) continue;
+              let chunk: ChatStreamChunk;
+              try { chunk = JSON.parse(line.slice(6)); } catch { continue; }
+              applyChunk(chunk);
+            }
           }
+          if (lookup && round < 4) continue;
+          if (!completed) throw new Error("Chat stopped.");
+          break;
         }
 
         if (!assembled.trim()) {
@@ -587,9 +599,10 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
             ]);
           }
         } else {
-          const msg = err instanceof Error ? err.message : "Chat failed.";
+          const msg = err instanceof UsageLimitError || (err instanceof Error && err.message === REVIEW_CHANGED)
+            ? err.message : "Chat failed. Check your AI settings and try again.";
           setError(msg);
-          if (msg.toLowerCase().includes("api key") || msg.toLowerCase().includes("provider")) {
+          if (!(err instanceof UsageLimitError) && (msg.toLowerCase().includes("api key") || msg.toLowerCase().includes("provider"))) {
             setNoKeyError(true);
           }
         }
@@ -600,7 +613,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
         abortRef.current = null;
       }
     },
-    [input, isStreaming, jobId, messages, typstSource]
+    [input, isStreaming, jobId, messages, typstSource, review]
   );
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -652,6 +665,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="chat-panel">
+      {dialog}
       {(activeJobSummary?.roleTitle || activeJobSummary?.company) && (
         <div
           data-testid="chat-active-job-banner"

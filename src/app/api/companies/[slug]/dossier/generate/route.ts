@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -16,7 +17,9 @@ const GenerateDossierBodySchema = z.object({
   providerConfig: ProviderConfigSchema.optional(),
 });
 
-export async function POST(
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(
   req: NextRequest,
   props: { params: Promise<{ slug: string }> }
 ) {

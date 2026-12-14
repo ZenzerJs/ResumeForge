@@ -1,15 +1,18 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
+import { shareAiResponse } from "@/lib/ai/share-ai-response";
 import { NextRequest, NextResponse } from "next/server";
 import { generateQualitativeReview } from "@/lib/ai/gateway";
 import { AtsQualitativeReviewSchema } from "@/lib/ai/qualitative-schema";
 import { extractJsonObject, normalizeQualitativeReviewPayload } from "@/lib/ai/json-response";
 import { ProviderConfigSchema } from "@/lib/ai/types";
-import { sanitizeError } from "@/lib/ai/redact";
+import { providerFailure } from "@/lib/ai/providers/response-error";
 import { z } from "zod";
 import { requireUserId } from "@/lib/security/auth-request";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
 
 const QualitativeReviewApiInputSchema = z.object({
+  evidenceRevision: z.string().optional(),
   providerConfig: ProviderConfigSchema,
   typstContent: z.string().min(1, "typstContent is required"),
   jobRequirements: z.object({
@@ -32,8 +35,11 @@ const QualitativeReviewApiInputSchema = z.object({
   }),
 });
 
-export async function POST(req: NextRequest) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(req: NextRequest) {
   try {
+    let userId: string | undefined;
     const demoMode = isDemoMode();
     if (demoMode) {
       if (!req.headers.get("origin") || !originAllowed(req)) {
@@ -46,6 +52,7 @@ export async function POST(req: NextRequest) {
     } else {
       const gated = await requireUserId(req);
       if (gated instanceof NextResponse) return gated;
+      userId = gated;
     }
 
     const raw = await req.text();
@@ -62,9 +69,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          error: sanitizeError(
-            `Invalid input: ${parseResult.error.issues.map((i) => i.message).join(", ")}`
-          ),
+          error: "Invalid input for qualitative review. Check your resume, job and AI settings.",
         },
         { status: 400 }
       );
@@ -84,64 +89,58 @@ export async function POST(req: NextRequest) {
       if (oversized) return NextResponse.json({ success: false, error: "Demo review input exceeds the supported size." }, { status: 413 });
     }
 
-    const gatewayResult = await generateQualitativeReview({
-      providerConfig: input.providerConfig,
-      typstContent: input.typstContent,
-      jobRequirements: input.jobRequirements,
-      rawDescription: input.rawDescription,
-      deterministicResult: input.deterministicResult as any,
+    const { providerConfig, ...fields } = input;
+    return await shareAiResponse(req, userId, "qualitative-review:v1", providerConfig, fields, async () => {
+      const gatewayResult = await generateQualitativeReview({
+        providerConfig: input.providerConfig,
+        typstContent: input.typstContent,
+        jobRequirements: input.jobRequirements,
+        rawDescription: input.rawDescription,
+        deterministicResult: input.deterministicResult as any,
+      });
+
+      if (!gatewayResult.success || !gatewayResult.rawJson) {
+        return NextResponse.json(providerFailure(gatewayResult.providerStatus), { status: 502 });
+      }
+
+      let parsedJson: unknown;
+      try {
+        parsedJson = extractJsonObject(gatewayResult.rawJson);
+      } catch {
+        return NextResponse.json(
+          {
+            success: false,
+            failureKind: "validation",
+            error:
+              "AI provider returned malformed JSON payload. Please retry — the model must return a single raw JSON object.",
+          },
+          { status: 502 }
+        );
+      }
+
+      const normalized = normalizeQualitativeReviewPayload(parsedJson);
+      const schemaValidation = AtsQualitativeReviewSchema.safeParse(normalized);
+      if (!schemaValidation.success || (parsedJson && typeof parsedJson === "object" && "error" in parsedJson)) {
+        return NextResponse.json(
+          {
+            success: false,
+            failureKind: "validation",
+            error: "AI qualitative output failed schema validation. Retry or choose another model.",
+          },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        data: schemaValidation.data,
+      });
     });
-
-    if (!gatewayResult.success || !gatewayResult.rawJson) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: sanitizeError(gatewayResult.error || "Failed to generate qualitative review."),
-        },
-        { status: 502 }
-      );
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = extractJsonObject(gatewayResult.rawJson);
-    } catch {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "AI provider returned malformed JSON payload. Please retry — the model must return a single raw JSON object.",
-        },
-        { status: 502 }
-      );
-    }
-
-    const normalized = normalizeQualitativeReviewPayload(parsedJson);
-    const schemaValidation = AtsQualitativeReviewSchema.safeParse(normalized);
-    if (!schemaValidation.success) {
-      const details = schemaValidation.error.issues
-        .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
-        .join("; ");
-      return NextResponse.json(
-        {
-          success: false,
-          error: `AI qualitative output failed schema validation: ${details}`,
-        },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({
-      success: true,
-      data: schemaValidation.data,
-    });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
-        error: sanitizeError(
-          `Server error during qualitative review: ${err instanceof Error ? err.message : String(err)}`
-        ),
+        error: "Server error during qualitative review. Please try again later.",
       },
       { status: 500 }
     );

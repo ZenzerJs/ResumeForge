@@ -41,6 +41,10 @@ export const ChatRequestSchema = z.object({
       content: z.string(),
     })
   ).min(1),
+  continuation: z.array(z.object({
+    role: z.enum(["user", "assistant"]),
+    content: z.string(),
+  })).max(8).optional(),
   providerConfig: ProviderConfigSchema,
   context: z.object({
     typstSource: z.string().optional(),
@@ -55,5 +59,6 @@ export type ChatStreamChunk =
   | { type: "text"; content: string }
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool_result"; id: string; name: string; data: unknown }
+  | { type: "review_lookup"; content: string; result: string }
   | { type: "done" }
   | { type: "error"; message: string };
