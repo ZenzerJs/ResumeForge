@@ -17,7 +17,7 @@ import {
 import { TopNav } from "@/components/navigation/top-nav";
 import { LandingAtmosphere } from "@/components/landing/landing-atmosphere";
 import { AmbientColorBlobs } from "@/components/design-system/workspace-atmosphere";
-import { ProductProofCard } from "@/components/landing/product-proof-card";
+import { LandingShowcase } from "./landing-showcase";
 import { LandingFooter } from "@/components/landing/landing-footer";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import type { DashboardStats } from "@/lib/db/stats";
@@ -82,15 +82,6 @@ export interface OnboardingChecklistState {
 }
 
 const DEMO_SAMPLE_ID_PREFIX = "demo-sample-";
-
-const WORKSPACE_LINKS = [
-  { href: "/editor", label: "Edit your resume", description: "Update your master resume, preview the page, and export a PDF." },
-  { href: "/library", label: "Save work you can verify", description: "Keep a record of what you built, used, and achieved." },
-  { href: "/tailor", label: "Tailor for a role", description: "See where your experience fits and review each suggested edit." },
-  { href: "/tracker", label: "Track applications", description: "Keep saved roles, interviews, and application status in one place." },
-  { href: "/settings", label: "Set up an AI provider", description: "Choose a provider and test your connection." },
-  { href: "/practice", label: "Practice for interviews", description: "Work through coding and behavioral questions." },
-];
 
 const EMPTY_GUEST_EVIDENCE: GuestEvidenceSummary = {
   personalVerifiedCount: 0,
@@ -926,31 +917,17 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
           </div>
         ) : null}
 
-        {/* Hero Section with Staggered Reveal */}
-        <section className="relative min-h-[680px] flex items-center px-6 md:px-12 max-w-7xl mx-auto w-full z-10 py-12">
-          <div className="grid md:grid-cols-2 gap-12 items-center relative z-10 w-full">
-            {/* Hero Text Left Column with clear-window glass backing plane */}
-            <div
-              data-testid="landing-hero-copy-glass"
-              className="flex flex-col gap-6 rounded-[14px] glass-pane p-6 sm:p-8"
-            >
-              {!isSignedInViewer && (
+        <LandingShowcase
+          demoMode={demoMode}
+          badge={!isSignedInViewer && (
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-hairline bg-inset/80 w-fit">
                   <span className="h-2 w-2 rounded-full bg-signal shadow-[0_0_0_3px_rgb(var(--accent-contrast)/0.2)]" aria-hidden />
                   <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden />
                   <span className="font-mono text-xs text-text-secondary">Guest drafts stay in your browser · Use your own AI key</span>
                 </div>
-              )}
-
-              <h1 className="text-4xl md:text-5xl lg:text-6xl text-foreground leading-tight font-bold tracking-[-0.04em] text-pretty">
-                Tailor your resume. <span className="text-ember-gradient">Keep every claim true.</span>
-              </h1>
-
-              <p className="text-on-surface-variant text-base md:text-lg max-w-xl leading-relaxed">
-                Built first for SWE and technical internship applicants. Tailor a protected master resume to each role, review every proposed edit before it applies, and use your own AI key.
-              </p>
-
-              <div className="flex items-center gap-4 pt-2 flex-wrap">
+          )}
+        >
+          <div className="flex items-center gap-4 pt-2 flex-wrap">
                 {savedRole ? (
                   <>
                     <Link
@@ -1018,38 +995,11 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                 </Link>
               </div>
-            </div>
-
-            <ProductProofCard />
-          </div>
-        </section>
-
+        </LandingShowcase>
         <div className="relative overflow-hidden" data-testid="landing-lower-atmosphere-stage">
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px ombre-divider" />
           <AmbientColorBlobs testId="landing-lower-blobs" variant="landing-lower" />
           <div className="relative z-10 mx-auto w-full max-w-7xl px-6 md:px-12">
-            <section className="py-10 md:py-12" data-testid="capability-grid-section" aria-labelledby="workspace-tools-heading">
-              <h2 id="workspace-tools-heading" className="mb-4 text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-                Workspace tools
-              </h2>
-              <ul className="grid gap-x-10 sm:grid-cols-2">
-                {WORKSPACE_LINKS.map(({ href, label, description }) => (
-                  <li key={href} className="min-w-0 border-t border-hairline">
-                    <Link
-                      href={href}
-                      className="group flex items-center justify-between gap-4 rounded-[6px] px-2 py-3 hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span>
-                        <span className="block font-semibold text-foreground group-hover:text-primary">{label}</span>
-                        <span className="block text-sm text-on-surface-variant">{description}</span>
-                      </span>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-
             <section className="border-y border-hairline" aria-label="Scoring and architecture">
               <details
                 className="group"

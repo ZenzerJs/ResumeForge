@@ -39,15 +39,16 @@ test.describe("Phase 10 — Production Polish & Editorial Landing Motion E2E Tes
     expect(manifestJson.short_name).toBe("ResumeForge");
   });
 
-  test("4. Landing page proof mockup is explicitly labeled WORKSPACE PREVIEW and illustrative", async ({ page }) => {
+  test("4. Landing page separates and restacks the illustrated resume", async ({ page }) => {
     await page.goto("/");
     await page.waitForLoadState("networkidle");
 
-    const proofCard = page.locator('[data-testid="product-proof-card"]');
-    await expect(proofCard).toBeVisible();
-    await expect(proofCard).toContainText("Sample Workspace Layout");
-    await expect(proofCard).toContainText("Protected Master");
-    await expect(proofCard).not.toContainText("87/100");
+    const art = page.locator("#art");
+    await expect(art).toBeVisible();
+    await page.getByRole("button", { name: "Separate layers" }).click();
+    await expect(art).toHaveClass(/open/);
+    await page.getByRole("button", { name: "Stack layers" }).click();
+    await expect(art).not.toHaveClass(/open/);
   });
 
   test("5. Public landing page keeps workspace quick-start checklist off marketing hero", async ({ page }) => {
@@ -73,21 +74,14 @@ test.describe("Phase 10 — Production Polish & Editorial Landing Motion E2E Tes
 
     const grid = page.getByTestId("capability-grid-section");
 
-    const editorLink = grid.locator('a[href="/editor"]');
-    await expect(editorLink).toBeVisible();
-
-    const tailorLink = grid.locator('a[href="/tailor"]');
-    await expect(tailorLink).toBeVisible();
-
-    const trackerLink = grid.locator('a[href="/tracker"]');
-    await expect(trackerLink).toBeVisible();
-
-    const libraryLink = grid.locator('a[href="/library"]');
-    await expect(libraryLink).toBeVisible();
-
-    const settingsLink = grid.locator('a[href="/settings"]');
-    await expect(settingsLink).toBeVisible();
-    await expect(grid.locator('a[href="/practice"]')).toBeVisible();
+    await grid.scrollIntoViewIfNeeded();
+    const entries = grid.locator("button.entry");
+    await expect(entries.first()).toHaveAttribute("aria-expanded", "true");
+    const paths = ["/editor", "/library", "/tailor", "/tracker", "/settings", "/practice"];
+    for (const [i, path] of paths.entries()) {
+      if (i) await entries.nth(i).click();
+      await expect(grid.locator(`a[href="${path}"]`)).toBeVisible();
+    }
   });
 
   test("8. prefers-reduced-motion: reduce renders landing page cleanly", async ({ page }) => {
@@ -133,4 +127,24 @@ test.describe("Phase 10 — Production Polish & Editorial Landing Motion E2E Tes
     await expect(page).toHaveURL(/\/privacy/);
     await expect(page.locator("h1")).toHaveText("Privacy Policy");
   });
+});
+
+test("Landing examples update match scores and turn notebook pages", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  for (const [i, score] of [93, 86, 63].entries()) {
+    await page.locator("#match .role").nth(i).click();
+    await expect(page.locator("#match #pct")).toHaveText(score + "%");
+    await expect(page.locator("#match summary")).toContainText(score + "%");
+  }
+
+  const canvas = page.locator("#built canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) =>
+    node.getContext("2d")?.getImageData(1200, 900, 1, 1).data[3],
+  )).toBe(255);
+  await page.getByRole("button", { name: "Open Scoring", exact: true }).click();
+  await expect(page.locator("#chapter3")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#chapter4")).toBeVisible();
 });

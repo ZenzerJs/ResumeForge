@@ -167,11 +167,12 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
     );
     expect(homeBlobAnims.every((anim) => anim === "none")).toBe(true);
 
-    const proofCard = page.getByTestId("product-proof-card");
-    await expect(proofCard).toBeVisible();
-    await proofCard.hover();
-    expect(await proofCard.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
+    const heroArt = page.locator(".artwork");
+    await expect(heroArt).toBeVisible();
+    await heroArt.hover();
+    expect(await heroArt.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
 
+    await page.locator("#folder").scrollIntoViewIfNeeded();
     const workspaceLink = page.getByTestId("capability-grid-section").locator("a").first();
     await expect(workspaceLink).toBeVisible();
     await workspaceLink.hover();

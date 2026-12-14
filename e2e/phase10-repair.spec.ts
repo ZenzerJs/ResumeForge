@@ -197,9 +197,7 @@ test.describe("Task 10.4 & Task 10.5 — Atmospheric Landing & Typst Repair Assi
     const headline = page.locator("h1");
     await expect(headline).toContainText("Tailor your resume. Keep every claim true.");
 
-    // Verify proof card container exists
-    const proofCard = page.locator('[data-testid="product-proof-card"]');
-    await expect(proofCard).toBeVisible();
+    await expect(page.locator("#art")).toBeVisible();
 
     // Check no horizontal overflow
     const hasHorizontalOverflow = await page.evaluate(() => {
