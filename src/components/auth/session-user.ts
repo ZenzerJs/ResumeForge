@@ -1,3 +1,5 @@
+import { bindWorkspace, invalidateWorkspace, workspaceInvalidated } from "@/lib/workspace-storage";
+
 export type SessionUser = {
   id: string;
   email: string;
@@ -5,6 +7,7 @@ export type SessionUser = {
 };
 
 export type SessionPayload = {
+  success?: boolean;
   data?: SessionUser | null;
   guest?: boolean;
   error?: boolean;
@@ -41,22 +44,64 @@ export function resetDemoConfigCache(): void {
   demoFetchedAt = 0;
 }
 
-/** One shared /api/auth/me request per page load (nav, banner, and shell all read it). */
-export function fetchSessionPayload(): Promise<SessionPayload> {
-  if (inflight && Date.now() - fetchedAt < SESSION_TTL_MS) return inflight;
-  fetchedAt = Date.now();
-  const request = fetch("/api/auth/me")
-    .then(async (res) => {
-      if (!res.ok) {
-        if (inflight === request) inflight = null;
-        return { data: null, guest: false, error: true } as SessionPayload;
+export const SESSION_CHANGED = "resumeforge_session_changed";
+const UNKNOWN: SessionPayload = { data: null, guest: false, error: true };
+let pending = false;
+
+export function leaveWorkspace(announce = false) {
+  if (workspaceInvalidated()) return;
+  window.dispatchEvent(new Event("resumeforge:leaving-workspace"));
+  invalidateWorkspace();
+  inflight = null;
+  document.body.hidden = true;
+  if (announce) {
+    try {
+      localStorage.setItem(SESSION_CHANGED, crypto.randomUUID());
+    } catch {
+      try {
+        const channel = new BroadcastChannel(SESSION_CHANGED);
+        channel.postMessage("changed");
+        channel.close();
+      } catch {
+        // Focus revalidation still works if the browser blocks both channels.
       }
-      return (await res.json()) as SessionPayload;
-    })
-    .catch(() => {
-      if (inflight === request) inflight = null;
-      return { data: null, guest: false, error: true } as SessionPayload;
-    });
+    }
+  } else {
+    window.location.reload();
+  }
+}
+
+/** Share pending checks. Revalidate on focus without retargeting a mounted editor. */
+export function fetchSessionPayload(refresh = false): Promise<SessionPayload> {
+  if (workspaceInvalidated()) return Promise.resolve(UNKNOWN);
+  if (inflight && (pending || (!refresh && Date.now() - fetchedAt < SESSION_TTL_MS))) return inflight;
+  pending = true;
+  const request = Promise.all([
+    fetch("/api/auth/me", { cache: "no-store" }).then(async (res): Promise<SessionPayload> =>
+      res.ok ? res.json() : UNKNOWN
+    ).catch(() => UNKNOWN),
+    typeof window === "undefined" ? DEFAULT_DEMO_CONFIG : fetchDemoConfig(),
+  ]).then(([session, config]): SessionPayload => {
+    if (inflight !== request) return UNKNOWN;
+    pending = false;
+    const id = session?.data?.id;
+    const valid = session && !session.error && session.success !== false;
+    const account = valid && !session.guest && typeof id === "string" && id.trim()
+      ? `account:${encodeURIComponent(id)}` as const : null;
+    const guest = valid && session.guest === true && session.data === null;
+    if (!config.demoMode && !account && !guest) {
+      inflight = null;
+      return UNKNOWN;
+    }
+    if (typeof window !== "undefined" && !bindWorkspace(
+      config.demoMode ? "demo" : account ?? "guest"
+    )) {
+      leaveWorkspace();
+      return UNKNOWN;
+    }
+    fetchedAt = Date.now();
+    return config.demoMode ? { data: null, guest: true } : session;
+  });
   inflight = request;
   return request;
 }
@@ -67,10 +112,10 @@ export async function fetchSessionUser(): Promise<SessionUser | null> {
 }
 
 export async function signOutAndRedirect(path = "/") {
-  inflight = null;
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } finally {
+    leaveWorkspace(true);
     window.location.assign(path);
   }
 }
