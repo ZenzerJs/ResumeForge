@@ -123,7 +123,9 @@ test.describe("WS0 — UX Bug Fixes & Staged AI Feedback", () => {
     const tools = page.getByTestId("capability-grid-section");
     await expect(tools).toBeVisible();
     await expect(tools.locator(".animate-marquee")).toHaveCount(0);
+    await tools.scrollIntoViewIfNeeded();
     await expect(tools.getByRole("link", { name: /edit your resume/i })).toBeVisible();
+    await tools.getByRole("button", { name: "Tailor", exact: true }).click();
     await expect(tools.getByRole("link", { name: /tailor for a role/i })).toBeVisible();
   });
 });
