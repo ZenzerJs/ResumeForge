@@ -1,5 +1,10 @@
 "use client";
 
+import { fetchWithUsage, UsageLimitError } from "@/lib/ai/usage";
+
+import { workspaceStorage, workspaceSession, workspaceInvalidated, isGuestWorkspace } from "@/lib/workspace-storage";
+import { recordRecent } from "@/lib/tailor/recent-items";
+
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -11,6 +16,8 @@ import {
   parsePersistedLayout,
   serializeLayoutState,
   EDITOR_LAYOUT_STORAGE_KEY,
+  ASSISTANT_WINDOW_KEY,
+  AI_POPPED_OUT_KEY,
   DEFAULT_EDITOR_LAYOUT,
   getDesktopPanelLayout,
   MIN_PANEL_SIZES,
@@ -55,7 +62,6 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { clearDemoSamplesForPersonalResume, getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import {
-  hasPendingGuestDraftInStorage,
   isCustomGuestDraftSource,
 } from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
@@ -67,13 +73,17 @@ import {
   type ApplicationAccountScope,
 } from "@/lib/tailor/application-context";
 
+const VersionComparison = dynamic(() => import("./version-comparison"), { ssr: false });
+
 const STORAGE_KEY = "resumeforge_typst_source";
 const COMPILE_DEBOUNCE_MS = 400;
 const SOURCE_PERSIST_MS = 500;
+const DRAFT_SAVE_ERROR = "This browser couldn’t save your draft. Copy your edits before leaving.";
 
 import { ResumeFacts } from "@/lib/facts/types";
 import { extractResumeFacts } from "@/lib/facts/extract";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
+import { useRequestPreview } from "@/components/ai/request-preview";
 
 import { ConfirmMasterDialog } from "./confirm-master-dialog";
 import {
@@ -105,6 +115,8 @@ export interface DocumentMetadata {
   type: DocumentType;
   title: string;
   id?: string;
+  company?: string;
+  roleTitle?: string;
 }
 
 export function getEditorBannerVisibility(params: {
@@ -180,6 +192,11 @@ export function EditorWorkspace() {
   const [error, setError] = useState<{ message: string; line?: number; column?: number } | null>(null);
   const [isCompiling, setIsCompiling] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<WorkspacePanelTab>("editor");
+  const [focusView, setFocusView] = useState<"edit" | "preview" | null>(null);
+  const [draftState, setDraftState] = useState<"pending" | "saved" | "failed">("pending");
+  const focusTrigger = useRef<HTMLButtonElement>(null);
+  const exitFocus = useRef<HTMLButtonElement>(null);
+  const wasFocused = useRef(false);
   const modeParam = normalizeEditorModeParam(searchParams.get("mode"));
   const hasExplicitModeRef = useRef<boolean>(modeParam !== null);
   const hasResolvedDocModeRef = useRef<boolean>(false);
@@ -234,6 +251,7 @@ export function EditorWorkspace() {
   });
   const [evidenceExtractToast, setEvidenceExtractToast] = useState<string | null>(null);
   const [isExtractingEvidence, setIsExtractingEvidence] = useState<boolean>(false);
+  const privacy = useRequestPreview();
   // Phase 11: Master Fact Snapshot state (strictly from frozen Master Resume + verified Evidence Bank)
   const [masterFacts, setMasterFacts] = useState<ResumeFacts | null>(null);
   const [hasAiPatchedBuffer, setHasAiPatchedBuffer] = useState<boolean>(false);
@@ -260,7 +278,7 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     if (docMetadata.id && typeof window !== "undefined") {
-      const isDismissed = sessionStorage.getItem(`resumeforge_dismissed_banner_${docMetadata.id}`);
+      const isDismissed = workspaceSession.getItem(`resumeforge_dismissed_banner_${docMetadata.id}`);
       if (isDismissed === "true") {
         setIsConversionBannerDismissed(true);
       }
@@ -270,7 +288,7 @@ export function EditorWorkspace() {
   const handleDismissConversionBanner = () => {
     setIsConversionBannerDismissed(true);
     if (docMetadata.id && typeof window !== "undefined") {
-      sessionStorage.setItem(`resumeforge_dismissed_banner_${docMetadata.id}`, "true");
+      workspaceSession.setItem(`resumeforge_dismissed_banner_${docMetadata.id}`, "true");
     }
   };
 
@@ -283,6 +301,8 @@ export function EditorWorkspace() {
   const mobileActionsTriggerRef = useRef<HTMLButtonElement>(null);
   const masterReturnFocusRef = useRef<HTMLElement | null>(null);
   const [layout, setLayout] = useState<Record<string, number>>(DEFAULT_EDITOR_LAYOUT.sizes);
+  const [twoPane, setTwoPane] = useState<Layout>(TWO_PANE_EDITOR_LAYOUT);
+  const [resetMessage, setResetMessage] = useState("");
   const [isAiCollapsed, setIsAiCollapsed] = useState<boolean>(DEFAULT_EDITOR_LAYOUT.isAiCollapsed);
   const [isAiPoppedOut, setIsAiPoppedOut] = useState<boolean>(false);
   const [isAiSheetOpen, setIsAiSheetOpen] = useState<boolean>(false);
@@ -290,6 +310,39 @@ export function EditorWorkspace() {
   const [isDesktop, setIsDesktop] = useState(true);
   const [isXlDesktop, setIsXlDesktop] = useState(true);
   const [hosts, setHosts] = useState<EditorPaneHosts | null>(null);
+  const editorScroll = useRef<{ node: HTMLElement; top: number; left: number }[]>([]);
+  const changeFocusView = useCallback((next: "edit" | "preview" | null) => {
+    if (hosts && focusView !== "preview") {
+      editorScroll.current = Array.from(hosts.code.querySelectorAll<HTMLElement>(".cm-scroller, .overflow-auto, .overflow-y-auto"))
+        .filter(node => node.scrollTop || node.scrollLeft)
+        .map(node => ({ node, top: node.scrollTop, left: node.scrollLeft }));
+    }
+    setFocusView(next);
+  }, [hosts, focusView]);
+
+  useLayoutEffect(() => {
+    if (focusView && !wasFocused.current) exitFocus.current?.focus({ preventScroll: true });
+    if (!focusView && wasFocused.current) focusTrigger.current?.focus({ preventScroll: true });
+    wasFocused.current = Boolean(focusView);
+    if (focusView === "preview") return;
+    for (const { node, top, left } of editorScroll.current) {
+      node.scrollTop = top;
+      node.scrollLeft = left;
+    }
+    editorScroll.current = [];
+  }, [focusView]);
+
+  useEffect(() => {
+    if (!focusView) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open],.cm-tooltip-autocomplete')) return;
+      event.preventDefault();
+      changeFocusView(null);
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [focusView, changeFocusView]);
   const isDesktopRef = useRef<boolean>(true);
   const isXlDesktopRef = useRef<boolean>(true);
   const isAiCollapsedRef = useRef<boolean>(isAiCollapsed);
@@ -335,12 +388,13 @@ export function EditorWorkspace() {
       let isPoppedOut = false;
       try {
         savedLayout = localStorage.getItem(EDITOR_LAYOUT_STORAGE_KEY);
-        isPoppedOut = localStorage.getItem("resumeforge_ai_popped_out") === "true";
+        isPoppedOut = localStorage.getItem(AI_POPPED_OUT_KEY) === "true";
       } catch {
         // Storage is optional for the editor layout.
       }
       const persisted = parsePersistedLayout(savedLayout, demoMode);
       setLayout(persisted.sizes);
+      setTwoPane(persisted.twoPane ?? TWO_PANE_EDITOR_LAYOUT);
       setIsAiCollapsed(persisted.isAiCollapsed);
       isAiCollapsedRef.current = persisted.isAiCollapsed;
       setIsAiPoppedOut(isPoppedOut);
@@ -364,20 +418,27 @@ export function EditorWorkspace() {
     isAiCollapsedRef.current = collapsed;
   }, []);
 
-  const persistLayoutState = (sizes: Record<string, number>, collapsed: boolean) => {
+  const persistLayoutState = useCallback((sizes: Record<string, number>, collapsed: boolean, narrow = twoPane) => {
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem(
         EDITOR_LAYOUT_STORAGE_KEY,
-        serializeLayoutState(sizes, collapsed)
+        serializeLayoutState(sizes, collapsed, narrow)
       );
     } catch {
       // ignore write errors
     }
-  };
+  }, [twoPane]);
 
   const saveDesktopLayout = (sizes: Layout) => {
-    if (!isXlDesktopRef.current) return;
+    if (!isDesktopRef.current) return;
+    if (!isXlDesktopRef.current) {
+      if ("panel-ai" in sizes) return;
+      setTwoPane(sizes);
+      persistLayoutState(layout, isAiCollapsed, sizes);
+      return;
+    }
+    if (!("panel-ai" in sizes)) return;
     const collapsed = sizes["panel-ai"] === 0;
     setLayout(sizes);
     updateAiCollapsedState(collapsed);
@@ -392,6 +453,25 @@ export function EditorWorkspace() {
     // The library runs the double-click reset before this event handler.
     const sizes = panelGroupRef.current?.getLayout();
     if (sizes) saveDesktopLayout(sizes);
+  };
+
+  const resetEditorLayout = () => {
+    const defaults = DEFAULT_EDITOR_LAYOUT;
+    setLayout(defaults.sizes);
+    setTwoPane(TWO_PANE_EDITOR_LAYOUT);
+    updateAiCollapsedState(defaults.isAiCollapsed);
+    setIsAiSheetOpen(false);
+    setIsAiPoppedOut(false);
+    isAiPoppedOutRef.current = false;
+    panelGroupRef.current?.setLayout(isXlDesktopRef.current
+      ? getDesktopPanelLayout(defaults.sizes, defaults.isAiCollapsed)
+      : TWO_PANE_EDITOR_LAYOUT);
+    let cleared = true;
+    for (const key of [EDITOR_LAYOUT_STORAGE_KEY, AI_POPPED_OUT_KEY, ASSISTANT_WINDOW_KEY]) {
+      try { localStorage.removeItem(key); } catch { cleared = false; }
+    }
+    setResetMessage(cleared ? "Editor layout reset." : "Layout reset for this session. Browser storage unavailable.");
+    scheduleUiTimer(() => setResetMessage(""), 4000);
   };
 
   const setDockCollapsed = useCallback((collapsed: boolean, persist: boolean) => {
@@ -411,14 +491,14 @@ export function EditorWorkspace() {
     setLayout(sizes);
     updateAiCollapsedState(isCollapsed);
     if (persist) persistLayoutState(sizes, isCollapsed);
-  }, [aiPanelRef, layout, panelGroupRef, updateAiCollapsedState]);
+  }, [aiPanelRef, layout, panelGroupRef, updateAiCollapsedState, persistLayoutState]);
 
   const handleToggleAiPopOut = useCallback(() => {
     const next = !isAiPoppedOutRef.current;
     setIsAiPoppedOut(next);
     isAiPoppedOutRef.current = next;
     try {
-      localStorage.setItem("resumeforge_ai_popped_out", String(next));
+      localStorage.setItem(AI_POPPED_OUT_KEY, String(next));
     } catch {
       // Storage is optional for the editor layout.
     }
@@ -467,7 +547,7 @@ export function EditorWorkspace() {
       const demoConfig = await fetchDemoConfig();
       setIsDemoMode(Boolean(demoConfig?.demoMode));
       if (demoConfig?.demoMode) {
-        const rawSnapshot = localStorage.getItem("resumeforge_demo_master_facts");
+        const rawSnapshot = workspaceStorage.getItem("resumeforge_demo_master_facts");
         setMasterFacts(rawSnapshot ? JSON.parse(rawSnapshot) as ResumeFacts : null);
         return;
       }
@@ -505,7 +585,7 @@ export function EditorWorkspace() {
     setDocumentError(null);
     const persistedAiPatched =
       typeof window !== "undefined" &&
-      sessionStorage.getItem("resumeforge_ai_patched_buffer") === "true";
+      workspaceSession.getItem("resumeforge_ai_patched_buffer") === "true";
     setHasAiPatchedBuffer(persistedAiPatched);
     try {
       const demoConfig = await fetchDemoConfig();
@@ -514,10 +594,10 @@ export function EditorWorkspace() {
       }
       if (demoConfig?.demoMode) {
         initializeDemoSamples();
-        const personalSource = localStorage.getItem(STORAGE_KEY);
+        const personalSource = workspaceStorage.getItem(STORAGE_KEY);
         if (personalSource?.trim()) clearDemoSamplesForPersonalResume(personalSource);
         await loadFrozenMasterSnapshot();
-        const localSource = localStorage.getItem(STORAGE_KEY);
+        const localSource = workspaceStorage.getItem(STORAGE_KEY);
         if (current()) {
           if (localSource?.trim()) {
             setSource(localSource);
@@ -530,8 +610,8 @@ export function EditorWorkspace() {
             if (!current()) return;
             setSource(starter);
             setDocMetadata({ type: "LOCAL_FALLBACK", title: "Local Draft" });
-            localStorage.setItem(STORAGE_KEY, starter);
-            localStorage.setItem("resumeforge_has_guest_draft", "true");
+            workspaceStorage.setItem(STORAGE_KEY, starter);
+            workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
           }
           setIsLoadingDocument(false);
         }
@@ -545,9 +625,12 @@ export function EditorWorkspace() {
         if (res.ok && json.success && json.data) {
           if (!current()) return;
           setSource(json.data.typstContent);
+          recordRecent("variant", json.data.id);
           setDocMetadata({
             type: "RESUME_VARIANT",
             title: json.data.variantTitle || "Tailored Variant",
+            company: json.data.job?.company ?? undefined,
+            roleTitle: json.data.job?.roleTitle ?? undefined,
             id: json.data.id,
           });
           if (json.data.job?.extractedRequirements) {
@@ -612,12 +695,6 @@ export function EditorWorkspace() {
           id: master.id,
         });
 
-        // Sync localStorage with DB master content only when no un-migrated guest draft is pending
-        if (typeof window !== "undefined" && !hasPendingGuestDraftInStorage(localStorage)) {
-          localStorage.setItem(STORAGE_KEY, master.typstSource);
-          localStorage.setItem("resumeforge_draft_migrated", "true");
-          localStorage.removeItem("resumeforge_has_guest_draft");
-        }
         setIsLoadingDocument(false);
         return;
       }
@@ -627,7 +704,7 @@ export function EditorWorkspace() {
 
     if (!current()) return;
     // Priority 4: Fallback to localStorage or starter template only when no DB record exists
-    const savedLocal = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+    const savedLocal = typeof window !== "undefined" ? workspaceStorage.getItem(STORAGE_KEY) : null;
     if (savedLocal && savedLocal.trim().length > 0) {
       setSource(savedLocal);
       setDocMetadata({
@@ -656,7 +733,7 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (source !== baselineSource) {
+      if (!workspaceInvalidated() && source !== baselineSource) {
         event.preventDefault();
         event.returnValue = "";
       }
@@ -702,23 +779,50 @@ export function EditorWorkspace() {
     uiTimers.current.push(id);
   };
 
-  useEffect(() => {
-    const timers = uiTimers.current;
-    return () => {
-      if (persistTimer.current) {
-        clearTimeout(persistTimer.current);
-        persistTimer.current = null;
-        if (typeof window !== "undefined" && sourceRef.current) {
-          try {
-            localStorage.setItem(STORAGE_KEY, sourceRef.current);
-          } catch {
-            // Storage is optional.
-          }
+  // Capture the edit itself. A later navigation can replace sourceRef with a master.
+  const pendingDraft = useRef<string | null>(null);
+  const persistDraft = useCallback((value: string) => {
+    if (persistTimer.current) clearTimeout(persistTimer.current);
+    persistTimer.current = null;
+    pendingDraft.current = null;
+    if (workspaceInvalidated()) return false;
+    try {
+      workspaceStorage.setItem(STORAGE_KEY, value);
+      if (isGuestWorkspace()) {
+        if (isCustomGuestDraftSource(value)) {
+          workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
+          workspaceStorage.removeItem("resumeforge_draft_migrated");
+          workspaceStorage.removeItem("resumeforge_migration_dismissed");
+        } else {
+          workspaceStorage.removeItem("resumeforge_has_guest_draft");
         }
       }
+      setDocumentError(previous => previous === DRAFT_SAVE_ERROR ? null : previous);
+      setDraftState("saved");
+      return true;
+    } catch {
+      setDraftState("failed");
+      setShowShortcutSaveToast(false);
+      setDocumentError(DRAFT_SAVE_ERROR);
+      return false;
+    }
+  }, []);
+
+  const flushDraft = useCallback(() => {
+    if (pendingDraft.current !== null) persistDraft(pendingDraft.current);
+  }, [persistDraft]);
+
+  useEffect(() => {
+    const timers = uiTimers.current;
+    window.addEventListener("pagehide", flushDraft);
+    window.addEventListener("resumeforge:leaving-workspace", flushDraft);
+    return () => {
+      window.removeEventListener("pagehide", flushDraft);
+      window.removeEventListener("resumeforge:leaving-workspace", flushDraft);
+      flushDraft();
       for (const id of timers) window.clearTimeout(id);
     };
-  }, []);
+  }, [flushDraft]);
 
   const runCompile = useCallback(async (codeToCompile: string) => {
     if (!codeToCompile || codeToCompile.trim().length === 0) return;
@@ -772,9 +876,7 @@ export function EditorWorkspace() {
       !isEditingVariant;
 
     if (typeof window !== "undefined") {
-      if (!isEditingVariant) {
-        localStorage.setItem(STORAGE_KEY, currentSource);
-      }
+      if (!isEditingVariant && !persistDraft(currentSource)) return;
       if (shortcutToastTimerRef.current !== null) {
         window.clearTimeout(shortcutToastTimerRef.current);
         shortcutToastTimerRef.current = null;
@@ -809,7 +911,7 @@ export function EditorWorkspace() {
       shortcutToastTimerRef.current = timerId;
       uiTimers.current.push(timerId);
     }
-  }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam]);
+  }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, persistDraft, runCompile, variantIdParam]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -829,20 +931,12 @@ export function EditorWorkspace() {
       setSource(newVal);
       if (typeof window === "undefined") return;
       clearDemoSamplesForPersonalResume(newVal);
-      if (!accountScope.demoMode && accountScope.scopeResolved && !accountScope.userId) {
-        if (isCustomGuestDraftSource(newVal)) {
-          localStorage.setItem("resumeforge_has_guest_draft", "true");
-          localStorage.removeItem("resumeforge_draft_migrated");
-          localStorage.removeItem("resumeforge_migration_dismissed");
-        }
-      }
       if (persistTimer.current) clearTimeout(persistTimer.current);
-      persistTimer.current = setTimeout(() => {
-        persistTimer.current = null;
-        localStorage.setItem(STORAGE_KEY, newVal);
-      }, SOURCE_PERSIST_MS);
+      pendingDraft.current = newVal;
+      setDraftState("pending");
+      persistTimer.current = setTimeout(flushDraft, SOURCE_PERSIST_MS);
     },
-    [accountScope.demoMode, accountScope.scopeResolved, accountScope.userId]
+    [flushDraft]
   );
 
   const handleStartBlankResume = useCallback(() => {
@@ -850,16 +944,11 @@ export function EditorWorkspace() {
     setHasAiPatchedBuffer(false);
     if (typeof window !== "undefined") {
       try {
-        sessionStorage.removeItem("resumeforge_ai_patched_buffer");
+        workspaceSession.removeItem("resumeforge_ai_patched_buffer");
       } catch {
         // ignore
       }
-      if (persistTimer.current) {
-        clearTimeout(persistTimer.current);
-        persistTimer.current = null;
-      }
-      localStorage.setItem(STORAGE_KEY, blankSource);
-      localStorage.removeItem("resumeforge_has_guest_draft");
+      persistDraft(blankSource);
     }
     setDocMetadata({
       type: "LOCAL_FALLBACK",
@@ -870,7 +959,7 @@ export function EditorWorkspace() {
     setBaselineSource(blankSource);
     setSvg(null);
     setError(null);
-  }, []);
+  }, [persistDraft]);
 
   const handleExpandAiPanel = useCallback(() => {
     if (isXlDesktopRef.current && isAiCollapsedRef.current && !isAiPoppedOutRef.current) {
@@ -918,7 +1007,7 @@ export function EditorWorkspace() {
       setHasAiPatchedBuffer(true);
       if (typeof window !== "undefined") {
         try {
-          sessionStorage.setItem("resumeforge_ai_patched_buffer", "true");
+          workspaceSession.setItem("resumeforge_ai_patched_buffer", "true");
         } catch {
           // ignore
         }
@@ -940,7 +1029,7 @@ export function EditorWorkspace() {
     setHasAiPatchedBuffer(false);
     if (typeof window !== "undefined") {
       try {
-        sessionStorage.removeItem("resumeforge_ai_patched_buffer");
+        workspaceSession.removeItem("resumeforge_ai_patched_buffer");
       } catch {
         // ignore
       }
@@ -968,10 +1057,18 @@ export function EditorWorkspace() {
         return;
       }
 
-      const res = await fetch("/api/ai/extract-evidence", {
+      const decision = await privacy.review({ typstSource }, providerConfig,
+        () => stripPatchedDocumentMarker(sourceRef.current) === typstSource);
+      if (!decision) return;
+      if ("error" in decision) {
+        setEvidenceExtractToast(decision.error);
+        scheduleUiTimer(() => setEvidenceExtractToast(null), 8000);
+        return;
+      }
+      const res = await fetchWithUsage(decision.usage, "/api/ai/extract-evidence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ typstSource, providerConfig }),
+        body: decision.body,
       });
       const json = await res.json();
       if (res.ok && json.success) {
@@ -988,13 +1085,11 @@ export function EditorWorkspace() {
 
         setEvidenceExtractToast(msg);
       } else {
-        const detailsStr = json.details ? ` (${JSON.stringify(json.details)})` : "";
-        setEvidenceExtractToast((json.error || "Evidence extract failed.") + detailsStr);
+        setEvidenceExtractToast("Evidence extract failed. Your saved master is unchanged.");
       }
       scheduleUiTimer(() => setEvidenceExtractToast(null), 8000);
     } catch (err) {
-      console.error("Evidence extract failed:", err);
-      setEvidenceExtractToast("Evidence extract failed.");
+      setEvidenceExtractToast(err instanceof UsageLimitError ? err.message : "Evidence extract failed. Your saved master is unchanged.");
       scheduleUiTimer(() => setEvidenceExtractToast(null), 6000);
     } finally {
       setIsExtractingEvidence(false);
@@ -1026,7 +1121,7 @@ export function EditorWorkspace() {
         let guestEvidenceItems = demoContext?.evidenceItems || [];
         if (!isDemo && typeof window !== "undefined") {
           try {
-            const raw = localStorage.getItem("resumeforge_guest_evidence");
+            const raw = workspaceStorage.getItem("resumeforge_guest_evidence");
             const parsed = raw ? JSON.parse(raw) : [];
             if (Array.isArray(parsed)) guestEvidenceItems = parsed;
           } catch {
@@ -1034,12 +1129,12 @@ export function EditorWorkspace() {
           }
         }
         const facts = extractResumeFacts(cleanMasterSource, guestEvidenceItems);
-        localStorage.setItem(
+        workspaceStorage.setItem(
           isDemo ? "resumeforge_demo_master_facts" : "resumeforge_guest_master_facts",
           JSON.stringify(facts)
         );
-        localStorage.setItem(STORAGE_KEY, cleanMasterSource);
-        localStorage.setItem("resumeforge_has_guest_draft", "true");
+        workspaceStorage.setItem(STORAGE_KEY, cleanMasterSource);
+        workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
         setMasterFacts(facts);
         setSource(cleanMasterSource);
         setBaselineSource(cleanMasterSource);
@@ -1049,7 +1144,7 @@ export function EditorWorkspace() {
           id: isDemo ? "demo-local-master" : "guest-local-master",
         });
         setHasAiPatchedBuffer(false);
-        sessionStorage.removeItem("resumeforge_ai_patched_buffer");
+        workspaceSession.removeItem("resumeforge_ai_patched_buffer");
         setShowSaveConfirm(false);
         setSaveSuccess(true);
         scheduleUiTimer(() => setSaveSuccess(false), 3000);
@@ -1084,15 +1179,13 @@ export function EditorWorkspace() {
         setHasAiPatchedBuffer(false);
         void loadFrozenMasterSnapshot();
         if (typeof window !== "undefined") {
-          localStorage.setItem("resumeforge_draft_migrated", "true");
-          localStorage.removeItem("resumeforge_has_guest_draft");
-          sessionStorage.removeItem("resumeforge_ai_patched_buffer");
+          workspaceSession.removeItem("resumeforge_ai_patched_buffer");
         }
         setShowSaveConfirm(false);
         scheduleUiTimer(() => setSaveSuccess(false), 3000);
 
         if (shouldExtractEvidence) {
-          await runEvidenceExtractAfterSave(source);
+          void runEvidenceExtractAfterSave(cleanMasterSource);
         }
       } else {
         throw new Error(json?.error || `Failed to save Master Resume (HTTP ${res.status}).`);
@@ -1143,9 +1236,6 @@ export function EditorWorkspace() {
         const restoredSource = json.data.typstSource;
         setSource(restoredSource);
         setBaselineSource(restoredSource);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(STORAGE_KEY, restoredSource);
-        }
         setLastSnapshotId(null);
         setUndoSuccess(true);
         scheduleUiTimer(() => setUndoSuccess(false), 3000);
@@ -1219,6 +1309,11 @@ export function EditorWorkspace() {
   return (
     <AppShell
       variant="editor"
+      hideNav={Boolean(focusView)}
+      leaveGuard={!isLoadingDocument && source !== baselineSource ? {
+        message: "Your résumé has changed. Save a draft in this browser before leaving? Existing autosaves may remain. Your master will stay unchanged.",
+        save: () => persistDraft(source),
+      } : undefined}
       isCompiling={isCompiling}
       badge={
           <div className="flex min-w-0 items-center gap-2" data-testid="document-type-badge">
@@ -1255,22 +1350,16 @@ export function EditorWorkspace() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" ref={focusTrigger} variant="outline" size="sm"
+              className="min-h-10 px-2.5 text-xs xl:h-7 xl:min-h-0" disabled={!hosts || isLoadingDocument}
+              onClick={() => changeFocusView("edit")}>Focus mode</Button>
+            {!isLoadingDocument && docMetadata.type === "RESUME_VARIANT" && docMetadata.id && (
+              <VersionComparison key={docMetadata.id} variantId={docMetadata.id} source={source} onCorrect={handleSourceChange} />
+            )}
             {tailorReturnContext && (
               <Link
                 href={tailorReturnContext.href}
-                onClick={() => {
-                  if (persistTimer.current) {
-                    clearTimeout(persistTimer.current);
-                    persistTimer.current = null;
-                  }
-                  if (typeof window !== "undefined" && sourceRef.current) {
-                    try {
-                      localStorage.setItem(STORAGE_KEY, sourceRef.current);
-                    } catch {
-                      // Storage is optional.
-                    }
-                  }
-                }}
+                onClick={flushDraft}
                 data-testid="editor-back-to-tailor-link"
                 title={tailorReturnContext.label}
                 className={cn(
@@ -1382,6 +1471,12 @@ export function EditorWorkspace() {
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <Button type="button" variant="outline" size="sm" disabled={!hosts}
+              className="hidden h-7 shrink-0 gap-1.5 px-2.5 text-xs lg:inline-flex"
+              onClick={resetEditorLayout} title="Restore default panel sizes and dock the assistant">
+              Reset layout
+            </Button>
+            <span role="status" className={resetMessage ? "text-xs text-text-secondary" : "sr-only"}>{resetMessage}</span>
             <Button
               ref={aiToolbarButtonRef}
               type="button"
@@ -1441,6 +1536,30 @@ export function EditorWorkspace() {
 
       {/* Task B1: Explicit Loading & Recoverable Error States */}
       <h1 className="sr-only">Resume Editor</h1>
+      {privacy.dialog}
+      {focusView && (
+        <div data-testid="focus-toolbar" className="shrink-0 border-b border-hairline bg-panel px-3 pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 py-1">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold" title={docMetadata.title}>{docMetadata.title}</p>
+              <p role="status" className="text-xs text-text-secondary">
+                {draftState === "failed" ? "Draft save failed" : source === baselineSource ? "No changes"
+                  : draftState === "saved" ? "Draft saved locally" : "Saving draft…"}
+              </p>
+            </div>
+            <button type="button" className="min-h-11 rounded-md px-2 text-sm font-semibold text-primary hover:bg-elevated"
+              onClick={() => changeFocusView(focusView === "edit" ? "preview" : "edit")}>
+              {focusView === "edit" ? "Preview" : "Edit"}
+            </button>
+            <button type="button" ref={exitFocus} className="min-h-11 rounded-md px-2 text-sm font-semibold hover:bg-elevated"
+              onClick={() => changeFocusView(null)}>Exit focus</button>
+          </div>
+          {error && focusView === "edit" &&
+            <p role="alert" className="mx-auto max-h-[16dvh] max-w-5xl overflow-auto break-words pb-2 text-sm text-status-danger">
+              {error.line ? "Line " + error.line + " · " : ""}{error.message}
+            </p>}
+        </div>
+      )}
       {isLoadingDocument && (
         <div
           data-testid="editor-loading-state"
@@ -1461,6 +1580,7 @@ export function EditorWorkspace() {
         <div data-testid="editor-banner-slot" className="shrink-0 divide-y divide-hairline">
           {documentError && (
             <div
+              role="alert"
               data-testid="editor-error-state"
               className="flex items-center justify-between gap-2 px-4 py-1.5 bg-status-danger/10 border-b border-status-danger/30 text-xs text-status-danger"
             >
@@ -1612,7 +1732,12 @@ export function EditorWorkspace() {
       {/* Main Workspace Body */}
       <div className="flex flex-1 min-h-0 overflow-hidden bg-canvas px-1.5 pb-1.5 pt-0">
         {/* Desktop Resizable Layout (2-pane at >= lg, 3-pane at >= xl) vs Mobile/Tablet Tabbed View (< lg) */}
-        {isDesktop ? (
+        {focusView && hosts ? (
+          <div className="mx-auto h-full w-full max-w-5xl min-w-0">
+            <PortalSlot host={hosts.code} className={focusView === "edit" ? "h-full" : "hidden"} />
+            <PortalSlot host={hosts.preview} className={focusView === "preview" ? "h-full" : "hidden"} />
+          </div>
+        ) : isDesktop ? (
           hosts ? (
             <ResizablePanelGroup
               key={isXlDesktop ? "3-pane" : "2-pane"}
@@ -1622,7 +1747,7 @@ export function EditorWorkspace() {
               defaultLayout={
                 isXlDesktop
                   ? getDesktopPanelLayout(layout, isAiCollapsed || isAiPoppedOut)
-                  : TWO_PANE_EDITOR_LAYOUT
+                  : twoPane
               }
               onLayoutChanged={handleLayoutChanged}
               className="hidden lg:flex h-full w-full"
@@ -1720,7 +1845,7 @@ export function EditorWorkspace() {
                       className={cn(
                         "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-[4px] px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8",
                         selected
-                          ? "bg-primary font-semibold text-primary-foreground shadow-xs"
+                          ? "bg-primary/15 font-semibold text-primary ring-1 ring-inset ring-primary/30"
                           : "font-medium text-text-secondary hover:bg-elevated/60 hover:text-foreground"
                       )}
                     >
@@ -1805,7 +1930,7 @@ export function EditorWorkspace() {
       </div>
 
       {/* AI Assistant Drawer (lg 1024px–1279px two-pane layout) */}
-      {isDesktop && !isXlDesktop && hosts && (
+      {!focusView && isDesktop && !isXlDesktop && hosts && (
         <Sheet open={isAiSheetOpen} onOpenChange={setIsAiSheetOpen}>
           <SheetContent
             side="right"
@@ -1826,7 +1951,7 @@ export function EditorWorkspace() {
       )}
 
       {/* Floating Portaled AI Assistant Window (desktop >=1280px only) */}
-      {isXlDesktop && isAiPoppedOut && hosts && (
+      {!focusView && isXlDesktop && isAiPoppedOut && hosts && (
         <AiAssistantWindow
           open={isAiPoppedOut}
           onDock={() => {
@@ -1849,7 +1974,7 @@ export function EditorWorkspace() {
             isAiPoppedOutRef.current = open;
             if (typeof window !== "undefined") {
               try {
-                localStorage.setItem("resumeforge_ai_popped_out", String(open));
+                localStorage.setItem(AI_POPPED_OUT_KEY, String(open));
               } catch {
                 // ignore
               }
@@ -1908,13 +2033,17 @@ export function EditorWorkspace() {
       {hosts &&
         createPortal(
           <PreviewPanel
+            documentKey={docMetadata.id ?? docMetadata.title}
+            loadingDocument={isLoadingDocument}
+            company={docMetadata.company}
+            variantTitle={docMetadata.type === "RESUME_VARIANT" ? docMetadata.title : undefined}
             svg={svg}
             error={error}
             source={source}
             isCompiling={isCompiling}
             masterFacts={masterFacts}
             extractedRequirements={activeJobContext?.extractedRequirements}
-            roleTitle={activeJobContext?.roleTitle}
+            roleTitle={activeJobContext?.roleTitle ?? docMetadata.roleTitle}
             allowUnfrozenMasterSelfExport={
               docMetadata.type === "MASTER_RESUME" ||
               (docMetadata.type === "LOCAL_FALLBACK" &&
@@ -1923,7 +2052,7 @@ export function EditorWorkspace() {
             }
             onApplyLayout={handleSourceChange}
             onResetTemplate={handleResetTemplate}
-            onTriggerRepair={handleTriggerRepair}
+            onTriggerRepair={focusView ? undefined : handleTriggerRepair}
           />,
           hosts.preview
         )}

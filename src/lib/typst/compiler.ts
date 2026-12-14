@@ -60,7 +60,7 @@ export function parseTypstError(rawError: unknown): { message: string; line?: nu
     errorMessage.match(/:(\d+):/) ||
     errorMessage.match(/line:?\s*(\d+)/i);
 
-  let line = lineMatch ? parseInt(lineMatch[1], 10) : undefined;
+  const line = lineMatch ? parseInt(lineMatch[1], 10) : undefined;
 
   // Clean readable message from raw WASM diagnostic string
   const cleanedMessage = errorMessage
@@ -68,14 +68,9 @@ export function parseTypstError(rawError: unknown): { message: string; line?: nu
     .replace(/\[SourceDiagnostic\s*\{[^}]*message:\s*"([^"]+)"[^}]*\}\]/g, "$1")
     .trim();
 
-  // Fallback to line 1 if compilation error occurred without explicit line citation
-  if (!line && cleanedMessage.length > 0) {
-    line = 1;
-  }
-
   return {
     message: cleanedMessage || "Failed to compile Typst document",
-    line,
+    line: line && Number.isSafeInteger(line) ? line : undefined,
   };
 }
 

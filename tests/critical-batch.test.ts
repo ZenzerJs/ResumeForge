@@ -157,7 +157,7 @@ describe("critical batch", () => {
       select: {
         id: true,
         tags: true,
-        bullets: { select: { id: true, technologies: true } },
+        bullets: { where: { verified: true }, select: { id: true, technologies: true } },
       },
     });
     expect(authed.candidateSkills).toEqual(["TypeScript", "PostgreSQL"]);

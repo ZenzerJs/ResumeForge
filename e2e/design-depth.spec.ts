@@ -29,7 +29,7 @@ function contrastRatio(fg: [number, number, number], bg: [number, number, number
 }
 
 test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspace depth", () => {
-  test("Homepage uses clear-window glass, masked canvas for >=4.5:1 h1 contrast, and dynamic AsciiWaves", async ({
+  test("Homepage keeps the hero legible and animates masked AsciiWaves inside the score disclosure", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -69,6 +69,10 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
     const waveCanvas = page.getByTestId("ascii-waves-canvas");
     await expect(waveCanvas).toBeVisible();
 
+    await expect(page.locator(".forge-hero canvas")).toHaveCount(0);
+    await expect(page.locator(".landing-explain summary canvas")).toHaveCount(1);
+    await waveCanvas.scrollIntoViewIfNeeded();
+
     const sampleFrame = () =>
       waveCanvas.evaluate((el: HTMLCanvasElement) => {
         const ctx = el.getContext("2d");
@@ -83,8 +87,8 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
         return `${nonZero}:${checksum}`;
       });
 
+    await expect.poll(sampleFrame).toMatch(/^[1-9]\d*:/);
     const frameA = await sampleFrame();
-    expect(frameA.startsWith("0:")).toBe(false);
     await expect.poll(sampleFrame, { timeout: 5000 }).not.toBe(frameA);
 
     const lowerBlobs = page

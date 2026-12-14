@@ -204,16 +204,16 @@ describe("PERF-02a SuggestionPreview cache & probe separation", () => {
 
   it("formats singular and plural preview status copy and excludes blocked patches from SuggestionPreview", () => {
     expect(formatUnlocatedSuggestionsMessage(1)).toBe(
-      "1 suggestion has no verified location in this view; use the review list below."
+      "1 suggestion has no verified location in this view. See the review list."
     );
     expect(formatUnlocatedSuggestionsMessage(2)).toBe(
-      "2 suggestions have no verified location in this view; use the review list below."
+      "2 suggestions have no verified location in this view. See the review list."
     );
     expect(formatExcludedSuggestionsMessage(1)).toBe(
-      "1 conflicting or invalid suggestion is excluded from the candidate. Review the list below."
+      "1 conflicting or invalid suggestion is excluded from the candidate. See the review list."
     );
     expect(formatExcludedSuggestionsMessage(3)).toBe(
-      "3 conflicting or invalid suggestions are excluded from the candidate. Review the list below."
+      "3 conflicting or invalid suggestions are excluded from the candidate. See the review list."
     );
 
     const previewSrc = fs.readFileSync(

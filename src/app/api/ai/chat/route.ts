@@ -1,5 +1,6 @@
 import { requireUserId } from "@/lib/security/auth-request";
-import { sanitizeError } from "@/lib/ai/redact";
+import { maskReviewText, reviewDestination } from "@/lib/ai/request-preview";
+import { readReviewBody, reviewResponse } from "@/lib/ai/review-response";
 import { ChatRequestSchema, type ChatStreamChunk } from "@/lib/ai/chat-types";
 import { buildChatSystemPrompt, buildChatContextPreamble } from "@/lib/ai/chat-prompt";
 import { sendChatCompletion } from "@/lib/ai/gateway";
@@ -36,6 +37,80 @@ export async function POST(request: Request) {
 
   const encoder = new TextEncoder();
 
+  const body = readReviewBody(await request.json().catch(() => null));
+  const parsed = ChatRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    if (body && typeof body === "object" && "review" in body) return Response.json({ success: false }, { status: 400 });
+    return new Response(encodeSseChunk({ type: "error", message: "Invalid chat request." }),
+      { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  }
+  const { messages, providerConfig, context, continuation } = parsed.data;
+  const reviewed = body && typeof body === "object" && "review" in body;
+  let authorizedActiveJobId: string | undefined;
+  let activeJobTitle: string | undefined;
+  let activeJobCompany: string | undefined;
+  if (context?.activeJobId) {
+    try {
+      const job = await prisma.job.findFirst({
+        where: {
+          id: context.activeJobId,
+          OR: [
+            { userId },
+            { userId: null, applications: { some: { userId } } },
+          ],
+        },
+        select: { id: true, roleTitle: true, company: true },
+      });
+      if (job) {
+        authorizedActiveJobId = job.id;
+        activeJobTitle = job.roleTitle || undefined;
+        activeJobCompany = job.company || undefined;
+      }
+    } catch {
+      // Job lookup is optional context.
+    }
+  }
+
+
+  const preamble = buildChatContextPreamble({
+    typstSourceLength: context?.typstSource?.length,
+    activeJobTitle,
+    activeJobCompany,
+  });
+
+  const conversation: ProviderChatMessage[] = [];
+  const history = messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .slice(-20);
+  const firstUserIndex = history.findIndex((m) => m.role === "user");
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    conversation.push({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: i === firstUserIndex && preamble ? `${preamble}${m.content}` : m.content,
+    });
+  }
+
+  if (reviewed) {
+    const removeContact = !(body.review && typeof body.review === "object" &&
+      "removeContact" in body.review && body.review.removeContact === false);
+    try {
+      providerConfig.baseUrl = reviewDestination(providerConfig).baseUrl;
+    } catch {
+      return Response.json({ success: false }, { status: 400 });
+    }
+    conversation.push(...(continuation ?? []));
+    const sections = conversation.map((message, index) => {
+      message.content = maskReviewText(message.content, providerConfig, removeContact);
+      const title = index >= history.length && message.role === "user" ? "Lookup results" :
+        message.role === "assistant" ? "Assistant" : "Your message";
+      return { title: `${index + 1}. ${title}`, value: message.content };
+    });
+    const response = reviewResponse(body, sections, userId, providerConfig);
+    if (response) return response;
+  }
+  conversation.unshift({ role: "system", content: buildChatSystemPrompt() });
+
   const stream = new ReadableStream({
     async start(controller) {
       const emit = (chunk: ChatStreamChunk) => {
@@ -43,78 +118,6 @@ export async function POST(request: Request) {
       };
 
       try {
-        const body = await request.json();
-        const parsed = ChatRequestSchema.safeParse(body);
-
-        if (!parsed.success) {
-          emit({
-            type: "error",
-            message: sanitizeError(
-              `Invalid chat request: ${parsed.error.issues.map((i) => i.message).join(", ")}`
-            ),
-          });
-          controller.close();
-          return;
-        }
-
-        const { messages, providerConfig, context } = parsed.data;
-
-        if (!providerConfig.provider) {
-          emit({ type: "error", message: "Missing provider configuration." });
-          controller.close();
-          return;
-        }
-
-        let authorizedActiveJobId: string | undefined;
-        let activeJobTitle: string | undefined;
-        let activeJobCompany: string | undefined;
-        if (context?.activeJobId) {
-          try {
-            const job = await prisma.job.findFirst({
-              where: {
-                id: context.activeJobId,
-                OR: [
-                  { userId },
-                  { userId: null, applications: { some: { userId } } },
-                ],
-              },
-              select: { id: true, roleTitle: true, company: true },
-            });
-            if (job) {
-              authorizedActiveJobId = job.id;
-              activeJobTitle = job.roleTitle || undefined;
-              activeJobCompany = job.company || undefined;
-            }
-          } catch {
-            // Job lookup is optional context.
-          }
-        }
-
-        const systemPrompt = buildChatSystemPrompt();
-        const preamble = buildChatContextPreamble({
-          typstSourceLength: context?.typstSource?.length,
-          activeJobTitle,
-          activeJobCompany,
-        });
-
-        const conversation: ProviderChatMessage[] = [
-          { role: "system", content: systemPrompt },
-        ];
-        const history = messages
-          .filter(
-            (m): m is (typeof messages)[number] & { role: "user" | "assistant" } =>
-              m.role === "user" || m.role === "assistant"
-          )
-          .slice(-20);
-        const firstUserIndex = history.findIndex((m) => m.role === "user");
-        for (let i = 0; i < history.length; i++) {
-          const m = history[i];
-          conversation.push({
-            role: m.role,
-            content: i === firstUserIndex && preamble ? `${preamble}${m.content}` : m.content,
-          });
-        }
-
         let ranAnyTool = false;
         for (let round = 0; round < MAX_CHAT_TOOL_ROUNDS; round++) {
           const completion = await sendChatCompletion(
@@ -142,6 +145,17 @@ export async function POST(request: Request) {
               emit,
             });
 
+            // Tool output was unknown at consent time. End this provider round
+            // and require a new snapshot before the next one.
+            if (reviewed) {
+              emit({
+                type: "review_lookup",
+                content: maskReviewText(completion.content || "", providerConfig, false),
+                result: maskReviewText(toolResults.map((r) => `[Tool result: ${r.name}]\n${r.serialized}`).join("\n\n"), providerConfig, false),
+              });
+              controller.close();
+              return;
+            }
             for (const tr of toolResults) {
               conversation.push({
                 role: "tool",
@@ -194,10 +208,10 @@ export async function POST(request: Request) {
           message: "Tool loop limit reached. Try a more specific question.",
         });
         controller.close();
-      } catch (err) {
+      } catch {
         emit({
           type: "error",
-          message: sanitizeError(err instanceof Error ? err.message : String(err)),
+          message: "Chat failed. Check your AI settings and try again.",
         });
         controller.close();
       }

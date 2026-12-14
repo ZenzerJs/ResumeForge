@@ -1,3 +1,5 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
+import { shareAiResponse } from "@/lib/ai/share-ai-response";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ProviderConfigSchema, type EvidenceItemForPrompt } from "@/lib/ai/types";
@@ -10,7 +12,10 @@ import {
 } from "@/lib/ai/patch-schema";
 import { getMasterResume } from "@/lib/db/resumes";
 import { getEvidenceItems } from "@/lib/db/evidence";
-import { sanitizeError } from "@/lib/ai/redact";
+import { preparePatchRequest } from "@/lib/ai/patch-review";
+import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
+import { readReviewBody } from "@/lib/ai/review-response";
+import { providerFailure } from "@/lib/ai/providers/response-error";
 import { requireUserId } from "@/lib/security/auth-request";
 import {
   captureProposalContext,
@@ -58,14 +63,16 @@ const GeneratePatchesRequestSchema = z.object({
  * Amendment 1: Applies strict whole-patch rejection for invalid evidence citations.
  * Amendment 3: Master resume is read-only input; no writes to Resume records.
  */
-export async function POST(request: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(request: Request) {
   try {
     const userId = await requireUserId(request);
     if (userId instanceof NextResponse) return userId;
 
     let body: unknown;
     try {
-      body = await request.json();
+      body = readReviewBody(await request.json());
     } catch {
       return NextResponse.json({ success: false, error: "Invalid JSON payload" }, { status: 400 });
     }
@@ -73,7 +80,7 @@ export async function POST(request: Request) {
 
     if (!parseResult.success) {
       return NextResponse.json(
-        { success: false, error: `Validation error: ${parseResult.error.message}` },
+        { success: false, error: "Invalid tailoring payload." },
         { status: 400 }
       );
     }
@@ -155,85 +162,90 @@ export async function POST(request: Request) {
     // Build unified verified evidence + bullet registry for citation verification
     const registry = createVerifiedEvidenceRegistry(activeEvidence, userId);
 
-    // Generate patches via BYOK AI Gateway
-    const result = await generatePatchProposals({
+    const input = preparePatchRequest(body, {
       providerConfig,
       masterTypst: context?.master.typstSource ?? masterResume.typstSource,
       jobRequirements,
       evidenceItems: activeEvidence,
       tailorFeedback,
-    });
+    }, userId);
+    if (input instanceof Response) return input;
+    const { providerConfig: destination, ...fields } = input;
+    const review = body && typeof body === "object" && "review" in body ? body.review : null;
+    const revisions = {
+      fields, jobId, jobRequirements, tailorFeedback,
+      masterId: masterResume.id,
+      master: context?.masterFingerprint ?? masterResume.typstSource,
+      job: context?.jobFingerprint,
+      evidence: context?.evidenceFingerprint ?? activeEvidence,
+      approval: review && typeof review === "object" && "digest" in review ? review.digest : null,
+    };
+    return await shareAiResponse(request, userId, "generate-patches:v1", destination, revisions, async () => {
+      const result = await generatePatchProposals(input);
 
-    if (!result.success || !result.rawJson) {
-      const { formatProviderFailureMessage } = await import("@/lib/ai/model-defaults");
-      return NextResponse.json(
-        {
-          success: false,
-          error: sanitizeError(formatProviderFailureMessage(result.error, result.providerStatus)),
-          providerStatus: result.providerStatus,
-        },
-        { status: 502 }
+      if (!result.success || !result.rawJson) {
+        return NextResponse.json(providerFailure(result.providerStatus), { status: 502 });
+      }
+
+      // Parse and validate AI response against PatchResponseSchema.
+      // Strip markdown fences that some models wrap around JSON output (e.g. ```json ... ```)
+      let parsedResponse;
+      try {
+        const stripped = result.rawJson
+          .trim()
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/i, "")
+          .trim();
+        const rawParsed = JSON.parse(stripped);
+        parsedResponse = PatchResponseSchema.parse(rawParsed);
+      } catch {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "AI output did not match the required patch schema. Try a different model or provider.",
+          },
+          { status: 422 }
+        );
+      }
+
+      // Apply evidence citation verification (Amendment 1: whole-patch rejection)
+      const verificationResult = reviewVerifiedClaims(
+        verifyEvidenceCitations(parsedResponse, registry), activeEvidence, jobRequirements.requiredSkills
       );
-    }
 
-    // Parse and validate AI response against PatchResponseSchema.
-    // Strip markdown fences that some models wrap around JSON output (e.g. ```json ... ```)
-    let parsedResponse;
-    try {
-      const stripped = result.rawJson
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      const rawParsed = JSON.parse(stripped);
-      parsedResponse = PatchResponseSchema.parse(rawParsed);
-    } catch (err) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: sanitizeError(
-            `AI returned a response that did not match the required patch schema. This can happen if the model doesn't support structured JSON output. Try a different model or provider. Details: ${err instanceof Error ? err.message : String(err)}`
-          ),
-        },
-        { status: 422 }
-      );
-    }
-
-    // Apply evidence citation verification (Amendment 1: whole-patch rejection)
-    const verificationResult = verifyEvidenceCitations(parsedResponse, registry);
-
-    const batchResult = context && verificationResult.verified.length > 0 ? await createProposalBatch({
-      userId,
-      masterResumeId: masterResume.id,
-      jobId: context.job.id,
-      proposals: verificationResult.verified,
-      gaps: verificationResult.gaps,
-      expectedMasterFingerprint: context.masterFingerprint,
-      expectedJobFingerprint: context.jobFingerprint,
-      expectedCitationFingerprint: context.evidenceFingerprint,
-    }) : undefined;
-
-    const validationContext =
-      batchResult?.validationContext ??
-      context?.validationContext ??
-      (masterResume.factSnapshot
-        ? buildTailoringValidationContext(
-            masterResume.factSnapshot as unknown as ResumeFacts,
-            activeEvidence,
-            { ownerId: userId, authoritativeEvidence: true }
-          )
-        : undefined);
-
-    return NextResponse.json({
-      success: true,
-      data: {
-        verified: batchResult?.verified ?? verificationResult.verified,
-        rejected: verificationResult.rejected,
-        gaps: batchResult?.gaps ?? verificationResult.gaps,
+      const batchResult = context && verificationResult.verified.length > 0 ? await createProposalBatch({
+        userId,
         masterResumeId: masterResume.id,
-        ...(batchResult ? { batch: batchResult.batch } : {}),
-        ...(validationContext ? { validationContext } : {}),
-      },
+        jobId: context.job.id,
+        proposals: verificationResult.verified,
+        gaps: verificationResult.gaps,
+        expectedMasterFingerprint: context.masterFingerprint,
+        expectedJobFingerprint: context.jobFingerprint,
+        expectedCitationFingerprint: context.evidenceFingerprint,
+      }) : undefined;
+
+      const validationContext =
+        batchResult?.validationContext ??
+        context?.validationContext ??
+        (masterResume.factSnapshot
+          ? buildTailoringValidationContext(
+              masterResume.factSnapshot as unknown as ResumeFacts,
+              activeEvidence,
+              { ownerId: userId, authoritativeEvidence: true }
+            )
+          : undefined);
+
+      return NextResponse.json({
+        success: true,
+        data: {
+          verified: batchResult?.verified ?? verificationResult.verified,
+          rejected: verificationResult.rejected,
+          gaps: batchResult?.gaps ?? verificationResult.gaps,
+          masterResumeId: masterResume.id,
+          ...(batchResult ? { batch: batchResult.batch } : {}),
+          ...(validationContext ? { validationContext } : {}),
+        },
+      });
     });
   } catch (err) {
     if (err instanceof PatchBatchError) {

@@ -189,7 +189,7 @@ export async function updateJob(
   };
 }
 
-const outcomeSelect = { status: true, appliedAt: true, variantId: true } as const;
+const outcomeSelect = { status: true, appliedAt: true, variantId: true, updatedAt: true } as const;
 
 function applicationInclude(viewerUserId?: string | null) {
   return {
@@ -198,7 +198,7 @@ function applicationInclude(viewerUserId?: string | null) {
   };
 }
 
-function withViewerOutcome<T extends { applications?: { status: string; appliedAt: Date | null; variantId: string | null }[] }>(
+function withViewerOutcome<T extends { applications?: { status: string; appliedAt: Date | null; variantId: string | null; updatedAt: Date }[] }>(
   job: T,
   viewerUserId?: string | null
 ) {
@@ -209,6 +209,7 @@ function withViewerOutcome<T extends { applications?: { status: string; appliedA
     status: (app?.status ?? "SAVED") as JobStatus,
     appliedAt: app?.appliedAt ?? null,
     appliedVariantId: app?.variantId ?? null,
+    applicationUpdatedAt: app?.updatedAt ?? null,
   };
 }
 
@@ -484,6 +485,7 @@ export async function getJobsList(query: JobListQuery = {}) {
     status: JobStatus;
     appliedAt: Date | null;
     appliedVariantId: string | null;
+    applicationUpdatedAt: Date | null;
     extractedRequirements: JobRequirements;
     requirementsStatus: RequirementsExtractionStatus;
     requirementsSource: JobRequirementsSource;

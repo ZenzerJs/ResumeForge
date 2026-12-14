@@ -4,6 +4,14 @@ const { PDFParse } = require("pdf-parse");
 
 test.describe("Typst Live-Preview Workspace E2E Tests", () => {
   test.beforeEach(async ({ page }) => {
+    // Managed layout v2 renders PDF pages. Exercise the SVG renderer with
+    // explicit custom Typst instead of racing the starter document load.
+    await page.route("**/api/resumes", route => route.fulfill({
+      json: { success: true, data: [{
+        id: "svg-fixture", isMaster: true, title: "Custom Typst",
+        typstSource: "= Test Master Typst\n\nBackend Developer\n\n== Technical Skills\n- TypeScript",
+      }] },
+    }));
     await page.goto("/editor");
     await page.evaluate(() => localStorage.clear());
     await page.reload();
@@ -78,7 +86,7 @@ test.describe("Typst Live-Preview Workspace E2E Tests", () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test("3. Invalid Typst syntax displays error banner with line number while retaining last valid SVG", async ({ page }) => {
+  test("3. Invalid Typst reports the unknown variable without inventing a line and retains the last valid SVG", async ({ page }) => {
     await page.waitForSelector(".typst-preview-svg svg", { timeout: 15000 });
 
     const validSvgBefore = await page.locator(".typst-preview-svg").innerHTML();
@@ -95,10 +103,11 @@ test.describe("Typst Live-Preview Workspace E2E Tests", () => {
     // Wait for error banner
     await page.waitForSelector("text=Compilation Error", { timeout: 10000 });
 
-    // Assert error banner displays line number
+    // The compiler supplies the unknown name but no source location for this error.
     const errorBanner = page.locator("text=Compilation Error").locator("..");
-    const errorBannerText = await errorBanner.innerText();
-    expect(errorBannerText).toContain("Line");
+    await expect(page.getByText("unknown variable: invalid_function_call_test_xyz")).toBeVisible();
+    await expect(errorBanner).not.toContainText(/\bLine 1\b/);
+    await expect(page.getByText("Showing last valid compilation preview below.")).toBeVisible();
 
     // Assert last valid preview SVG is still present (not cleared)
     const validSvgAfter = await page.locator(".typst-preview-svg").innerHTML();
@@ -122,6 +131,7 @@ test.describe("Typst Live-Preview Workspace E2E Tests", () => {
     const downloadPromise = page.waitForEvent("download");
     if (await page.locator("[data-testid='export-dropdown-btn']").isVisible()) {
       await page.click("[data-testid='export-dropdown-btn']");
+      await page.getByTestId("export-generic").check();
       await page.click("[data-testid='export-pdf-menu-item']");
     } else {
       await page.click("button:has-text('Export PDF')");

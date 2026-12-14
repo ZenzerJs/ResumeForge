@@ -5,6 +5,8 @@ import JSZip from "jszip";
 import { checkGuardrail } from "@/lib/guardrail/check";
 import { assertCanExport, GuardrailBlockError } from "@/lib/guardrail/policy";
 import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
+import { extractCandidateNameFromTypst } from "@/lib/export/resume-text";
+import { suggestedExportName } from "@/lib/export/filename";
 import { generateApplicationPackageZip } from "@/lib/export/zip";
 import { ApplySheet, ApplySheetPatchCard, selectAcceptedPatchProposals } from "@/components/tracker/apply-sheet";
 import type { PatchProposal } from "@/lib/ai/patch-schema";
@@ -104,7 +106,9 @@ describe("One-Click Apply Pipeline", () => {
     const score = evaluateAtsScore(candidateTypst, requirements, "Full-stack");
 
     const zipBytes = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: candidateTypst,
+      exportName: suggestedExportName(extractCandidateNameFromTypst(candidateTypst), requirements.company, requirements.roleTitle),
       masterFacts,
       job: {
         company: "Stripe",
@@ -117,10 +121,10 @@ describe("One-Click Apply Pipeline", () => {
 
     expect(zipBytes).toBeInstanceOf(Uint8Array);
     const unzipped = await JSZip.loadAsync(zipBytes);
-    expect(unzipped.file("resume.pdf")).not.toBeNull();
-    expect(unzipped.file("resume.docx")).not.toBeNull();
-    expect(unzipped.file("resume.txt")).not.toBeNull();
-    expect(unzipped.file("resume.typ")).not.toBeNull();
+    expect(unzipped.file("Jane_Doe_Stripe_Software_Engineer.pdf")).not.toBeNull();
+    expect(unzipped.file("Jane_Doe_Stripe_Software_Engineer.docx")).not.toBeNull();
+    expect(unzipped.file("Jane_Doe_Stripe_Software_Engineer.txt")).not.toBeNull();
+    expect(unzipped.file("Jane_Doe_Stripe_Software_Engineer.typ")).not.toBeNull();
     expect(unzipped.file("application_summary.txt")).not.toBeNull();
 
     const summary = await unzipped.file("application_summary.txt")?.async("string");

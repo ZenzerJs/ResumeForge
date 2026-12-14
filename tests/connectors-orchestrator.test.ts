@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   syncSingleConnector,
@@ -145,6 +145,35 @@ describe("Phase 12 Orchestrator & Promotion Pipeline", () => {
         requiredSkills: expect.arrayContaining(["TypeScript", "PostgreSQL"]),
       },
     });
+  });
+
+  it("writes repeated page results once, keeps the newest date, and counts only committed inserts", async () => {
+    const listing: RawJobListing = {
+      externalId: "mock_lever_1", source: "lever", companyName: "Test", title: "Engineer",
+      location: "Remote", isCanadianEligible: true, workplaceType: "remote",
+      descriptionPlain: "Required: Go", descriptionHtml: "<p>Required: Go</p>",
+      applyUrl: "https://jobs.lever.co/test/123", metadata: {},
+      postedAt: new Date(Date.now() - 60_000),
+    };
+    const older = { ...listing, title: "ENGINEER", postedAt: new Date(Date.now() - 120_000) };
+    const client: ConnectorClient = {
+      id: "lever", name: "Mock Lever", healthCheck: async () => true,
+      fetchJobs: async () => [older, listing, older],
+    };
+    const insert = vi.spyOn(prisma.ingestedJob, "createMany").mockResolvedValueOnce({ count: 0 });
+    const update = vi.spyOn(prisma.ingestedJob, "updateMany");
+    try {
+      expect(await syncSingleConnector(client)).toMatchObject({ success: true, jobsFound: 3, jobsInserted: 0 });
+      expect(await syncSingleConnector(client)).toMatchObject({ success: true, jobsFound: 3, jobsInserted: 1 });
+      expect(await syncSingleConnector(client)).toMatchObject({ success: true, jobsFound: 3, jobsInserted: 0 });
+      expect(update).toHaveBeenCalledTimes(1);
+      const row = await prisma.ingestedJob.findFirstOrThrow({ where: { externalId: listing.externalId } });
+      expect(row.title).toBe(listing.title);
+      expect(new Date(row.postedAt!)).toEqual(listing.postedAt);
+    } finally {
+      insert.mockRestore();
+      update.mockRestore();
+    }
   });
 
   it("3. promoteIngestedJobToTrackedJob promotes IngestedJob to Job and links trackedJobId", async () => {

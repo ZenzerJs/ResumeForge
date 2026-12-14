@@ -54,12 +54,12 @@ function skillsMatch(skillA: string, skillB: string): boolean {
   const reverseResolved = resolveSkillMatch(a, emptyEvidenceMap, new Set([b]));
   if (reverseResolved.matchType !== "missing") return true;
 
-  const synonyms = COMMON_SYNONYMS[a] || [];
+  const synonyms = Object.hasOwn(COMMON_SYNONYMS, a) ? COMMON_SYNONYMS[a] : [];
   if (synonyms.some((syn) => normalizeSkill(syn) === b)) {
     return true;
   }
 
-  const synonymsB = COMMON_SYNONYMS[b] || [];
+  const synonymsB = Object.hasOwn(COMMON_SYNONYMS, b) ? COMMON_SYNONYMS[b] : [];
   if (synonymsB.some((syn) => normalizeSkill(syn) === a)) {
     return true;
   }
@@ -75,106 +75,163 @@ export function calculateJobCompatibility(
   candidateSkills: string[],
   evidenceItems: EvidenceItemWithBullets[] = []
 ): CompatibilityResult {
-  const reqSkills = requirements?.requiredSkills || [];
-  const prefSkills = requirements?.preferredSkills || [];
+  return createCompatibilityScorer(candidateSkills, evidenceItems)(requirements);
+}
 
+/** Reuse skill matches across postings for one viewer, never across requests. */
+export function createCompatibilityScorer(
+  candidateSkills: string[],
+  evidenceItems: EvidenceItemWithBullets[] = []
+) {
   const activeEvidence = evidenceItems.filter((e) => e.status !== "archived");
 
-  // Collect candidate skill knowledge bank
-  const allCandidateSkills = new Set<string>();
-  for (const s of candidateSkills) {
-    if (s && s.trim()) allCandidateSkills.add(normalizeSkill(s));
+  const evidenceBySkill = new Map<string, Set<number>>();
+  function addSkill(skill: string, itemIndex?: number) {
+    if (!skill?.trim()) return;
+    const key = normalizeSkill(skill);
+    const items = evidenceBySkill.get(key) ?? new Set<number>();
+    if (itemIndex !== undefined) items.add(itemIndex);
+    evidenceBySkill.set(key, items);
   }
-  for (const item of activeEvidence) {
-    for (const tag of item.tags || []) {
-      if (tag && tag.trim()) allCandidateSkills.add(normalizeSkill(tag));
-    }
+  for (const skill of candidateSkills) addSkill(skill);
+  activeEvidence.forEach((item, index) => {
+    for (const tag of item.tags || []) addSkill(tag, index);
     for (const bullet of item.bullets || []) {
-      for (const tech of bullet.technologies || []) {
-        if (tech && tech.trim()) allCandidateSkills.add(normalizeSkill(tech));
+      for (const tech of bullet.technologies || []) addSkill(tech, index);
+    }
+  });
+
+  // A skill can be known without a supporting evidence item. Cache misses too.
+  const matches = new Map<string, Set<number> | null>();
+  function supportFor(skill: string) {
+    if (!evidenceBySkill.size) return null;
+    const key = normalizeSkill(skill);
+    if (matches.has(key)) return matches.get(key);
+    let support: Set<number> | null = null;
+    for (const [candidate, items] of evidenceBySkill) {
+      if (!skillsMatch(candidate, key)) continue;
+      support ??= new Set<number>();
+      for (const index of items) support.add(index);
+    }
+    matches.set(key, support);
+    return support;
+  }
+
+  return (requirements: JobRequirements | null | undefined): CompatibilityResult => {
+    const reqSkills = requirements?.requiredSkills || [];
+    const prefSkills = requirements?.preferredSkills || [];
+    const matchedEvidence = new Set<number>();
+    function matchesSkill(skill: string) {
+      const support = supportFor(skill);
+      if (!support) return false;
+      for (const index of support) matchedEvidence.add(index);
+      return true;
+    }
+
+    // Evaluate required skills
+    const matchedSkills: string[] = [];
+    const missingSkills: string[] = [];
+
+    for (const req of reqSkills) {
+      const isMatched = matchesSkill(req);
+      if (isMatched) {
+        matchedSkills.push(req);
+      } else {
+        missingSkills.push(req);
       }
     }
-  }
 
-  const candidateArray = Array.from(allCandidateSkills);
+    // Evaluate preferred skills
+    const matchedPreferred: string[] = [];
+    const missingPreferred: string[] = [];
 
-  // Evaluate required skills
-  const matchedSkills: string[] = [];
-  const missingSkills: string[] = [];
+    for (const pref of prefSkills) {
+      const isMatched = matchesSkill(pref);
+      if (isMatched) {
+        matchedPreferred.push(pref);
+      } else {
+        missingPreferred.push(pref);
+      }
+    }
 
-  for (const req of reqSkills) {
-    const isMatched = candidateArray.some((cand) => skillsMatch(cand, req));
-    if (isMatched) {
-      matchedSkills.push(req);
+    // Calculate scores
+    const requiredScore =
+      reqSkills.length > 0 ? Math.round((matchedSkills.length / reqSkills.length) * 100) : 80;
+
+    const preferredScore =
+      prefSkills.length > 0 ? Math.round((matchedPreferred.length / prefSkills.length) * 100) : 70;
+
+    // Weight required skills 80%, preferred 20%
+    let overallScore = 0;
+    if (reqSkills.length > 0 && prefSkills.length > 0) {
+      overallScore = Math.round(requiredScore * 0.8 + preferredScore * 0.2);
+      if (requiredScore === 100 && overallScore < 80) {
+        overallScore = 80;
+      }
+    } else if (reqSkills.length > 0) {
+      overallScore = requiredScore;
+    } else if (prefSkills.length > 0) {
+      overallScore = preferredScore;
     } else {
-      missingSkills.push(req);
+      overallScore = 75;
     }
-  }
 
-  // Evaluate preferred skills
-  const matchedPreferred: string[] = [];
-  const missingPreferred: string[] = [];
+    const compatibilityTier =
+      overallScore >= 80 ? "HIGH" : overallScore >= 60 ? "MEDIUM" : "LOW";
 
-  for (const pref of prefSkills) {
-    const isMatched = candidateArray.some((cand) => skillsMatch(cand, pref));
-    if (isMatched) {
-      matchedPreferred.push(pref);
-    } else {
-      missingPreferred.push(pref);
-    }
-  }
-
-  // Calculate scores
-  const requiredScore =
-    reqSkills.length > 0 ? Math.round((matchedSkills.length / reqSkills.length) * 100) : 80;
-
-  const preferredScore =
-    prefSkills.length > 0 ? Math.round((matchedPreferred.length / prefSkills.length) * 100) : 70;
-
-  // Count evidence items that back at least one matched skill
-  let matchedEvidenceCount = 0;
-  for (const item of activeEvidence) {
-    const itemSkills = [
-      ...(item.tags || []),
-      ...(item.bullets?.flatMap((b) => b.technologies || []) || []),
-    ];
-    const supportsRequirement = [...matchedSkills, ...matchedPreferred].some((req) =>
-      itemSkills.some((s) => skillsMatch(s, req))
-    );
-    if (supportsRequirement) {
-      matchedEvidenceCount++;
-    }
-  }
-
-  // Weight required skills 80%, preferred 20%
-  let overallScore = 0;
-  if (reqSkills.length > 0 && prefSkills.length > 0) {
-    overallScore = Math.round(requiredScore * 0.8 + preferredScore * 0.2);
-    if (requiredScore === 100 && overallScore < 80) {
-      overallScore = 80;
-    }
-  } else if (reqSkills.length > 0) {
-    overallScore = requiredScore;
-  } else if (prefSkills.length > 0) {
-    overallScore = preferredScore;
-  } else {
-    overallScore = 75;
-  }
-
-  const compatibilityTier =
-    overallScore >= 80 ? "HIGH" : overallScore >= 60 ? "MEDIUM" : "LOW";
-
-  return {
-    overallScore,
-    requiredScore,
-    preferredScore,
-    matchedSkills,
-    missingSkills,
-    matchedPreferred,
-    missingPreferred,
-    matchedEvidenceCount,
-    totalRequiredCount: reqSkills.length,
-    totalPreferredCount: prefSkills.length,
-    compatibilityTier,
+    return {
+      overallScore,
+      requiredScore,
+      preferredScore,
+      matchedSkills,
+      missingSkills,
+      matchedPreferred,
+      missingPreferred,
+      matchedEvidenceCount: matchedEvidence.size,
+      totalRequiredCount: reqSkills.length,
+      totalPreferredCount: prefSkills.length,
+      compatibilityTier,
+    };
   };
+}
+
+export type FitStatus = "pending" | "parse-failed" | "missing-requirements" | "missing-evidence" | "scored";
+export type DiscoverCompatibility = Omit<CompatibilityResult, "requiredScore" | "preferredScore"> & {
+  requiredScore: number | null;
+  preferredScore: number | null;
+};
+
+// Keep legacy arithmetic local to the engine. Only real components reach Discover.
+export function discoverFit(
+  requirements: JobRequirements | null,
+  hasEvidence: boolean,
+  score: ReturnType<typeof createCompatibilityScorer>,
+  parseFailed = false,
+): { fitStatus: FitStatus; compatibility?: DiscoverCompatibility } {
+  if (parseFailed) return { fitStatus: "parse-failed" };
+  if (!requirements) return { fitStatus: "pending" };
+  if (!requirements.requiredSkills.length && !requirements.preferredSkills.length) {
+    return { fitStatus: "missing-requirements" };
+  }
+  if (!hasEvidence) return { fitStatus: "missing-evidence" };
+  const result = score(requirements);
+  return {
+    fitStatus: "scored",
+    compatibility: {
+      ...result,
+      requiredScore: result.totalRequiredCount ? result.requiredScore : null,
+      preferredScore: result.totalPreferredCount ? result.preferredScore : null,
+    },
+  };
+}
+
+// Eligibility precedes arithmetic, even if a caller has cached numeric defaults.
+export function meetsFitThreshold(
+  status: FitStatus,
+  minimum: number,
+  skillFit?: number,
+  blended?: number,
+): boolean {
+  if (!(minimum > 0)) return true;
+  return status === "scored" && ((skillFit ?? -1) >= minimum || (blended ?? -1) >= minimum);
 }

@@ -13,7 +13,7 @@ const jobs = Array.from({ length: 60 }, (_, i) => ({
 const trackerJobs = Array.from({ length: 20 }, (_, i) => ({ id: `tracked-${i}`, company: "Example Studio", roleTitle: `Tracked Engineer ${i}`, source: "pasted", status: "SAVED", createdAt: "2026-01-01T00:00:00.000Z", notes: "", rawDescription: "Synthetic description", extractedRequirements: { requiredSkills: [], preferredSkills: [], domainTerms: [] }, variants: [], coverLetters: [] }));
 async function mocks(page: Page) {
   const requests: string[] = [];
-  await page.addInitScript((list) => { localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list)); }, trackerJobs);
+  await page.addInitScript((list) => { localStorage.setItem("rf:v2:demo:resumeforge_guest_jobs", JSON.stringify(list)); }, trackerJobs);
   await page.route("**/api/**", async route => {
     const req = route.request(); const url = new URL(req.url());
     requests.push(`${req.method()} ${url.pathname}${url.search}`);
@@ -31,7 +31,6 @@ async function mocks(page: Page) {
       funnel: { SAVED: 2, APPLIED: 20, INTERVIEWING: 4, OFFER: 1, REJECTED: 3 }, interviewRate: 0.2, medianResponseDays: 5,
       variants: Array.from({ length: 50 }, (_, i) => ({ variantId: `variant-${i}`, variantTitle: `Synthetic variant ${i}`, company: "Example Studio", roleTitle: "Engineer", applications: 2, interviews: 1, offers: 0, interviewRate: 0.5 })),
     } };
-    if (url.pathname === "/api/connectors/promote") data = { success: true, data: { job: { id: "synthetic-saved" } } };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
   });
   return requests;
@@ -72,10 +71,11 @@ test("keyboard, search, filter, pagination, and mocked save", async ({ page }) =
   await expect(page.getByTestId("discover-page-indicator")).toContainText("Page 2 of 2"); await expect(page.getByTestId("job-card-job-31")).toBeAttached();
   await page.getByTestId("discover-search-input").fill("Stripe"); await expect(page.getByTestId("discover-page-indicator")).toContainText("Page 1 of 1");
   await expect(page.getByTestId("job-card-job-1")).toBeAttached(); await expect(page.getByTestId("job-card-job-2")).toHaveCount(0);
-  await page.getByTestId("promote-btn-job-1").click(); await expect(page.getByTestId("in-tracker-btn-job-1")).toBeVisible();
+  await page.getByTestId("promote-btn-job-1").click();
+  await expect(page.getByTestId("in-tracker-btn-job-1")).toHaveAttribute("href", /\/tailor\?jobId=guest-job-/);
   await page.getByTestId("curated-chip-all").click(); await page.getByTestId("discover-city-select").selectOption("toronto"); await expect(page.getByTestId("discover-radius-select")).toBeVisible();
   await expect.poll(() => requests.some(request => request.includes("city=toronto"))).toBe(true);
-  expect(requests.some(request => request.startsWith("POST /api/connectors/promote"))).toBe(true);
+  expect(requests.some(request => request.startsWith("POST /api/connectors/promote"))).toBe(false);
 });
 
 test("touch scroll moves feed content", async ({ browser }) => {

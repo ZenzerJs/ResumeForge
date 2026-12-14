@@ -1,6 +1,11 @@
 import { EvidenceItemForPrompt, GeneratePatchesInput, TailorFeedbackContext } from "./types";
 import { buildComposedSystemPrompt } from "./master-prompt";
 
+function formatFeedback(feedback: TailorFeedbackContext) {
+  return `- Overview Commentary: ${feedback.overviewCommentary}` +
+    (feedback.nextStepsAdvice?.length ? `\n- Recommended Actions: ${feedback.nextStepsAdvice.join("; ")}` : "");
+}
+
 /**
  * Builds the system prompt for structured patch generation.
  *
@@ -16,8 +21,7 @@ Your task is to analyze a master resume (in Typst markup format) against a job d
     taskInstructions += `\n\n## CARRIED TAILOR REVIEW FEEDBACK CONTEXT
 
 The user has explicitly carried over qualitative review feedback from Tailor to guide this tailoring session:
-- Overview Commentary: ${tailorFeedback.overviewCommentary}
-${tailorFeedback.nextStepsAdvice && tailorFeedback.nextStepsAdvice.length > 0 ? `- Recommended Actions: ${tailorFeedback.nextStepsAdvice.join("; ")}` : ""}
+${formatFeedback(tailorFeedback)}
 
 You MUST address the specific points raised in this qualitative feedback while generating patches, while strictly adhering to all master prompt guardrails.`;
   }
@@ -66,18 +70,45 @@ Return ONLY the JSON object. No markdown fences, no prose, no explanations outsi
   return buildComposedSystemPrompt(taskInstructions);
 }
 
-/**
- * Builds the user prompt containing the master resume, job requirements, and evidence bank.
- */
-export function buildPatchUserPrompt(input: GeneratePatchesInput): string {
+// Mask before clipping so credentials or contact details crossing a limit stay hidden.
+export function selectPatchData(input: GeneratePatchesInput, mask = (text: string) => text) {
   const { masterTypst, jobRequirements, evidenceItems, tailorFeedback } = input;
-
-  const evidenceSection = evidenceItems
+  const evidence = mask(evidenceItems
     .slice(0, 40)
     .map((item) => formatEvidenceItem(item))
-    .join("\n\n")
-    .slice(0, 24_000);
-  const masterSource = masterTypst.slice(0, 24_000);
+    .join("\n\n")).slice(0, 24_000);
+  const requirements = mask(`**Role**: ${jobRequirements.roleTitle || "Not specified"}
+**Company**: ${jobRequirements.company || "Not specified"}
+
+**Required Skills**: ${jobRequirements.requiredSkills.join(", ") || "None specified"}
+**Preferred Skills**: ${jobRequirements.preferredSkills.join(", ") || "None specified"}
+**Domain Concepts**: ${jobRequirements.domainTerms.join(", ") || "None specified"}`);
+  return {
+    providerConfig: input.providerConfig,
+    masterTypst: mask(masterTypst).slice(0, 24_000),
+    evidence,
+    requirements,
+    tailorFeedback: tailorFeedback && {
+      overviewCommentary: mask(tailorFeedback.overviewCommentary),
+      nextStepsAdvice: tailorFeedback.nextStepsAdvice?.map(mask),
+    },
+  };
+}
+
+export type SelectedPatchData = ReturnType<typeof selectPatchData>;
+
+export function patchReviewSections(data: SelectedPatchData) {
+  return [
+    { title: "Master resume (Typst)", value: data.masterTypst },
+    { title: "Job requirements", value: data.requirements },
+    { title: "Verified evidence", value: data.evidence },
+    ...(data.tailorFeedback ? [{ title: "Tailor feedback", value: formatFeedback(data.tailorFeedback) }] : []),
+  ];
+}
+
+export function buildPatchUserPrompt(input: GeneratePatchesInput | SelectedPatchData): string {
+  const { masterTypst, requirements, evidence, tailorFeedback } =
+    "evidenceItems" in input ? selectPatchData(input) : input;
 
   const feedbackSection = tailorFeedback
     ? `\n\n## CARRIED TAILOR REVIEW FEEDBACK CONTEXT\n**Overview Commentary**: ${tailorFeedback.overviewCommentary}`
@@ -86,21 +117,16 @@ export function buildPatchUserPrompt(input: GeneratePatchesInput): string {
   return `## MASTER RESUME (Typst Source)
 
 \`\`\`typst
-${masterSource}
+${masterTypst}
 \`\`\`
 
 ## TARGET JOB REQUIREMENTS
 
-**Role**: ${jobRequirements.roleTitle || "Not specified"}
-**Company**: ${jobRequirements.company || "Not specified"}
-
-**Required Skills**: ${jobRequirements.requiredSkills.join(", ") || "None specified"}
-**Preferred Skills**: ${jobRequirements.preferredSkills.join(", ") || "None specified"}
-**Domain Concepts**: ${jobRequirements.domainTerms.join(", ") || "None specified"}${feedbackSection}
+${requirements}${feedbackSection}
 
 ## EVIDENCE BANK (Your ONLY source of truth — do NOT use information outside this bank)
 
-${evidenceSection || "No evidence items available."}
+${evidence || "No evidence items available."}
 
 ## INSTRUCTIONS
 

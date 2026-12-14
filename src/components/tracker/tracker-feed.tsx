@@ -1,5 +1,8 @@
 "use client";
 
+import { workspaceStorage, workspaceSession } from "@/lib/workspace-storage";
+import { recordRecent } from "@/lib/tailor/recent-items";
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
@@ -30,6 +33,7 @@ import {
   TrackerRefreshButton,
 } from "@/components/tracker/tracker-sub-nav";
 import { JobListRow } from "@/components/tracker/job-list-row";
+import { useBulkArchive } from "./use-bulk-archive";
 import { JobDetailPane } from "@/components/tracker/job-detail-pane";
 import type {
   JobItem,
@@ -484,7 +488,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
   };
 
   useEffect(() => {
-    const saved = sessionStorage.getItem("resumeforge_active_job_id");
+    const saved = workspaceSession.getItem("resumeforge_active_job_id");
     if (saved) setActiveJobId(saved);
   }, []);
 
@@ -563,10 +567,10 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         if (controller.signal.aborted) return;
         const localDemo = config?.demoMode === true;
         if (localDemo) {
-          const rawEvi = localStorage.getItem("resumeforge_guest_evidence");
+          const rawEvi = workspaceStorage.getItem("resumeforge_guest_evidence");
           const parsedEvi = rawEvi ? JSON.parse(rawEvi) : [];
           if (Array.isArray(parsedEvi)) setEvidenceItems(parsedEvi as EvidenceItemWithBullets[]);
-          const localTypst = localStorage.getItem("resumeforge_typst_source");
+          const localTypst = workspaceStorage.getItem("resumeforge_typst_source");
           if (localTypst) setMasterTypstSource(localTypst);
           return;
         }
@@ -579,7 +583,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           const json = await eviRes.json().catch(() => null);
           if (!controller.signal.aborted && json?.success) {
             if (json.guest) {
-              const rawEvi = localStorage.getItem("resumeforge_guest_evidence");
+              const rawEvi = workspaceStorage.getItem("resumeforge_guest_evidence");
               const parsedEvi = rawEvi ? JSON.parse(rawEvi) : [];
               if (Array.isArray(parsedEvi)) setEvidenceItems(parsedEvi as EvidenceItemWithBullets[]);
             } else if (Array.isArray(json.data)) {
@@ -598,7 +602,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           }
         }
         if (!controller.signal.aborted && typeof window !== "undefined") {
-          const localTypst = localStorage.getItem("resumeforge_typst_source");
+          const localTypst = workspaceStorage.getItem("resumeforge_typst_source");
           if (localTypst) setMasterTypstSource(localTypst);
         }
       } catch {
@@ -628,7 +632,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     noticeTimerRef.current = window.setTimeout(() => setImportNotice(null), 6000);
   }, []);
 
-  const fetchJobs = useCallback(async () => {
+  const fetchJobs = useCallback(async (preserveNotes = false) => {
     fetchJobsAbortRef.current?.abort();
     const controller = new AbortController();
     fetchJobsAbortRef.current = controller;
@@ -652,7 +656,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       if (shouldLoadGuestJobs) {
         let localJobs: JobItem[] = [];
         try {
-          const raw = localStorage.getItem("resumeforge_guest_jobs");
+          const raw = workspaceStorage.getItem("resumeforge_guest_jobs");
           const parsed = raw ? JSON.parse(raw) : [];
           if (Array.isArray(parsed)) {
             localJobs = parsed.map((job) => {
@@ -724,6 +728,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         const dedupedFiltered = collapseDuplicateTrackerJobs(filtered);
         const total = dedupedFiltered.length;
         const totalPageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+        if (page > totalPageCount) setPage(totalPageCount);
         const visible = dedupedFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
         setJobs(visible);
         setTotalJobs(total);
@@ -734,7 +739,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           ).length,
           interviewing: dedupedFiltered.filter((job) => job.status === "INTERVIEWING").length,
         });
-        setEditingNotes(Object.fromEntries(visible.map((job) => [job.id, job.notes || ""])));
+        const loaded = Object.fromEntries(visible.map((job) => [job.id, job.notes || ""]));
+        setEditingNotes(prev => preserveNotes ? { ...loaded, ...prev } : loaded);
         setLastSyncAt(null);
         return;
       }
@@ -760,6 +766,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         setJobs(json.data);
         setTotalJobs(json.meta?.total ?? json.data.length);
         setTotalPages(json.meta?.totalPages ?? 1);
+        if (json.meta?.totalPages && page > json.meta.totalPages) setPage(json.meta.totalPages);
         setPipelineCounts(
           json.meta?.counts ?? { applied: 0, interviewing: 0 }
         );
@@ -767,7 +774,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         json.data.forEach((j: JobItem) => {
           notesMap[j.id] = j.notes || "";
         });
-        setEditingNotes((prev) => ({ ...prev, ...notesMap }));
+        setEditingNotes((prev) => preserveNotes ? { ...notesMap, ...prev } : { ...prev, ...notesMap });
       } else if (!controller.signal.aborted && (!res.ok || !json?.success)) {
         setImportNotice(formatApiError(res, json, "Failed to load jobs"));
         scheduleNoticeClear();
@@ -813,8 +820,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     if ((!isDemoMode && authStatus !== "guest") || isLoading || !activeJobId || jobs.some((job) => job.id === activeJobId)) return;
     const nextActiveId = jobs[0]?.id ?? null;
     setActiveJobId(nextActiveId);
-    if (nextActiveId) sessionStorage.setItem("resumeforge_active_job_id", nextActiveId);
-    else sessionStorage.removeItem("resumeforge_active_job_id");
+    if (nextActiveId) workspaceSession.setItem("resumeforge_active_job_id", nextActiveId);
+    else workspaceSession.removeItem("resumeforge_active_job_id");
   }, [isDemoMode, authStatus, isLoading, activeJobId, jobs]);
 
   useEffect(() => {
@@ -994,11 +1001,12 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       return;
     }
     setPage(1);
-  }, [searchQuery, locationQuery, workplace, statusFilter, postedWithin, filterStatuses]);
+  }, [searchQuery, locationQuery, workplace, statusFilter, postedWithin, filterStatuses, minSalary]);
 
   const handleSelectJob = (jobId: string) => {
+    recordRecent("job", jobId);
     setActiveJobId(jobId);
-    sessionStorage.setItem("resumeforge_active_job_id", jobId);
+    workspaceSession.setItem("resumeforge_active_job_id", jobId);
     // Mobile: open full-screen sheet
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
       sheetOpenerRef.current =
@@ -1023,14 +1031,16 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     setIsUpdatingStatus((p) => ({ ...p, [jobId]: true }));
     try {
       if (isDemoMode || authStatus === "guest") {
-        const rows = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]");
+        const rows = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") || "[]");
         if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
         const next = rows.map((job) => job.id === jobId ? {
           ...job,
+          // Distinguish a later edit even if the status is changed back to Archived.
+          applicationUpdatedAt: new Date().toISOString(),
           ...(body.status ? { status: body.status, appliedAt: body.status === "APPLIED" ? new Date().toISOString() : job.appliedAt ?? null } : {}),
           ...(body.variantId !== undefined ? { appliedVariantId: body.variantId } : {}),
         } : job);
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(next));
+        workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(next));
         setJobs((prev) => mergePatchedGuestJobs(prev, next));
         return;
       }
@@ -1041,6 +1051,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       });
       const json = await readJsonSafe<{
         status: JobStatus;
+        applicationUpdatedAt?: string | null;
         appliedAt: string | null;
         appliedVariantId?: string | null;
       }>(res);
@@ -1052,6 +1063,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               ? {
                   ...j,
                   status: updated.status,
+                  applicationUpdatedAt: updated.applicationUpdatedAt ?? null,
                   appliedAt: updated.appliedAt,
                   appliedVariantId: updated.appliedVariantId ?? null,
                 }
@@ -1086,10 +1098,10 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     setIsSavingNotes((p) => ({ ...p, [jobId]: true }));
     try {
       if (isDemoMode || authStatus === "guest") {
-        const rows = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]");
+        const rows = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") || "[]");
         if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
         const notes = editingNotes[jobId] || "";
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.map((job) => job.id === jobId ? { ...job, notes } : job)));
+        workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.map((job) => job.id === jobId ? { ...job, notes } : job)));
         setJobs((prev) => prev.map((job) => job.id === jobId ? { ...job, notes } : job));
         return;
       }
@@ -1153,7 +1165,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       }));
       if (activeJobId === jobId) {
         setActiveJobId(null);
-        sessionStorage.removeItem("resumeforge_active_job_id");
+        workspaceSession.removeItem("resumeforge_active_job_id");
         setMobileSheetOpen(false);
       }
       if (remainingOnPage.length === 0 && page > 1) {
@@ -1165,9 +1177,9 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
     try {
       if (isDemoMode || authStatus === "guest") {
-        const rows = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") || "[]");
+        const rows = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") || "[]");
         if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.filter((job) => job.id !== jobId)));
+        workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(rows.filter((job) => job.id !== jobId)));
         applyOptimisticRemoval();
         return true;
       }
@@ -1318,6 +1330,15 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
   const effectiveStatuses = filterStatuses ?? ALL_STATUSES;
   const pageJobs = jobs;
+  const bulk = useBulkArchive({
+    jobs: pageJobs,
+    scope: JSON.stringify([authStatus, isDemoMode, viewMode, page, searchQuery, locationQuery,
+      workplace, minSalary, statusFilter, filterStatuses, postedWithin]),
+    local: isDemoMode || authStatus === "guest",
+    enabled: !isLoading && authStatus !== "pending" && viewMode === "split" &&
+      debouncedSearch === searchQuery.trim() && debouncedLocation === locationQuery.trim(),
+    refresh: () => { if (mountedRef.current) void fetchJobs(true); },
+  });
   const disambiguatorById = useMemo(() => buildTrackerDisambiguators(pageJobs), [pageJobs]);
   const selectedJob = activeJobId ? jobs.find((j) => j.id === activeJobId) ?? null : null;
 
@@ -1737,15 +1758,16 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       </div>
       )}
 
+      {bulk.feedback}
       {isPersonalEmptyDefault ? (
         <div
           data-testid="tracker-empty-state"
-          className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-20 text-center"
+          className="flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto px-4 py-6 text-center"
         >
-          <Briefcase className="h-12 w-12 text-muted-foreground/50" aria-hidden="true" />
+          <div aria-hidden="true" className="h-28 w-44 bg-[url('/application-folder.svg')] bg-contain bg-center bg-no-repeat" />
           <div className="max-w-md space-y-1.5">
-            <h2 className="text-lg font-semibold text-foreground">No tracked jobs yet</h2>
-            <p className="text-sm text-muted-foreground">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">No tracked jobs yet</h2>
+            <p className="text-base text-text-secondary">
               Explore roles from public job boards or paste a job posting in Tailor to start tracking applications.
             </p>
           </div>
@@ -1798,7 +1820,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                       setDraggedJobId(null);
                     }
                   }}
-                  className="flex h-full w-[82vw] max-w-72 sm:w-72 shrink-0 snap-start flex-col rounded-xl surface-raised overflow-hidden xl:w-full xl:max-w-none xl:min-w-0 xl:shrink xl:snap-align-none"
+                  className="flex h-full w-[82vw] max-w-72 sm:w-72 shrink-0 snap-start flex-col border-t border-hairline overflow-hidden xl:w-full xl:max-w-none xl:min-w-0 xl:shrink xl:snap-align-none"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-hairline bg-inset/90 px-3.5 py-2.5">
                     <span className="min-w-0 truncate font-mono text-xs font-bold uppercase tracking-wider text-foreground">
@@ -1830,6 +1852,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  recordRecent("job", job.id);
                                   setActiveJobId(job.id);
                                   setViewMode("split");
                                 }}
@@ -1891,6 +1914,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       <div className="flex min-h-0 flex-1 overflow-hidden scroll-pt-28">
         {/* List pane — independent scroll */}
         <div className="flex min-h-0 w-full flex-col border-r border-hairline lg:w-[400px] lg:shrink-0">
+          {bulk.controls}
           <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-28" data-testid="tracker-job-list">
             {isLoading && (
               <div className="space-y-0 p-0">
@@ -1996,6 +2020,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               pageJobs.map((job) => (
                 <JobListRow
                   key={job.id}
+                  selection={bulk.checkbox(job)}
                   job={job}
                   isSelected={job.id === activeJobId}
                   isUpdatingStatus={Boolean(isUpdatingStatus[job.id])}

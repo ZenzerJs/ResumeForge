@@ -29,6 +29,11 @@ describe("Sign In & Landing Page Polish Unit Tests", () => {
   });
 
   describe("resolvePostLoginRedirect Security & Ergonomics", () => {
+    it("preserves encoded separators inside the destination query", () => {
+      const target = "/tracker?query=R%26D%23jobs#results";
+      expect(resolvePostLoginRedirect(new URLSearchParams({ next: target }))).toBe(target);
+    });
+
     it("resolves safe path from 'next' parameter", () => {
       const params = new URLSearchParams("next=/editor");
       expect(resolvePostLoginRedirect(params)).toBe("/editor");
@@ -86,6 +91,7 @@ describe("Sign In & Landing Page Polish Unit Tests", () => {
   });
 
   describe("LoginForm Component Props & Initialization", () => {
+
     it("exports LoginForm as a React component accepting optional initialMode and redirectTo", () => {
       expect(typeof LoginForm).toBe("function");
 

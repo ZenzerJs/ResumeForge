@@ -87,7 +87,7 @@ test.describe("T5 Browser Smoke Check", () => {
         const cmEl = document.querySelector(".cm-editor");
         const cmView = (cmEl as any)?.cmView?.view;
         if (cmView) return cmView.state.doc.toString();
-        return localStorage.getItem("resumeforge_typst_source") || "";
+        return localStorage.getItem("resumeforge_guest_source_v2") || "";
       });
     };
 
@@ -176,9 +176,9 @@ test.describe("T5 Browser Smoke Check", () => {
 
     await page.evaluate((items) => {
       localStorage.setItem("resumeforge_guest_evidence", JSON.stringify(items));
-      localStorage.setItem("resumeforge_draft_migrated", "true");
-      localStorage.setItem("resumeforge_migration_dismissed", "true");
-      localStorage.removeItem("rf_reviewed_duplicates");
+      localStorage.setItem("rf:v2:guest:resumeforge_draft_migrated", "true");
+      localStorage.setItem("rf:v2:guest:resumeforge_migration_dismissed", "true");
+      localStorage.removeItem("rf:v2:guest:rf_reviewed_duplicates");
     }, testDuplicates);
 
     // Reload to pick up guest evidence
@@ -236,9 +236,9 @@ test.describe("T5 Browser Smoke Check", () => {
 
     await page.evaluate((items) => {
       localStorage.setItem("resumeforge_guest_evidence", JSON.stringify(items));
-      localStorage.setItem("resumeforge_draft_migrated", "true");
-      localStorage.setItem("resumeforge_migration_dismissed", "true");
-      localStorage.removeItem("rf_reviewed_duplicates");
+      localStorage.setItem("rf:v2:guest:resumeforge_draft_migrated", "true");
+      localStorage.setItem("rf:v2:guest:resumeforge_migration_dismissed", "true");
+      localStorage.removeItem("rf:v2:guest:rf_reviewed_duplicates");
     }, mergeDuplicates);
 
     await page.reload();

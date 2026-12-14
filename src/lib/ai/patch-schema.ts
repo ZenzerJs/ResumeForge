@@ -200,7 +200,10 @@ export const PatchProposalSchema = z.object({
   rationale: z.string(),
   confidence: z.number().min(0).max(1),
 });
-export type PatchProposal = z.infer<typeof PatchProposalSchema>;
+// Review metadata is derived locally, never accepted from model output.
+export type PatchProposal = z.infer<typeof PatchProposalSchema> & {
+  claimReview?: import("./claim-review").ClaimReview;
+};
 
 // --- Gap report item ---
 export const GapSeveritySchema = z.enum(["CRITICAL", "MODERATE", "MINOR"]);

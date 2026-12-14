@@ -1,5 +1,12 @@
 "use client";
 
+import { fetchWithUsage } from "@/lib/ai/usage";
+
+import { useServerReview } from "@/components/ai/server-review";
+import { ClaimSources } from "@/components/ai/claim-sources";
+
+import { workspaceStorage, workspaceSession } from "@/lib/workspace-storage";
+
 import React, { useState, useEffect, useCallback, useRef, useId } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -52,6 +59,7 @@ import { AiMarkdownRenderer } from "@/components/editor/ai-markdown-renderer";
 import { ChatPanel, resolveActiveTailorJobContext } from "@/components/editor/chat-panel";
 import { AiProgress, type AiJobStage } from "@/components/ui/ai-progress";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
+import { subscribeAiChanges } from "@/lib/ai/client-changes";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 
@@ -95,6 +103,7 @@ interface AiSidebarProps {
 }
 
 interface PatchSuggestion {
+  claimReview?: import("@/lib/ai/claim-review").ClaimReview;
   id: string;
   operation: "MODIFY_BULLET" | "ADD_SKILL" | "REORDER_BULLETS" | "TWEAK_SUMMARY" | "REPORT_GAP";
   targetSection: string;
@@ -188,19 +197,26 @@ export function AiSidebar({
     timestamp: number;
   } | null>(null);
 
+  const feedbackRevision = useRef(0);
+  const jobRevision = useRef(0);
+
   // Read seeded feedback on initial mount or when jobId changes
   useEffect(() => {
+    setSeededFeedback(null);
+    setJdText("");
+    setResolvedJobId(urlJobId);
     if (!urlJobId || typeof window === "undefined") return;
     let cancelled = false;
+    const revision = feedbackRevision.current;
     (async () => {
       const demoConfig = await fetchDemoConfig();
-      if (cancelled) return;
+      if (cancelled || revision !== feedbackRevision.current) return;
       if (demoConfig?.demoMode) {
         setSeededFeedback(null);
         return;
       }
       try {
-        const raw = sessionStorage.getItem(`resumeforge_tailor_feedback_${urlJobId}`);
+        const raw = workspaceSession.getItem(`resumeforge_tailor_feedback_${urlJobId}`);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.jobId === urlJobId) {
@@ -221,7 +237,7 @@ export function AiSidebar({
     setSeededFeedback(null);
     if (!urlJobId || typeof window === "undefined") return;
     try {
-      sessionStorage.removeItem(`resumeforge_tailor_feedback_${urlJobId}`);
+      workspaceSession.removeItem(`resumeforge_tailor_feedback_${urlJobId}`);
     } catch {
       // ignore
     }
@@ -230,13 +246,14 @@ export function AiSidebar({
   // Preload active Tailor / URL job context and JD
   useEffect(() => {
     const controller = new AbortController();
-    let cancelled = false;
+    const revision = jobRevision.current;
+    const stale = () => controller.signal.aborted || revision !== jobRevision.current;
     (async () => {
       const [demoConfig, sessionUser] = await Promise.all([
         fetchDemoConfig(),
         fetchSessionUser(),
       ]);
-      if (cancelled || controller.signal.aborted) return;
+      if (stale()) return;
       const resolved = resolveActiveTailorJobContext({
         propJobId: urlJobId,
         scope: {
@@ -268,7 +285,7 @@ export function AiSidebar({
         targetJobId.startsWith("demo-sample-")
       ) {
         try {
-          const rawJobs = localStorage.getItem("resumeforge_guest_jobs");
+          const rawJobs = workspaceStorage.getItem("resumeforge_guest_jobs");
           const jobs = rawJobs ? JSON.parse(rawJobs) : [];
           const localJob = Array.isArray(jobs) ? jobs.find((item) => item?.id === targetJobId) : null;
           if (localJob?.rawDescription) {
@@ -281,33 +298,62 @@ export function AiSidebar({
       try {
         const res = await fetch(`/api/jobs/${targetJobId}`, { signal: controller.signal });
         const json = await readJsonSafe<{ success?: boolean; data?: { rawDescription?: string } }>(res);
-        if (!cancelled && !controller.signal.aborted && res.ok && json?.success && json.data?.rawDescription) {
+        if (!stale() && res.ok && json?.success && json.data?.rawDescription) {
           setJdText((prev) => prev || json.data!.rawDescription!);
         }
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
       }
     })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [urlJobId]);
 
+  const privacy = useServerReview();
+  const resetDecisions = useCallback(() => {
+    setAcceptedIds(prev => prev.size ? new Set() : prev);
+    setRejectedIds(prev => prev.size ? new Set() : prev);
+    setAcknowledgedSkills(prev => prev.size ? new Set() : prev);
+    setHasApplied(false);
+  }, []);
+
+  const invalidatePatches = useCallback(() => {
+    tailorAbortRef.current?.abort();
+    tailorAbortRef.current = null;
+    applyAbortRef.current?.abort();
+    applyAbortRef.current = null;
+    setIsGenerating(false);
+    setTailorStage("done");
+    setError(null);
+    setNoKeyError(false);
+    setSuggestions(prev => prev.length ? [] : prev);
+    setGaps(prev => prev.length ? [] : prev);
+    setGuardrailResult(null);
+    setPatchBatch(null);
+    setIsDemoMode(false);
+    setDemoBaseTypstSource(null);
+    resetDecisions();
+  }, [resetDecisions]);
+
+  React.useLayoutEffect(invalidatePatches, [
+    invalidatePatches, source, jdText, urlJobId, seededFeedback, isPublicDemo, masterFacts,
+  ]);
+
+  React.useLayoutEffect(() => {
+    if (tailorAbortRef.current) {
+      tailorAbortRef.current.abort();
+      tailorAbortRef.current = null;
+      setIsGenerating(false);
+      setTailorStage("done");
+    }
+  }, [mode]);
+
   const handleTailor = useCallback(async () => {
+    if (tailorAbortRef.current || applyAbortRef.current) return;
     if (!jdText.trim()) {
       setError("Please enter a job description to tailor against.");
       return;
     }
 
-    const aiSettings = await resolveClientProviderConfig();
-    if (!aiSettings) {
-      setNoKeyError(true);
-      setError("AI provider not configured. Please enter your API key in Settings.");
-      return;
-    }
-
-    tailorAbortRef.current?.abort();
     const controller = new AbortController();
     tailorAbortRef.current = controller;
     const { signal } = controller;
@@ -316,23 +362,21 @@ export function AiSidebar({
     setTailorStage("connecting");
     setError(null);
     setNoKeyError(false);
-    setSuggestions([]);
-    setGaps([]);
-    setGuardrailResult(null);
-    setAcceptedIds(new Set());
-    setRejectedIds(new Set());
-    setAcknowledgedSkills(new Set());
-    setHasApplied(false);
-    setPatchBatch(null);
-    setIsDemoMode(false);
-    setDemoBaseTypstSource(null);
 
     try {
+      const aiSettings = await resolveClientProviderConfig();
+      if (signal.aborted) return;
+      if (!aiSettings) {
+        setNoKeyError(true);
+        setError("AI provider not configured. Please enter your API key in Settings.");
+        setTailorStage("error");
+        return;
+      }
       const demoConfig = await fetchDemoConfig();
       if (signal.aborted) return;
       const isDemo = demoConfig?.demoMode === true;
       const demoContext = isDemo ? getDemoContextFromBrowser() : undefined;
-      if (isDemo && (!demoContext?.masterTypst || demoContext.masterTypst !== source || localStorage.getItem("resumeforge_typst_source") !== source)) {
+      if (isDemo && (!demoContext?.masterTypst || demoContext.masterTypst !== source || workspaceStorage.getItem("resumeforge_typst_source") !== source)) {
         throw new Error("The browser resume changed. Reload the demo draft before generating patches.");
       }
 
@@ -405,37 +449,46 @@ export function AiSidebar({
       }
 
       // Step 2: Generate patches against master resume
+      const url = isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches";
+      const decision = await privacy.review("patches", url, {
+        providerConfig: {
+          provider: aiSettings.provider,
+          apiKey: aiSettings.apiKey,
+          baseUrl: aiSettings.baseUrl || undefined,
+          model: aiSettings.model || undefined,
+        },
+        jobRequirements: {
+          requiredSkills: jobRequirements.requiredSkills,
+          preferredSkills: jobRequirements.preferredSkills,
+          domainTerms: jobRequirements.domainTerms,
+        },
+        ...(isDemo ? (demoContext || {}) : (jobId ? { jobId } : {})),
+        tailorFeedback: seededFeedback
+          ? {
+              overviewCommentary: seededFeedback.overviewCommentary,
+              nextStepsAdvice: seededFeedback.nextStepsAdvice,
+            }
+          : undefined,
+      }, () =>
+        !signal.aborted &&
+        (!isDemo || JSON.stringify(getDemoContextFromBrowser()) === JSON.stringify(demoContext)),
+        signal
+      );
+      if (signal.aborted) return;
+      if (!decision) {
+        setTailorStage("done");
+        return;
+      }
       setTailorStage("writing");
-      const patchRes = await fetch(isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches", {
+      const patchRes = await fetchWithUsage(decision.usage, url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal,
-        body: JSON.stringify({
-          providerConfig: {
-            provider: aiSettings.provider,
-            apiKey: aiSettings.apiKey,
-            baseUrl: aiSettings.baseUrl || undefined,
-            model: aiSettings.model || undefined,
-          },
-          jobRequirements: {
-            requiredSkills: jobRequirements.requiredSkills,
-            preferredSkills: jobRequirements.preferredSkills,
-            domainTerms: jobRequirements.domainTerms,
-          },
-          ...(isDemo ? (demoContext || {}) : (jobId ? { jobId } : {})),
-          tailorFeedback: seededFeedback
-            ? {
-                overviewCommentary: seededFeedback.overviewCommentary,
-                nextStepsAdvice: seededFeedback.nextStepsAdvice,
-              }
-            : undefined,
-        }),
+        body: decision.body,
       });
 
       const patchJson = await readJsonSafe<{
         success?: boolean;
-        error?: string;
-        message?: string;
         data?: {
           verified?: PatchSuggestion[];
           batch?: { batchId: string; revisionToken: string; baseTypstSource: string; jobId: string } | null;
@@ -445,14 +498,21 @@ export function AiSidebar({
       }>(patchRes);
       if (signal.aborted) return;
 
-      if (!patchRes.ok || !patchJson?.success || !patchJson.data) {
+      if (isDemo && JSON.stringify(getDemoContextFromBrowser()) !== JSON.stringify(demoContext)) {
+        invalidatePatches();
+        setError("The browser draft or evidence changed. Generate suggestions again.");
+        return;
+      }
+      if (!patchRes.ok || !patchJson?.success || !Array.isArray(patchJson.data?.verified)) {
         const isProxyProvider = ["openai", "anthropic", "groq"].includes(
           String(aiSettings.provider).toLowerCase()
         );
         const errMsg =
-          patchRes.status === 401 && isProxyProvider
+          patchRes.status === 409
+            ? "The patch request changed. Review it again before sending."
+            : patchRes.status === 401 && isProxyProvider
             ? isDemo ? "Use your own provider API key in Settings to generate a demo response." : "Sign in to use this provider, or switch to Gemini."
-            : patchJson?.message || patchJson?.error || `AI generation failed (HTTP ${patchRes.status}).`;
+            : "Could not generate patches. Please try again.";
         setError(errMsg);
         setTailorStage("error");
         if (errMsg.toLowerCase().includes("api key") || errMsg.toLowerCase().includes("provider")) {
@@ -462,7 +522,7 @@ export function AiSidebar({
       }
 
       setTailorStage("verifying");
-      const verifiedPatches = patchJson.data.verified || [];
+      const verifiedPatches = patchJson.data.verified;
       const batch = patchJson.data.batch || null;
       if (batch && source !== batch.baseTypstSource) {
         setError(
@@ -471,17 +531,16 @@ export function AiSidebar({
         setTailorStage("error");
         return;
       }
+      // Replace the previous batch and its decisions only after verification succeeds.
+      const result = masterFacts ? checkGuardrail(source, masterFacts, { patches: verifiedPatches }) : null;
+      resetDecisions();
+      setGuardrailResult(result);
       setSuggestions(verifiedPatches);
       setPatchBatch(batch);
       setIsDemoMode(isDemo && patchJson.data.demo === true);
       setDemoBaseTypstSource(isDemo ? source : null);
       setGaps(patchJson.data.gaps || []);
 
-      // Step 3: Phase 11.2 Guardrail verification against frozen master facts
-      if (masterFacts) {
-        const gResult = checkGuardrail(source, masterFacts, { patches: verifiedPatches });
-        setGuardrailResult(gResult);
-      }
       setTailorStage("done");
     } catch (err) {
       if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
@@ -493,7 +552,7 @@ export function AiSidebar({
         setIsGenerating(false);
       }
     }
-  }, [jdText, masterFacts, seededFeedback, source, urlJobId]);
+  }, [jdText, masterFacts, privacy, seededFeedback, source, urlJobId, invalidatePatches, resetDecisions]);
 
   const handleAccept = (id: string) => {
     setAcceptedIds((prev) => {
@@ -544,8 +603,9 @@ export function AiSidebar({
   };
 
   const handleApplyAccepted = async () => {
+    if (tailorAbortRef.current || applyAbortRef.current || hasApplied) return;
     if (isDemoMode) {
-      if (!demoBaseTypstSource || source !== demoBaseTypstSource || localStorage.getItem("resumeforge_typst_source") !== demoBaseTypstSource) {
+      if (!demoBaseTypstSource || source !== demoBaseTypstSource || workspaceStorage.getItem("resumeforge_typst_source") !== demoBaseTypstSource) {
         setError("The browser draft changed after these patches were generated. Generate patches again to protect your edits.");
         return;
       }
@@ -554,10 +614,12 @@ export function AiSidebar({
         setError("Accept at least one verified patch before applying the local draft.");
         return;
       }
+      const controller = new AbortController();
+      applyAbortRef.current = controller;
       setIsGenerating(true);
       setError(null);
       try {
-        const rawFacts = localStorage.getItem("resumeforge_demo_master_facts");
+        const rawFacts = workspaceStorage.getItem("resumeforge_demo_master_facts");
         const facts = rawFacts ? JSON.parse(rawFacts) as ResumeFacts : null;
         if (!facts) throw new Error("Freeze a local master resume before applying patches.");
         const reconstructed = applyPatchProposals(demoBaseTypstSource, acceptedList);
@@ -569,14 +631,22 @@ export function AiSidebar({
         const localContent = markDocumentAsPatched(reconstructed.typstSource);
         const { compileTypstToSvg } = await import("@/lib/typst/compiler");
         const compiled = await compileTypstToSvg(localContent);
+        if (controller.signal.aborted) return;
+        if (workspaceStorage.getItem("resumeforge_typst_source") !== demoBaseTypstSource) {
+          throw new Error("The browser draft changed. Generate suggestions again.");
+        }
         if (!compiled.success) throw new Error("The local resume does not compile. Review the accepted patches before applying.");
-        localStorage.setItem("resumeforge_typst_source", localContent);
+        workspaceStorage.setItem("resumeforge_typst_source", localContent);
         onApplyToBuffer(localContent);
         setHasApplied(true);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Failed to apply local patches.");
       } finally {
-        setIsGenerating(false);
+        if (applyAbortRef.current === controller) {
+          applyAbortRef.current = null;
+          setIsGenerating(false);
+        }
       }
       return;
     }
@@ -604,7 +674,6 @@ export function AiSidebar({
 
     const acceptedList = suggestions.filter((s) => acceptedIds.has(s.id));
     if (acceptedList.length === 0) return;
-    applyAbortRef.current?.abort();
     const controller = new AbortController();
     applyAbortRef.current = controller;
     setIsGenerating(true);
@@ -668,7 +737,10 @@ export function AiSidebar({
   const [repairApplied, setRepairApplied] = useState(false);
   const [confirmLargeRepair, setConfirmLargeRepair] = useState(false);
 
-  useEffect(() => {
+  const invalidateRepair = useCallback(() => {
+    repairAbortRef.current?.abort();
+    repairAbortRef.current = null;
+    setIsRepairing(false);
     setRepairProposal(null);
     setRepairError(null);
     setRepairStage("done");
@@ -676,11 +748,24 @@ export function AiSidebar({
     setPreValidationError(null);
     setRepairApplied(false);
     setConfirmLargeRepair(false);
-  }, [repairContext]);
+  }, []);
+
+  React.useLayoutEffect(invalidateRepair, [invalidateRepair, repairContext, source, isPublicDemo]);
+
+  useEffect(() => subscribeAiChanges((kind) => {
+    invalidatePatches();
+    invalidateRepair();
+    feedbackRevision.current++;
+    setSeededFeedback(null);
+    if (kind === "workspace") {
+      jobRevision.current++;
+      setJdText("");
+      setResolvedJobId(null);
+    }
+  }), [invalidatePatches, invalidateRepair]);
 
   const handleGenerateRepair = async () => {
-    if (!repairContext) return;
-    repairAbortRef.current?.abort();
+    if (!repairContext || repairAbortRef.current) return;
     const controller = new AbortController();
     repairAbortRef.current = controller;
     const { signal } = controller;
@@ -699,7 +784,7 @@ export function AiSidebar({
       if (signal.aborted) return;
 
       setRepairStage("writing");
-      const res = await fetch("/api/ai/repair-typst", {
+      const res = await fetchWithUsage(providerConfig, "/api/ai/repair-typst", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal,
@@ -722,13 +807,12 @@ export function AiSidebar({
       if (signal.aborted) return;
       if (res.ok && json?.success && json.data) {
         const prop: TypstRepairProposal = json.data;
-        setRepairProposal(prop);
-
         // Pre-validate replacementSource on client with WASM Typst compiler
         setRepairStage("verifying");
         const { compileTypstToSvg } = await import("@/lib/typst/compiler");
         const valResult = await compileTypstToSvg(prop.replacementSource);
         if (signal.aborted) return;
+        setRepairProposal(prop);
         if (!valResult.success) {
           setPreValidationValid(false);
           setPreValidationError(valResult.error.message);
@@ -766,6 +850,7 @@ export function AiSidebar({
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-panel">
+      {privacy.dialog}
       {/* Header (the floating/maximized window title bar replaces it outside repair mode) */}
       <div className={cn("flex min-h-8 items-center justify-between border-b border-outline/70 bg-panel px-2.5 py-0.5 md:h-8", isPoppedOut && !repairContext && "hidden")} data-testid="ai-sidebar-header">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -1100,9 +1185,10 @@ export function AiSidebar({
             rows={6}
             value={jdText}
             onChange={(e) => {
+              jobRevision.current++;
+              feedbackRevision.current++;
+              setSeededFeedback(null);
               setJdText(e.target.value);
-              setError(null);
-              setNoKeyError(false);
             }}
             placeholder={"Paste the job posting here…\n\n(or navigate to a job in the Tracker and click Copy JD to auto-fill)"}
             className="w-full bg-inset border border-hairline rounded-lg p-3 text-xs text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none font-mono leading-relaxed"
@@ -1158,7 +1244,7 @@ export function AiSidebar({
 
         {/* Suggestions list */}
         {suggestions.length > 0 && (
-          <div className="space-y-3">
+          <fieldset disabled={isGenerating} className="min-w-0 space-y-3">
             {unverifiedSkillsInAccepted.length > 0 && (
               <div
                 data-testid="unverified-skills-ack-box"
@@ -1244,22 +1330,20 @@ export function AiSidebar({
                     <span className="font-medium text-foreground leading-snug line-clamp-2">
                       {s.targetSection}
                     </span>
-                    <span className="shrink-0 text-xs font-mono text-muted-foreground">
-                      {Math.round(s.confidence * 100)}%
-                    </span>
                   </div>
 
                   {s.before && (
-                    <div className="text-xs bg-status-danger/10 border border-status-danger/30 rounded p-2 text-status-danger font-mono line-clamp-2">
+                    <div className="text-xs bg-status-danger/10 border border-status-danger/30 rounded p-2 text-status-danger font-mono whitespace-pre-wrap break-words">
                       − {s.before}
                     </div>
                   )}
                   {s.after && (
-                    <div className="text-xs bg-status-success/10 border border-status-success/30 rounded p-2 text-status-success-soft font-mono line-clamp-2">
+                    <div className="text-xs bg-status-success/10 border border-status-success/30 rounded p-2 text-status-success-soft font-mono whitespace-pre-wrap break-words">
                       + {s.after}
                     </div>
                   )}
 
+                  <ClaimSources review={s.claimReview} />
                   <AiMarkdownRenderer content={s.rationale} className="text-text-secondary text-xs" />
 
                   {!isAccepted && !isRejected && (
@@ -1296,7 +1380,7 @@ export function AiSidebar({
                 </div>
               );
             })}
-          </div>
+          </fieldset>
         )}
 
         {/* Gaps section */}

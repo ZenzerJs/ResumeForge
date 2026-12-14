@@ -419,7 +419,21 @@ describe("Backend & Serverless Audit Fixes", () => {
       );
       expect(missingVariantRes.status).toBe(404);
 
-      vi.spyOn(aiGateway, "generateCoverLetter").mockResolvedValueOnce({
+      const generate = vi.spyOn(aiGateway, "generateCoverLetter");
+      const noEvidence = await coverLetterGeneratePOST(
+        authedNextRequest("http://localhost:3000/api/cover-letters/generate", {
+          method: "POST",
+          body: JSON.stringify({ jobId: job.id, providerConfig: { provider: "ollama" } }),
+        }, cookie)
+      );
+      expect(noEvidence.status).toBe(400);
+      expect((await noEvidence.json()).error).toMatch(/verified evidence/);
+      expect(generate).not.toHaveBeenCalled();
+
+      await prisma.evidenceItem.create({
+        data: { type: "project", title: "API", verifiedSummary: "Built a Node.js API.", status: "verified", userId: user.id },
+      });
+      generate.mockResolvedValueOnce({
         success: false,
         error: "Upstream 429",
       });

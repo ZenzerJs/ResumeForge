@@ -10,6 +10,7 @@ import {
   __resetByokVaultForTests,
 } from "@/lib/byok-vault";
 import { callByokModel } from "@/lib/ai-provider";
+import { bindWorkspace } from "@/lib/workspace-storage";
 
 function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
   const stores: Record<string, Map<string, any>> = {
@@ -397,6 +398,12 @@ describe("BYOK Vault & Router (WS6)", () => {
   });
 
   describe("callByokModel execution helper", () => {
+    beforeEach(() => {
+      bindWorkspace("guest");
+      vi.stubGlobal("window", { localStorage: globalThis.localStorage, dispatchEvent: vi.fn() });
+      vi.stubGlobal("navigator", { locks: { request: async (_key: string, run: () => unknown) => run() } });
+    });
+
     it("throws clear error when required API key is missing", async () => {
       await expect(
         callByokModel({

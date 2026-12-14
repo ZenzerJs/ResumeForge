@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { mergePatchedGuestJobs } from "@/components/tracker/tracker-feed";
-import { extractPromotedJobId } from "@/components/tracker/discover-feed";
+import { extractPromotedJobId, findGuestTrackedJobId } from "@/components/tracker/discover-feed";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 
 const ROOT = process.cwd();
@@ -72,6 +72,33 @@ describe("Tracker, Editor, DSA, and Typst Audit Fixes", () => {
     expect(src).toContain("fetchDemoConfig");
     expect(src).toContain("resumeforge_guest_jobs");
     expect(src).toContain("readJsonSafe");
+  });
+
+  it("links a guest connector save by listing ID or by one exact legacy requisition", () => {
+    const listing = {
+      id: "listing-1",
+      companyName: "Example Observatory",
+      title: "Platform Engineer",
+      source: "GREENHOUSE",
+      location: "Toronto, ON",
+      applyUrl: "https://example.com/jobs/901",
+    };
+    const legacy = {
+      id: "guest-job-101",
+      company: listing.companyName,
+      roleTitle: listing.title,
+      source: listing.source,
+      notes: `Location: ${listing.location}\nApply: ${listing.applyUrl}`,
+    };
+    const linked = { id: "guest-job-102", ingestedJobId: listing.id, notes: "My notes" };
+
+    expect(findGuestTrackedJobId(listing, [legacy, linked])).toBe(linked.id);
+    expect(findGuestTrackedJobId(listing, [null, legacy])).toBe(legacy.id);
+    expect(findGuestTrackedJobId(listing, [legacy, { ...legacy, id: "guest-job-103" }])).toBeNull();
+    expect(findGuestTrackedJobId(listing, [{ ...legacy, ingestedJobId: "another-listing" }])).toBeNull();
+    expect(findGuestTrackedJobId({ ...listing, applyUrl: "https://example.com/jobs" }, [
+      { ...legacy, notes: `Location: ${listing.location}\nApply: https://example.com/jobs` },
+    ])).toBeNull();
   });
 
   it("3. AiSidebar resolves fetchDemoConfig() before /api/jobs/extract and falls back to parseJobDescription in DEMO_MODE", () => {
@@ -255,7 +282,7 @@ describe("Tracker, Editor, DSA, and Typst Audit Fixes", () => {
     expect(fetchBlock).toContain("fetchSessionPayload");
     expect(fetchBlock).toContain("sessionPayload?.guest === true");
     expect(fetchBlock).toContain("!sessionPayload?.data");
-    expect(fetchBlock).toContain('localStorage.getItem("resumeforge_guest_jobs")');
+    expect(fetchBlock).toContain('workspaceStorage.getItem("resumeforge_guest_jobs")');
 
     const tablistStart = src.indexOf('aria-label="Tracker display mode"');
     const tablistBlock = src.slice(tablistStart, src.indexOf("Kanban Board", tablistStart) + 300);
@@ -336,7 +363,7 @@ describe("Tracker, Editor, DSA, and Typst Audit Fixes", () => {
     const demoAuthIdx = fetchBlock.indexOf('setAuthStatus("guest")');
     const errorGuardIdx = fetchBlock.indexOf("!sessionPayload?.error");
     const authSyncIdx = fetchBlock.indexOf('setAuthStatus(isGuest ? "guest" : "authenticated")');
-    const localStorageIdx = fetchBlock.indexOf('localStorage.getItem("resumeforge_guest_jobs")');
+    const localStorageIdx = fetchBlock.indexOf('workspaceStorage.getItem("resumeforge_guest_jobs")');
 
     expect(demoAuthIdx).toBeGreaterThan(-1);
     expect(errorGuardIdx).toBeGreaterThan(demoAuthIdx);

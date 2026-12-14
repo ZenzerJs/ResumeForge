@@ -49,8 +49,20 @@ describe("Typst Error Parser Unit Tests", () => {
   it("returns undefined line when error message contains no line number", () => {
     const raw = "Generic WASM compilation failure";
     const parsed = parseTypstError(raw);
-    expect(parsed.line).toBe(1);
+    expect(parsed.line).toBeUndefined();
     expect(parsed.message).toBe("Generic WASM compilation failure");
+  });
+
+  it("does not attribute unlocated diagnostics to the first line", () => {
+    expect(parseTypstError("error: unknown variable: foo")).toEqual({
+      message: "unknown variable: foo", line: undefined,
+    });
+    expect(parseTypstError("error at line 0").line).toBeUndefined();
+  });
+
+  it("keeps real line numbers including the first line", () => {
+    expect(parseTypstError("1:4: error: unknown variable").line).toBe(1);
+    expect(parseTypstError(new Error("error at line 121, column 3")).line).toBe(121);
   });
 });
 

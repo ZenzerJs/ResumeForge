@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage, workspaceSession } from "@/lib/workspace-storage";
+
 import { CompanyAvatar } from "@/components/tracker/company-avatar";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -314,7 +316,7 @@ export function JobDetailPane({
         const localDemo = config?.demoMode === true;
         setDemoMode(localDemo);
         if (localDemo) {
-          const raw = localStorage.getItem("resumeforge_guest_evidence");
+          const raw = workspaceStorage.getItem("resumeforge_guest_evidence");
           const parsed = raw ? JSON.parse(raw) : [];
           if (!controller.signal.aborted && Array.isArray(parsed)) {
             setLocalEvidence(parsed as EvidenceItemWithBullets[]);
@@ -325,7 +327,7 @@ export function JobDetailPane({
         const json = await res.json();
         if (!controller.signal.aborted && res.ok && json.success) {
           if (json.guest) {
-            const raw = localStorage.getItem("resumeforge_guest_evidence");
+            const raw = workspaceStorage.getItem("resumeforge_guest_evidence");
             const parsed = raw ? JSON.parse(raw) : [];
             if (Array.isArray(parsed)) {
               setLocalEvidence(parsed as EvidenceItemWithBullets[]);
@@ -354,7 +356,7 @@ export function JobDetailPane({
         const config = await fetchDemoConfig();
         if (cancelled) return;
         if (config?.demoMode === true) {
-          const localSource = localStorage.getItem("resumeforge_typst_source");
+          const localSource = workspaceStorage.getItem("resumeforge_typst_source");
           if (localSource) setLocalMasterTypst(localSource);
           return;
         }
@@ -369,7 +371,7 @@ export function JobDetailPane({
         }
       } catch {}
       if (typeof window !== "undefined") {
-        const localSource = localStorage.getItem("resumeforge_typst_source");
+        const localSource = workspaceStorage.getItem("resumeforge_typst_source");
         if (!cancelled && localSource) {
           setLocalMasterTypst(localSource);
         }
@@ -468,8 +470,8 @@ export function JobDetailPane({
           </div>
         )}
 
-          {/* Detail Header Card */}
-          <div className="surface-raised edge-glow rounded-[10px] p-4 sm:p-6">
+          {/* Job heading */}
+          <div className="border-b border-hairline pb-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
               <CompanyAvatar company={job.company} className="h-14 w-14 sm:h-16 sm:w-16 text-2xl sm:text-3xl shrink-0" />
               <div className="min-w-0 flex-1">
@@ -519,7 +521,7 @@ export function JobDetailPane({
 
                   <Link
                     href={`/tailor?jobId=${job.id}`}
-                    onClick={() => sessionStorage.setItem("resumeforge_active_job_id", job.id)}
+                    onClick={() => workspaceSession.setItem("resumeforge_active_job_id", job.id)}
                     className="min-h-11 sm:min-h-0 px-5 py-2 rounded-[6px] bg-primary text-primary-foreground font-section-label text-xs font-semibold hover:bg-primary/90 transition-colors flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   >
                     <Sparkles className="w-4 h-4" />
@@ -529,7 +531,7 @@ export function JobDetailPane({
                   <Link
                     href={`/tailor?jobId=${job.id}&tab=cover-letter`}
                     data-testid={`${coverTestId}-${job.id}`}
-                    onClick={() => sessionStorage.setItem("resumeforge_active_job_id", job.id)}
+                    onClick={() => workspaceSession.setItem("resumeforge_active_job_id", job.id)}
                     className="min-h-11 sm:min-h-0 px-4 py-2 rounded-[6px] bg-transparent border border-outline text-on-surface font-section-label text-xs hover:border-primary hover:text-primary transition-colors flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   >
                     <FileText className="w-4 h-4" />
@@ -601,12 +603,12 @@ export function JobDetailPane({
           {/* 2 Sub-Columns */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
             {/* Left Sub-column: Match & Notes */}
-            <div className="xl:col-span-1 space-y-6">
+            <div className="xl:col-span-1 min-w-0 space-y-8 xl:border-r xl:border-hairline xl:pr-6">
               {/* Match Score Module */}
-              <div className="surface-raised rounded-[10px] p-5" data-testid="evidence-match-card">
+              <div className="min-w-0" data-testid="evidence-match-card">
                 <details className="group" open>
                   <summary className="flex justify-between items-center cursor-pointer mb-4 border-b border-border pb-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
-                    <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
+                    <h3 className="font-section-label text-xs text-status-success-soft uppercase tracking-widest">
                       EVIDENCE MATCH &amp; GAPS
                     </h3>
                     <ChevronDown
@@ -750,9 +752,9 @@ export function JobDetailPane({
               </div>
 
               {/* Technical Interview & OA Practice Problems Module */}
-              <div className="surface-raised rounded-[10px] p-5">
+              <div className="min-w-0">
                 <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-border pb-2">
-                  <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
+                  <h3 className="font-section-label text-xs text-primary uppercase tracking-widest flex items-center gap-1.5">
                     <Code2 className="w-3.5 h-3.5 text-primary" />
                     TECHNICAL INTERVIEW PREP
                   </h3>
@@ -810,7 +812,7 @@ export function JobDetailPane({
 
               {/* Notes Module */}
               {showNotes && (
-                <div className="surface-raised rounded-[10px] p-5 flex flex-col">
+                <div className="min-w-0 flex flex-col">
                   <h3 className="font-section-label text-xs text-on-surface-variant mb-3 border-b border-border pb-2 uppercase tracking-widest">
                     NOTES
                   </h3>
@@ -845,11 +847,11 @@ export function JobDetailPane({
             </div>
 
             {/* Right Sub-column: Skills & Requirements + Job Details */}
-            <div className="xl:col-span-2 space-y-6 flex flex-col">
+            <div className="xl:col-span-2 min-w-0 space-y-8 flex flex-col">
               {/* Stable Skills & Requirements Module */}
-              <div className="surface-raised rounded-[10px] p-5" data-testid="skills-and-requirements-card">
+              <div className="min-w-0" data-testid="skills-and-requirements-card">
                 <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-border pb-2">
-                  <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
+                  <h3 className="font-section-label text-xs text-primary uppercase tracking-widest">
                     Skills &amp; requirements
                   </h3>
                   {extractionState === "unavailable" && (
@@ -940,9 +942,9 @@ export function JobDetailPane({
                 )}
               </div>
 
-              <div className="surface-raised rounded-[10px] p-6 flex-1 flex flex-col">
+              <div className="min-w-0 flex-1 flex flex-col">
                 <div className="flex justify-between items-center mb-4 border-b border-border pb-2">
-                  <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
+                  <h3 className="font-section-label text-xs text-primary uppercase tracking-widest">
                     JOB DETAILS
                   </h3>
                   {isPlaceholder && (
@@ -994,6 +996,7 @@ export function JobDetailPane({
 
   const applySheetJob = {
     ...detailJob,
+    missingProof: requiredEvidence.filter(item => item.status !== "verified").map(item => item.label),
     company: detailJob.company || "Company",
     roleTitle: detailJob.roleTitle || "Role",
     jobUrl: applyUrl,
@@ -1071,7 +1074,7 @@ export function JobDetailPane({
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col overflow-hidden surface-raised edge-glow border-0 relative" data-testid="job-detail-pane">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas/90 relative" data-testid="job-detail-pane">
         {content}
       </div>
       <ApplySheet

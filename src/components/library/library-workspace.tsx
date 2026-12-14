@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -325,7 +327,7 @@ export function createInitialEvidenceFormData(item?: EvidenceItem | null): Evide
 function readGuestEvidenceFromStorage(): EvidenceItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const stored = localStorage.getItem("resumeforge_guest_evidence");
+    const stored = workspaceStorage.getItem("resumeforge_guest_evidence");
     const parsed = stored ? JSON.parse(stored) : [];
     return Array.isArray(parsed) ? (parsed as EvidenceItem[]) : [];
   } catch {
@@ -336,8 +338,59 @@ function readGuestEvidenceFromStorage(): EvidenceItem[] {
 function writeGuestEvidenceToStorage(items: EvidenceItem[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem("resumeforge_guest_evidence", JSON.stringify(items));
+    workspaceStorage.setItem("resumeforge_guest_evidence", JSON.stringify(items));
   } catch {}
+}
+
+const VERIFICATION_TIP_KEY = "resumeforge_verification_tip_v1";
+
+function VerificationGuide({ hasVerified, onAdd }: {
+  hasVerified: boolean;
+  onAdd: (opener: HTMLElement) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(() =>
+    !hasVerified && workspaceStorage.getItem(VERIFICATION_TIP_KEY) !== "dismissed"
+  );
+  const [example, setExample] = useState(false);
+
+  function dismiss() {
+    setOpen(false);
+    setExample(false);
+    try {
+      workspaceStorage.setItem(VERIFICATION_TIP_KEY, "dismissed");
+    } catch { /* Dismiss for this visit if storage is blocked. */ }
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return (
+    <div className="border-b border-hairline">
+      <button type="button" ref={trigger} aria-expanded={open} aria-controls="verification-guide"
+        onClick={() => open ? dismiss() : setOpen(true)}
+        className="inline-flex min-h-11 items-center gap-2 rounded-sm text-sm font-semibold text-text-secondary hover:text-primary">
+        {open ? <ChevronDown aria-hidden size={16} /> : <ChevronRight aria-hidden size={16} />}
+        How verification works
+      </button>
+      <div id="verification-guide" hidden={!open} className="max-w-2xl pb-3 text-sm leading-relaxed text-text-secondary">
+        <p>Mark an item <strong className="text-foreground">Verified</strong> when you can back up its claims.
+          Check the role, dates and results against your own records. Keep uncertain details in a draft.</p>
+        <div className="flex flex-wrap gap-x-5">
+          <button type="button" aria-expanded={example} aria-controls="verification-example"
+            className="min-h-11 font-semibold text-primary hover:underline" onClick={() => setExample(!example)}>
+            {example ? "Hide example" : "Preview example"}
+          </button>
+          <button type="button" className="min-h-11 font-semibold text-foreground hover:underline"
+            onClick={event => onAdd(event.currentTarget)}>Add your own evidence</button>
+          <button type="button" className="min-h-11 hover:underline" onClick={dismiss}>Dismiss tips</button>
+        </div>
+        <div hidden={!example} id="verification-example" className="border-l-2 border-primary pl-4">
+          <p className="font-semibold text-foreground">Example only · Built a payment API</p>
+          <p>Your project notes confirm you built the API. They don’t show a speed improvement.
+            Verify the work and leave out the speed claim until you have measurements.</p>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function LibraryWorkspace() {
@@ -355,6 +408,7 @@ export function LibraryWorkspace() {
     total: number;
   } | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("active");
+  const [hasVerified, setHasVerified] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<"library" | "review">("library");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -534,7 +588,7 @@ export function LibraryWorkspace() {
       // Annotate potential duplicate items for the Review Queue unless already dismissed
       let reviewedSet = new Set<string>();
       try {
-        const rawReviewed = typeof window !== "undefined" ? localStorage.getItem("rf_reviewed_duplicates") : null;
+        const rawReviewed = typeof window !== "undefined" ? workspaceStorage.getItem("rf_reviewed_duplicates") : null;
         if (rawReviewed) {
           reviewedSet = new Set(JSON.parse(rawReviewed));
         }
@@ -566,9 +620,11 @@ export function LibraryWorkspace() {
       setItems(annotated);
       if (nextCounts) {
         setStatusCounts(nextCounts);
+        setHasVerified(nextCounts.verified > 0);
         setUnfilteredTotal(nextCounts.total);
       } else if (filterStatus === "all" || filterStatus === "active") {
         setUnfilteredTotal(annotated.length);
+        setHasVerified(annotated.some(item => item.status === "verified"));
       } else if (annotated.length > 0) {
         setUnfilteredTotal((prev) => Math.max(prev ?? 0, annotated.length));
       }
@@ -642,6 +698,28 @@ export function LibraryWorkspace() {
     setSearchQuery(nextQuery);
     clearSelection("Selection cleared because the search filter changed.");
   };
+
+  const requestedEvidence = searchParams.get("evidenceId");
+  const pendingEvidence = useRef<string | null>(null);
+  useEffect(() => {
+    pendingEvidence.current = requestedEvidence;
+    if (!requestedEvidence) return;
+    setActiveTab("library");
+    setSearchQuery("");
+    setFilterStatus("all");
+    clearSelection();
+  }, [requestedEvidence, clearSelection]);
+
+  useEffect(() => {
+    const id = pendingEvidence.current;
+    if (!id || isLoading || activeTab !== "library" || filterStatus !== "all" || searchQuery) return;
+    const target = document.getElementById("evidence-row-" + id);
+    if (!target || !items.some(item => item.id === id && item.status !== "archived")) return;
+    pendingEvidence.current = null;
+    setExpandedIds(previous => ({ ...previous, [id]: true }));
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
+  }, [requestedEvidence, isLoading, items, activeTab, filterStatus, searchQuery]);
 
   const handleFilterStatusChange = (nextStatus: string) => {
     setFilterStatus(nextStatus);
@@ -1625,7 +1703,7 @@ export function LibraryWorkspace() {
           }
         }
 
-        const stored = JSON.parse(localStorage.getItem("resumeforge_guest_evidence") ?? "[]");
+        const stored = JSON.parse(workspaceStorage.getItem("resumeforge_guest_evidence") ?? "[]");
         if (!Array.isArray(stored)) throw new Error("Invalid local evidence storage.");
         const { importId, ...payload } = item;
         const id = `guest-evi-${importId}`;
@@ -1643,7 +1721,7 @@ export function LibraryWorkspace() {
             orderIndex: index,
           })),
         };
-        localStorage.setItem("resumeforge_guest_evidence", JSON.stringify([guestItem, ...stored]));
+        workspaceStorage.setItem("resumeforge_guest_evidence", JSON.stringify([guestItem, ...stored]));
       } catch {
         failed.push(item);
       }
@@ -1797,7 +1875,8 @@ export function LibraryWorkspace() {
         {/* Page Title Header */}
         <div className="space-y-6">
           <PageHeader
-            title="Evidence Bank"
+            title={<>Evidence <em className="title-emphasis">Bank</em></>}
+            description="Save projects and accomplishments here to support your resume edits."
             actions={
               <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 {tailorReturnContext ? (
@@ -1847,6 +1926,10 @@ export function LibraryWorkspace() {
               </div>
             }
           />
+          {accountScope.scopeResolved && hasVerified !== null && (
+            <VerificationGuide key={accountScope.userId ?? (accountScope.demoMode ? "demo" : "guest")}
+              hasVerified={hasVerified} onAdd={openCreateModal} />
+          )}
           <BulkPdfDropzone onComplete={handlePdfIngestComplete} />
         </div>
 
@@ -1947,7 +2030,7 @@ export function LibraryWorkspace() {
           (filterStatus === "all" ? items.length : unfilteredTotal ?? items.length) > 0 ||
           filterStatus !== "all" ||
           Boolean(searchQuery.trim())) && (
-        <div className="flex flex-col gap-3 rounded-xl border glass-bar px-4 py-3">
+        <div className="flex flex-col gap-3 border-b border-hairline pb-4">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
             {/* Search Input Box */}
             <div className="relative flex-1 w-full max-w-md">
@@ -2104,7 +2187,7 @@ export function LibraryWorkspace() {
             ))}
           </div>
         ) : filteredItems.length === 0 ? (
-          <div className="rounded-xl border-dashed surface-raised p-12 text-center">
+          <div className="py-12 text-center">
             <FileJson className="mx-auto h-8 w-8 text-muted-foreground mb-2" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-foreground">No evidence items found</h2>
             <p className="mt-1 text-sm text-muted-foreground max-w-sm mx-auto">
@@ -2130,18 +2213,15 @@ export function LibraryWorkspace() {
                 : isSkill
                   ? "bg-ember/10 border-ember/35 text-ember"
                   : "bg-primary/10 border-primary/35 text-primary";
-              const typeEdgeClass = isEducation
-                ? "border-l-[3px] border-l-signal hover:border-l-signal"
-                : isSkill
-                  ? "border-l-[3px] border-l-ember hover:border-l-ember"
-                  : "border-l-[3px] border-l-primary hover:border-l-primary";
               return (
                 <div
                   key={item.id}
+                  id={"evidence-row-" + item.id}
+                  tabIndex={-1}
                   data-testid="evidence-item-card"
-                  className={`rounded-xl surface-raised card-lift ${typeEdgeClass} ${
-                    isSelected ? "ring-1 ring-primary/60" : ""
-                  } ${isArchived ? "opacity-85" : ""} p-5 overflow-visible transition-colors duration-150 ease-out motion-reduce:transition-none [content-visibility:auto] [contain-intrinsic-size:auto_180px]`}
+                  className={`border-b border-hairline ${
+                    isSelected ? "bg-primary/10" : ""
+                  } ${isArchived ? "opacity-85" : ""} px-1 py-5 overflow-visible transition-colors duration-150 ease-out motion-reduce:transition-none [content-visibility:auto] [contain-intrinsic-size:auto_180px]`}
                 >
                   {/* Card Header Row */}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -2348,7 +2428,7 @@ export function LibraryWorkspace() {
         ) : (
           <div className="grid gap-4" data-testid="duplicate-review-queue">
             {reviewItems.length === 0 ? (
-              <div className="rounded-xl border-dashed surface-raised text-center p-10 text-muted-foreground text-xs font-mono">
+              <div className="text-center py-10 text-muted-foreground text-xs font-mono">
                 No duplicate or overlapping evidence items need review.
               </div>
             ) : (
@@ -2372,7 +2452,7 @@ export function LibraryWorkspace() {
                   <div
                     key={item.id}
                     data-testid={`duplicate-review-card-${item.id}`}
-                    className="rounded-xl surface-raised card-lift p-5"
+                    className="border-b border-hairline py-5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h3 className="text-base font-bold text-foreground break-words">
@@ -2426,9 +2506,9 @@ export function LibraryWorkspace() {
                         data-testid={`keep-both-btn-${item.id}`}
                         onClick={async () => {
                           try {
-                            const raw = localStorage.getItem("rf_reviewed_duplicates");
+                            const raw = workspaceStorage.getItem("rf_reviewed_duplicates");
                             const list: string[] = raw ? JSON.parse(raw) : [];
-                            localStorage.setItem(
+                            workspaceStorage.setItem(
                               "rf_reviewed_duplicates",
                               JSON.stringify(Array.from(new Set([...list, item.id])))
                             );

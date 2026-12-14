@@ -16,14 +16,16 @@ import { testAnthropicConnection, completeText as completeAnthropicText, chatAnt
 import { testGeminiConnection, completeText as completeGeminiText, chatGemini } from "./providers/gemini";
 import { testCustomConnection, completeText as completeCustomText, chatCustom, ChatCompletionResult, type ChatMessageInput } from "./providers/custom";
 import { sanitizeError } from "./redact";
+import { providerFailure } from "./providers/response-error";
 import { stripCodeFences } from "./utils";
-import { buildPatchSystemPrompt, buildPatchUserPrompt } from "./prompt-template";
+import { buildPatchSystemPrompt, buildPatchUserPrompt, type SelectedPatchData } from "./prompt-template";
 import { buildQualitativeReviewSystemPrompt, buildQualitativeReviewUserPrompt, QualitativeReviewPromptInput } from "./qualitative-prompt";
 import { buildCoverLetterSystemPrompt, buildCoverLetterUserPrompt } from "./cover-letter-prompt";
 import { buildPdfToTypstSystemPrompt, buildPdfToTypstUserPrompt, buildPdfSpanSystemPrompt, buildPdfSpanUserPrompt } from "./pdf-prompt";
 import { validateAssignments } from "@/lib/typst/resume-document";
 import { z } from "zod";
 import { GenerateCoverLetterInput } from "./cover-letter-schema";
+import { coverLetterFailure, letterGatewayError, type CoverLetterFailureKind } from "./cover-letter-failure";
 import { TypstRepairInput, TypstRepairInputSchema, TypstRepairProposal, TypstRepairProposalSchema } from "./repair-schema";
 import { buildTypstRepairSystemPrompt, buildTypstRepairUserPrompt } from "./repair-prompt";
 import { buildEvidenceExtractSystemPrompt, buildEvidenceExtractUserPrompt } from "./evidence-prompt";
@@ -222,7 +224,7 @@ function toPatchEnvelope(res: TextCompletionResult): GeneratePatchesResult {
  * Builds system and user prompts, dispatches to the active provider,
  * and returns raw JSON for Zod validation and evidence citation verification.
  */
-export async function generatePatchProposals(input: GeneratePatchesInput): Promise<GeneratePatchesResult> {
+export async function generatePatchProposals(input: GeneratePatchesInput | SelectedPatchData): Promise<GeneratePatchesResult> {
   const parseResult = ProviderConfigSchema.safeParse(input.providerConfig);
   if (!parseResult.success) {
     return {
@@ -249,12 +251,9 @@ export async function generatePatchProposals(input: GeneratePatchesInput): Promi
         taskLabel: "patch generation",
       }
     );
-    return toPatchEnvelope(res);
-  } catch (err) {
-    return {
-      success: false,
-      error: sanitizeError(`Patch generation gateway exception: ${err instanceof Error ? err.message : String(err)}`),
-    };
+    return res.success && res.text ? toPatchEnvelope(res) : providerFailure(res.providerStatus);
+  } catch {
+    return providerFailure();
   }
 }
 
@@ -266,7 +265,7 @@ export async function generateQualitativeReview(input: QualitativeReviewPromptIn
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check your AI settings.",
     };
   }
 
@@ -288,12 +287,9 @@ export async function generateQualitativeReview(input: QualitativeReviewPromptIn
         taskLabel: "qualitative review",
       }
     );
-    return toPatchEnvelope(res);
-  } catch (err) {
-    return {
-      success: false,
-      error: sanitizeError(`Qualitative review gateway exception: ${err instanceof Error ? err.message : String(err)}`),
-    };
+    return res.success && res.text ? toPatchEnvelope(res) : providerFailure(res.providerStatus);
+  } catch {
+    return providerFailure();
   }
 }
 
@@ -305,13 +301,10 @@ export async function generateCoverLetter(
   input: GenerateCoverLetterInput,
   evidenceItems: EvidenceItemForPrompt[],
   masterTypstSource?: string
-): Promise<GeneratePatchesResult> {
+): Promise<GeneratePatchesResult & { failureKind?: CoverLetterFailureKind }> {
   const parseResult = ProviderConfigSchema.safeParse(providerConfig);
   if (!parseResult.success) {
-    return {
-      success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
-    };
+    return coverLetterFailure("configuration");
   }
 
   const resolvedConfig = resolveServerProviderConfig(parseResult.data);
@@ -332,12 +325,15 @@ export async function generateCoverLetter(
         taskLabel: "cover letter generation",
       }
     );
-    return toPatchEnvelope(res);
-  } catch (err) {
-    return {
-      success: false,
-      error: sanitizeError(`Cover letter generation gateway exception: ${err instanceof Error ? err.message : String(err)}`),
-    };
+    if (res.success && typeof res.text === "string" && res.text.trim()) return toPatchEnvelope(res);
+    if (res.providerStatus) return letterGatewayError(res).body;
+    if (res.success || /empty content|invalid json|not valid json|unexpected (token|end of json)/i.test(res.error ?? "")) {
+      return coverLetterFailure("validation");
+    }
+    if (/api key is missing/i.test(res.error ?? "")) return coverLetterFailure("configuration");
+    return coverLetterFailure("connectivity");
+  } catch {
+    return coverLetterFailure("connectivity");
   }
 }
 
@@ -496,7 +492,7 @@ export async function extractEvidenceFromMaster(
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check your AI settings.",
     };
   }
 
@@ -518,14 +514,9 @@ export async function extractEvidenceFromMaster(
         taskLabel: "evidence extract",
       }
     );
-    return toPatchEnvelope(res);
-  } catch (err) {
-    return {
-      success: false,
-      error: sanitizeError(
-        `Evidence extract gateway exception: ${err instanceof Error ? err.message : String(err)}`
-      ),
-    };
+    return res.success && res.text ? toPatchEnvelope(res) : providerFailure(res.providerStatus);
+  } catch {
+    return providerFailure();
   }
 }
 

@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -25,7 +26,9 @@ const ExtractRequestSchema = z
     path: ["rawDescription"],
   });
 
-export async function POST(req: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(req: Request) {
   if (isDemoMode()) {
     const hasOrigin = Boolean(req.headers.get("origin") || req.headers.get("referer"));
     if (!hasOrigin || !originAllowed(req)) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceSession } from "@/lib/workspace-storage";
+
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -75,7 +77,7 @@ export function QualitativeReviewPanel({
       onUseAsPrompt();
     }
     if (typeof window !== "undefined") {
-      const activeJobId = jobId || sessionStorage.getItem("resumeforge_active_job_id") || "default";
+      const activeJobId = jobId || workspaceSession.getItem("resumeforge_active_job_id") || "default";
       const payload = {
         jobId: activeJobId,
         overviewCommentary: result.overviewCommentary,
@@ -84,8 +86,8 @@ export function QualitativeReviewPanel({
         nextStepsAdvice: result.nextStepsAdvice,
         timestamp: Date.now(),
       };
-      sessionStorage.setItem("resumeforge_tailor_feedback", JSON.stringify(payload));
-      sessionStorage.setItem(`resumeforge_tailor_feedback_${activeJobId}`, JSON.stringify(payload));
+      workspaceSession.setItem("resumeforge_tailor_feedback", JSON.stringify(payload));
+      workspaceSession.setItem(`resumeforge_tailor_feedback_${activeJobId}`, JSON.stringify(payload));
       router.push(`/editor?jobId=${activeJobId}`);
     }
   };

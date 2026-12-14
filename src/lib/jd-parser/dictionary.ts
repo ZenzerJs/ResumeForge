@@ -62,6 +62,7 @@ export const TECH_SKILLS_DICTIONARY: string[] = [
 
 // Alias mapping to canonicalize extracted terms
 export const TECH_ALIASES: Record<string, string> = {
+  golang: "Go",
   js: "JavaScript",
   javascript: "JavaScript",
   ts: "TypeScript",
@@ -115,3 +116,31 @@ export const DOMAIN_TERMS_DICTIONARY: string[] = [
   "Object-Oriented Programming",
   "Functional Programming",
 ];
+
+// Canonical labels and alternate posting phrases outside the engineering vocabulary.
+export const ROLE_SKILLS: Record<string, string[]> = {
+  Portfolio: ["design portfolio"],
+  Prototyping: ["interactive prototypes", "interactive prototyping", "prototypes", "prototype"],
+  Wireframing: ["wireframes"],
+  "User Research": ["UX research"],
+  "Usability Testing": ["usability tests"],
+  "Design Systems": [],
+  Figma: [],
+  Sketch: [],
+  Coding: [],
+  "Product Discovery": [],
+  "Roadmap Planning": ["product roadmapping", "roadmapping"],
+  "Stakeholder Management": [],
+  "A/B Testing": ["A/B tests", "split testing"],
+  "Product Analytics": [],
+  "Data Visualization": ["data visualisation"],
+  Tableau: [],
+  "Power BI": ["PowerBI"],
+  Excel: ["Microsoft Excel"],
+  Salesforce: [],
+  "Inventory Management": ["inventory control"],
+  "Process Improvement": [],
+  "Supply Chain Management": [],
+  Procurement: [],
+  Scheduling: [],
+};

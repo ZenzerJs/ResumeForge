@@ -1,3 +1,4 @@
+import { recordTokenUsage } from "../token-usage";
 import {
   ProviderConfig,
   TestConnectionResult,
@@ -160,6 +161,7 @@ export async function completeText(
     }
 
     const data = await res.json();
+    recordTokenUsage(data?.usage?.input_tokens, data?.usage?.output_tokens);
     const textBlock = data.content?.find((c: { type: string }) => c.type === "text");
     const text = textBlock?.text;
 
@@ -299,6 +301,7 @@ export async function chatAnthropic(
   }
 
   const data = await res.json();
+  recordTokenUsage(data?.usage?.input_tokens, data?.usage?.output_tokens);
   const content = data.content
     ?.filter((b: any) => b.type === "text")
     .map((b: any) => b.text)

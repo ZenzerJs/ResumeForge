@@ -1,5 +1,7 @@
 "use client";
 
+import { guestMigrationStorage } from "@/lib/workspace-storage";
+
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -27,6 +29,7 @@ export type AtmosphereVariant =
   | "quiet";
 
 interface AppShellProps {
+  leaveGuard?: React.ComponentProps<typeof TopNav>["leaveGuard"];
   children: React.ReactNode;
   variant?: AtmosphereVariant;
   /** Page layouts scroll with the document; workspaces manage their own panes. */
@@ -38,6 +41,24 @@ interface AppShellProps {
   actions?: React.ReactNode;
   /** Hide shared top navigation (rare). */
   hideNav?: boolean;
+}
+
+function UsageNotice() {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    function show(event: Event) {
+      setMessage((event as CustomEvent<string>).detail);
+    }
+    window.addEventListener("rf-usage-notice", show);
+    return () => window.removeEventListener("rf-usage-notice", show);
+  }, []);
+  if (!message) return null;
+  return (
+    <div role="alert" className="fixed inset-x-4 bottom-4 z-[100] mx-auto flex max-w-xl items-center gap-4 rounded-md border border-primary bg-panel p-4 text-sm text-foreground shadow-lg">
+      <p>{message} <Link href="/settings#ai-usage" className="text-primary underline">AI usage</Link></p>
+      <button type="button" className="ml-auto p-2" onClick={() => setMessage("")}>Dismiss</button>
+    </div>
+  );
 }
 
 function GuestBanner({ inline = false }: { inline?: boolean }) {
@@ -77,7 +98,7 @@ function GuestBanner({ inline = false }: { inline?: boolean }) {
           <>
             <span>Guest draft</span>
             <span aria-hidden="true">·</span>
-            <Link
+            <Link prefetch={false}
               href="/login"
               className="font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
             >
@@ -101,7 +122,7 @@ function GuestBanner({ inline = false }: { inline?: boolean }) {
       <p className="min-w-0 flex-1">
         {demoMode
           ? "Public demo: samples are fictional, your drafts stay in this browser, and AI uses your BYOK key. Public signup is disabled."
-          : <>You’re using a guest session. Work stays in this browser until you{" "}<Link href="/login" className="font-semibold text-primary underline-offset-2 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">sign in</Link>{" "}to save.</>}
+          : <>You’re using a guest session. Work stays in this browser until you{" "}<Link prefetch={false} href="/login" className="font-semibold text-primary underline-offset-2 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">sign in</Link>{" "}to save.</>}
       </p>
       <button
         type="button"
@@ -131,6 +152,7 @@ export function AppShell({
   badge,
   actions,
   hideNav = false,
+  leaveGuard,
 }: AppShellProps) {
   const lockViewport = layout ? layout === "workspace" : variant === "editor" || variant === "tracker";
   /** Editor actions are too wide for the global header; give them their own bar. */
@@ -156,7 +178,7 @@ export function AppShell({
     let cancelled = false;
 
     const demoPromise = fetchDemoConfig().then(async (config) => {
-      if (!cancelled && config.demoMode === true) {
+      if (!cancelled && config.demoMode === true && variant !== "tailor") {
         const { initializeDemoSamples } = await import("@/lib/demo-client");
         if (!cancelled) initializeDemoSamples();
       }
@@ -169,7 +191,7 @@ export function AppShell({
           if (cancelled) return;
           const isAuthUser = Boolean(json?.data && !json.guest);
           const isGuest = Boolean(json?.guest);
-          const evaluation = evaluateGuestMigrationState(localStorage, {
+          const evaluation = evaluateGuestMigrationState(guestMigrationStorage, {
             isAuthUser,
             isGuest,
             demoMode: Boolean(demoConfig.demoMode),
@@ -183,14 +205,14 @@ export function AppShell({
             if (cancelled) return;
             if (resJson.success && Array.isArray(resJson.data)) {
               existingMaster = resJson.data.some((r: { isMaster?: boolean }) => Boolean(r.isMaster));
-              const stored = localStorage.getItem("resumeforge_typst_source");
+              const stored = guestMigrationStorage.getItem("resumeforge_typst_source");
               if (evaluation.hasCustomResumeDraft && !evaluation.hasGuestEvidence && stored) {
                 const alreadyExists = resJson.data.some(
                   (r: { typstSource: string }) => r.typstSource?.trim() === stored.trim()
                 );
                 if (alreadyExists) {
-                  localStorage.removeItem("resumeforge_has_guest_draft");
-                  localStorage.setItem("resumeforge_draft_migrated", "true");
+                  guestMigrationStorage.removeItem("resumeforge_has_guest_draft");
+                  guestMigrationStorage.setItem("resumeforge_draft_migrated", "true");
                   return;
                 }
               }
@@ -217,7 +239,7 @@ export function AppShell({
       cancelled = true;
       window.removeEventListener("resumeforge:session-updated", checkGuestMigration);
     };
-  }, []);
+  }, [variant]);
 
   const showCompactActionsRow = !hideNav && !useToolbar && Boolean(actions) && !isDesktopLg;
 
@@ -236,11 +258,13 @@ export function AppShell({
       ) : null}
       {!hideNav ? (
         <TopNav
+          leaveGuard={leaveGuard}
           compact={variant === "editor"}
           badge={useToolbar ? undefined : badge}
           actions={!useToolbar && isDesktopLg ? actions : undefined}
         />
       ) : null}
+      <UsageNotice />
       <main
         id="main-content"
         tabIndex={-1}

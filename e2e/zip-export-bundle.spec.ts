@@ -19,12 +19,16 @@ test.describe("ZIP Export Application Package E2E Verification", () => {
     await page.click('[data-testid="export-dropdown-btn"]');
     await page.waitForSelector('[data-testid="export-zip-menu-item"]', { state: "visible" });
 
+    await page.getByTestId("export-name").fill("Alex Chen");
+    await page.getByTestId("export-version").fill("v2");
+    await expect(page.getByTestId("export-zip-filename")).toHaveText("Alex_Chen_v2_Application_Package.zip");
+
     // Listen for browser download event
     const downloadPromise = page.waitForEvent("download");
     await page.click('[data-testid="export-zip-menu-item"]');
     const download = await downloadPromise;
 
-    expect(download.suggestedFilename()).toContain("Application_Package.zip");
+    expect(download.suggestedFilename()).toBe("Alex_Chen_v2_Application_Package.zip");
 
     // Read download stream into Buffer
     const stream = await download.createReadStream();
@@ -44,20 +48,20 @@ test.describe("ZIP Export Application Package E2E Verification", () => {
 
     // 1. Verify required files exist
     expect(zip.file("manifest.json")).not.toBeNull();
-    expect(zip.file("resume.pdf")).not.toBeNull();
-    expect(zip.file("resume.docx")).not.toBeNull();
-    expect(zip.file("resume.txt")).not.toBeNull();
-    expect(zip.file("resume.typ")).not.toBeNull();
+    expect(zip.file("Alex_Chen_v2.pdf")).not.toBeNull();
+    expect(zip.file("Alex_Chen_v2.docx")).not.toBeNull();
+    expect(zip.file("Alex_Chen_v2.txt")).not.toBeNull();
+    expect(zip.file("Alex_Chen_v2.typ")).not.toBeNull();
     expect(zip.file("application_summary.txt")).not.toBeNull();
 
     // 2. Validate PDF signature (%PDF-)
-    const pdfBytes = await zip.file("resume.pdf")?.async("uint8array");
+    const pdfBytes = await zip.file("Alex_Chen_v2.pdf")?.async("uint8array");
     expect(pdfBytes).toBeDefined();
     const pdfHeader = String.fromCharCode(...pdfBytes!.slice(0, 5));
     expect(pdfHeader).toBe("%PDF-");
 
     // 3. Validate DOCX is a valid zip package containing word/document.xml
-    const docxBytes = await zip.file("resume.docx")?.async("uint8array");
+    const docxBytes = await zip.file("Alex_Chen_v2.docx")?.async("uint8array");
     expect(docxBytes).toBeDefined();
     const docxZip = await JSZip.loadAsync(docxBytes!);
     expect(docxZip.file("word/document.xml")).not.toBeNull();

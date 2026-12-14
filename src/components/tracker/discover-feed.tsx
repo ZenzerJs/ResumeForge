@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
@@ -17,39 +19,46 @@ import {
   ChevronRight,
   DollarSign,
   Globe2,
-  Compass,
   SlidersHorizontal,
   AlertTriangle,
   Eye,
 } from "lucide-react";
 import { AppShell } from "@/components/design-system/app-shell";
+import { DiscoveryCompass } from "@/components/design-system/workspace-art";
 import { CommandButton } from "@/components/design-system/command-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DiscoverPreviewPane } from "./discover-preview-pane";
+import { MobileDiscoverFilters } from "./mobile-discover-filters";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
-import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import { isSafeHref } from "@/lib/security/safe-url";
-import { type PostedWithin } from "@/lib/jobs/posted-within";
+import {
+  CANADIAN_CITIES, CURATED_COMPANIES, MIN_SALARY_OPTIONS, MIN_SCORE_OPTIONS,
+  POSTED_OPTIONS, RADIUS_OPTIONS, SORT_OPTIONS, SOURCES, WORKPLACE_OPTIONS,
+  changeDiscoverFilters, defaults, parseDiscoverFilters, serializeDiscoverFilters,
+  type DiscoverFilters,
+} from "@/lib/jobs/discover-filters";
+import { matchSkillToken } from "@/lib/matching/matcher";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
 import { convertHtmlToCleanMarkdown } from "@/lib/ingestion/jd-format";
 import type { ScoreBreakdown } from "@/lib/scoring/blended-sort";
 import { displayScore } from "@/lib/scoring/blended-display";
-import type { CompatibilityResult } from "@/lib/scoring/compatibility-engine";
+import type { DiscoverCompatibility, FitStatus } from "@/lib/scoring/compatibility-engine";
 import { JobCardSignalBadge } from "@/components/tracker/job-card-signal-badge";
 import { CompanyAvatar } from "@/components/tracker/company-avatar";
 import { FitPercentageDial } from "@/components/tracker/fit-percentage-dial";
 import { TechDiffPillList } from "@/components/tracker/tech-diff-pill-list";
 import { normalizeCompanyIntel, formatFundingBadge, formatH1BBadge } from "@/lib/companyIntel";
-import { buildDiscoverDisambiguators } from "@/lib/jobs/posting-identity";
+import { buildDiscoverDisambiguators, extractRequisitionUrl } from "@/lib/jobs/posting-identity";
 
 export interface IngestedJobItem {
   id: string;
@@ -60,8 +69,8 @@ export interface IngestedJobItem {
   location: string;
   workplaceType: string;
   isCanadianEligible: boolean;
-  description: string;
-  descriptionHtml: string;
+  description?: string;
+  descriptionHtml?: string;
   applyUrl: string;
   postedAt: string | null;
   salaryMin: number | null;
@@ -70,107 +79,76 @@ export interface IngestedJobItem {
   createdAt: string;
   blendedScore?: number;
   scoreBreakdown?: ScoreBreakdown;
-  compatibility?: CompatibilityResult;
+  fitStatus?: FitStatus;
+  requirements?: { requiredSkills: string[]; preferredSkills: string[] };
+  compatibility?: DiscoverCompatibility;
   trackedJob?: {
     id: string;
     status: string;
   } | null;
 }
 
-const SOURCES: { value: string; label: string }[] = [
-  { value: "ALL", label: "All Sources" },
-  { value: "GREENHOUSE", label: "Greenhouse" },
-  { value: "LEVER", label: "Lever" },
-  { value: "ASHBY", label: "Ashby" },
-  { value: "ADZUNA_CA", label: "Adzuna CA" },
-  { value: "JOBICY", label: "Jobicy" },
-  { value: "REMOTIVE", label: "Remotive" },
-  { value: "REMOTEOK", label: "RemoteOK" },
-];
-
-const CANADIAN_CITIES: { value: string; label: string }[] = [
-  { value: "ALL", label: "All Locations" },
-  { value: "toronto", label: "Toronto, ON" },
-  { value: "vancouver", label: "Vancouver, BC" },
-  { value: "montreal", label: "Montreal, QC" },
-  { value: "ottawa", label: "Ottawa, ON" },
-  { value: "calgary", label: "Calgary, AB" },
-  { value: "waterloo", label: "Waterloo / Kitchener, ON" },
-  { value: "edmonton", label: "Edmonton, AB" },
-  { value: "victoria", label: "Victoria, BC" },
-  { value: "halifax", label: "Halifax, NS" },
-  { value: "quebec", label: "Quebec City, QC" },
-];
-
-const RADIUS_OPTIONS: { value: string; label: string }[] = [
-  { value: "10", label: "Within 10 km" },
-  { value: "25", label: "Within 25 km" },
-  { value: "50", label: "Within 50 km" },
-  { value: "100", label: "Within 100 km" },
-  { value: "250", label: "Within 250 km" },
-  { value: "9999", label: "Any distance" },
-];
-
-const MIN_SALARY_OPTIONS: { value: string; label: string }[] = [
-  { value: "0", label: "Any Salary" },
-  { value: "60000", label: "$60k+" },
-  { value: "80000", label: "$80k+" },
-  { value: "100000", label: "$100k+" },
-  { value: "120000", label: "$120k+" },
-  { value: "150000", label: "$150k+" },
-];
-
-const MIN_SCORE_OPTIONS: { value: string; label: string }[] = [
-  { value: "0", label: "All Match Tiers" },
-  { value: "50", label: "50%+ Match" },
-  { value: "70", label: "70%+ Match" },
-  { value: "80", label: "80%+ High Match" },
-];
-
-const SORT_OPTIONS: { value: string; label: string }[] = [
-  { value: "blended", label: "Blended Match" },
-  { value: "newest", label: "Newest First" },
-  { value: "ats", label: "Highest ATS Match" },
-  { value: "salary", label: "Salary: High to Low" },
-];
-
-const WORKPLACE_OPTIONS: { value: string; label: string }[] = [
-  { value: "ALL", label: "Any workplace" },
-  { value: "REMOTE", label: "Remote" },
-  { value: "HYBRID", label: "Hybrid" },
-  { value: "ON_SITE", label: "On-site" },
-];
-
-const POSTED_OPTIONS: { value: PostedWithin; label: string }[] = [
-  { value: "all", label: "Any time" },
-  { value: "1d", label: "Last 24h" },
-  { value: "3d", label: "Last 3 days" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-];
-
-const CURATED_COMPANIES: { label: string; query: string }[] = [
-  { label: "All Companies", query: "" },
-  { label: "Stripe", query: "Stripe" },
-  { label: "Shopify", query: "Shopify" },
-  { label: "Linear", query: "Linear" },
-  { label: "Vercel", query: "Vercel" },
-  { label: "Anthropic", query: "Anthropic" },
-  { label: "OpenAI", query: "OpenAI" },
-  { label: "Cloudflare", query: "Cloudflare" },
-  { label: "Datadog", query: "Datadog" },
-  { label: "Wealthsimple", query: "Wealthsimple" },
-  { label: "Cohere", query: "Cohere" },
-  { label: "Tailscale", query: "Tailscale" },
-];
+function filterUrl(filters: DiscoverFilters) {
+  const url = new URL(window.location.href);
+  url.search = serializeDiscoverFilters(filters, url.searchParams).toString();
+  return url.href;
+}
 
 const FILTER_CONTROL =
   "h-11 py-0 leading-normal rounded-md border border-hairline bg-rf-elevated px-2.5 text-sm text-rf-cloud placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary/60";
 
 type FeedNotification = {
   message: string;
-  tone: "success" | "error" | "info";
+  tone: "success" | "error";
 };
+
+const GUEST_JOBS_KEY = "resumeforge_guest_jobs";
+
+type GuestConnectorJob = {
+  id: string;
+  ingestedJobId?: unknown;
+  company?: unknown;
+  roleTitle?: unknown;
+  source?: unknown;
+  notes?: unknown;
+};
+
+type DiscoverListingIdentity = Pick<IngestedJobItem, "id" | "companyName" | "title" | "source" | "location" | "applyUrl">;
+
+function isGuestTrackerJob(row: unknown): row is GuestConnectorJob {
+  return typeof row === "object" && row !== null && "id" in row &&
+    typeof row.id === "string" && row.id.startsWith("guest-job-");
+}
+
+function readGuestJobs(): unknown[] {
+  const rows: unknown = JSON.parse(workspaceStorage.getItem(GUEST_JOBS_KEY) ?? "[]");
+  if (!Array.isArray(rows)) throw new Error("Invalid local tracker data");
+  return rows;
+}
+
+function guestJobNotes(job: DiscoverListingIdentity): string {
+  return [job.location ? `Location: ${job.location}` : "", job.applyUrl ? `Apply: ${job.applyUrl}` : ""]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function findGuestTrackedJobId(job: DiscoverListingIdentity, rows: unknown[]): string | null {
+  const guestJobs = rows.filter(isGuestTrackerJob);
+  const linked = guestJobs.find((row) => row.ingestedJobId === job.id);
+  if (linked) return linked.id;
+
+  // Older connector saves carry only the original listing details and notes.
+  if (!extractRequisitionUrl(job.applyUrl)) return null;
+  const notes = guestJobNotes(job);
+  const matches = guestJobs.filter((row) =>
+    row.ingestedJobId == null &&
+    row.company === job.companyName &&
+    row.roleTitle === job.title &&
+    row.source === job.source &&
+    row.notes === notes
+  );
+  return matches.length === 1 ? matches[0].id : null;
+}
 
 export function extractPromotedJobId(data: unknown): { id: string | null; status: string } {
   if (!data || typeof data !== "object") return { id: null, status: "SAVED" };
@@ -187,15 +165,7 @@ export function extractPromotedJobId(data: unknown): { id: string | null; status
   };
 }
 
-export function matchesCuratedCompany(companyName: string, targetCompany: string): boolean {
-  const needle = targetCompany.trim().toLowerCase();
-  if (!needle) return true;
-  const hay = (companyName || "").trim().toLowerCase();
-  if (!hay) return false;
-  if (hay === needle) return true;
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(hay);
-}
+export { matchesCuratedCompany } from "@/lib/jobs/posting-identity";
 
 async function readJsonSafe(res: Response): Promise<Record<string, unknown> | null> {
   try {
@@ -205,39 +175,162 @@ async function readJsonSafe(res: Response): Promise<Record<string, unknown> | nu
   }
 }
 
-function normalizeListingKey(job: Pick<IngestedJobItem, "companyName" | "title" | "location">): string {
-  const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-  return `${norm(job.companyName)}||${norm(job.title)}||${norm(job.location)}`;
+function formatFit(score: number | null) {
+  const value = displayScore(score);
+  return value === null ? "N/A" : value + "%";
+}
+
+function localSkills(): string[] {
+  const skills = new Set<string>();
+  try {
+    const items = JSON.parse(workspaceStorage.getItem("resumeforge_guest_evidence") ?? "[]");
+    if (!Array.isArray(items)) return [];
+    for (const item of items) {
+      if (item?.status !== "verified" || !Array.isArray(item.tags)) continue;
+      for (const tag of item.tags) {
+        if (typeof tag === "string" && tag.trim()) skills.add(tag.trim().toLowerCase());
+      }
+    }
+  } catch {
+    // Storage may be unavailable in a private browser.
+  }
+  return Array.from(skills);
+}
+
+type ListingText = { description: string; descriptionHtml: string };
+
+async function fetchListingText(id: string): Promise<ListingText> {
+  const response = await fetch(`/api/connectors/jobs?id=${encodeURIComponent(id)}`);
+  const json = await readJsonSafe(response);
+  const row = json?.data as Partial<IngestedJobItem> | undefined;
+  if (!response.ok || !json?.success || row?.id !== id || typeof row.description !== "string") {
+    throw new Error("Could not load the job description.");
+  }
+  return { description: row.description, descriptionHtml: row.descriptionHtml ?? "" };
 }
 
 export function DiscoverFeed() {
   const [jobs, setJobs] = useState<IngestedJobItem[]>([]);
   const [totalJobs, setTotalJobs] = useState(0);
+  const [candidatesCapped, setCandidatesCapped] = useState(false);
   const [totalPages, setTotalPages] = useState(1);
-  const [page, setPage] = useState(1);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const sync = () => setMobile(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+
+  const [filters, setFilters] = useState<DiscoverFilters | null>(null);
+  const {
+    page, q: debouncedSearch, company: companyFilter, source: sourceFilter,
+    workplace: workplaceFilter, city: cityFilter, radiusKm: radiusFilter,
+    minSalary: minSalaryFilter, minScore: minScoreFilter, sort: sortOrder,
+    canadianOnly, postedWithin,
+  } = filters ?? defaults;
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [companyFilter, setCompanyFilter] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("ALL");
-  const [workplaceFilter, setWorkplaceFilter] = useState("ALL");
-  const [cityFilter, setCityFilter] = useState("ALL");
   const [hasEvidence, setHasEvidence] = useState(false);
   const [evidenceChecked, setEvidenceChecked] = useState(false);
-  const [skillsInitialized, setSkillsInitialized] = useState(false);
   const [clientSkills, setClientSkills] = useState<string[]>([]);
-  const [radiusFilter, setRadiusFilter] = useState("100");
-  const [minSalaryFilter, setMinSalaryFilter] = useState("0");
-  const [minScoreFilter, setMinScoreFilter] = useState("0");
-  const [sortOrder, setSortOrder] = useState("newest");
-  const [canadianOnly, setCanadianOnly] = useState(false);
-  const [postedWithin, setPostedWithin] = useState<PostedWithin>("all");
-  const [previewJob, setPreviewJob] = useState<IngestedJobItem | null>(null);
+  const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const previewIndex = jobs.findIndex(job => job.id === previewJobId);
+  const previewJob = jobs[previewIndex];
+  const previewTarget = useRef<HTMLElement | null>(null);
+  const previewSequence = useRef(0);
 
+  function closePreview() {
+    previewSequence.current++;
+    setPreviewJobId(null);
+  }
+
+  const [viewer, setViewer] = useState<"demo" | "account" | "guest" | "unknown" | null>(null);
+  const listingText = useRef(new Map<string, Promise<ListingText>>());
+  const [previewErrorId, setPreviewErrorId] = useState<string | null>(null);
+
+  // Preview and a concurrent local save share a request, scoped to the current page.
+  const getText = useCallback((job: IngestedJobItem) => {
+    if (job.description || job.descriptionHtml) {
+      return Promise.resolve({ description: job.description ?? "", descriptionHtml: job.descriptionHtml ?? "" });
+    }
+    const pending = listingText.current.get(job.id);
+    if (pending) return pending;
+    const request = fetchListingText(job.id).catch((error) => {
+      if (listingText.current.get(job.id) === request) listingText.current.delete(job.id);
+      throw error;
+    });
+    listingText.current.set(job.id, request);
+    return request;
+  }, []);
+
+  const openPreview = async (job: IngestedJobItem) => {
+    const sequence = ++previewSequence.current;
+    previewTarget.current = document.getElementById("discover-title-" + job.id);
+    setPreviewJobId(job.id);
+    setPreviewErrorId(null);
+    if (job.description || job.descriptionHtml) return;
+    try {
+      const text = await getText(job);
+      if (sequence !== previewSequence.current) return;
+      setJobs(rows => rows.map(row => row.id === job.id ? { ...row, ...text } : row));
+    } catch {
+      if (sequence === previewSequence.current) setPreviewErrorId(job.id);
+    }
+  };
+  const [guestJobs, setGuestJobs] = useState<unknown[]>([]);
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [notification, setNotification] = useState<FeedNotification | null>(null);
+
+  const getTrackedJobId = (job: IngestedJobItem) => {
+    if (viewer === "demo" || viewer === "guest") return findGuestTrackedJobId(job, guestJobs);
+    return viewer === null ? null : job.trackedJob?.id ?? null;
+  };
+  const canSync = viewer === "account";
+  const previewTrackedJobId = previewJob ? getTrackedJobId(previewJob) : null;
+
+  useEffect(() => {
+    // The feed only returns saved links proven to belong to this viewer.
+    if ((viewer === "unknown" || viewer === "guest") && jobs.some((job) => job.trackedJob?.id)) {
+      setViewer("account");
+    }
+  }, [jobs, viewer]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshGuestJobs = () => {
+      try {
+        setGuestJobs(readGuestJobs());
+      } catch {
+        setGuestJobs([]);
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === GUEST_JOBS_KEY || event.key === null) refreshGuestJobs();
+    };
+
+    void Promise.all([fetchDemoConfig(), fetchSessionPayload()]).then(([config, session]) => {
+      const scope = config.demoMode ? "demo" : session.data ? "account" : session.error ? "unknown" : "guest";
+      if (cancelled) return;
+      if (scope === "demo" || scope === "guest") {
+        setClientSkills(localSkills());
+        refreshGuestJobs();
+        window.addEventListener("storage", handleStorage);
+        window.addEventListener("pageshow", refreshGuestJobs);
+      }
+      setViewer(scope);
+    });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("pageshow", refreshGuestJobs);
+    };
+  }, []);
 
   const activeSecondaryFilterCount =
     (minSalaryFilter !== "0" ? 1 : 0) +
@@ -252,6 +345,7 @@ export function DiscoverFeed() {
       companyFilter ||
       cityFilter !== "ALL" ||
       minScoreFilter !== "0" ||
+      sortOrder !== defaults.sort ||
       activeSecondaryFilterCount > 0
   );
 
@@ -267,149 +361,58 @@ export function DiscoverFeed() {
     postedWithin !== "all" && `Posted within ${postedWithin}`,
   ].filter((label): label is string => Boolean(label));
 
-  const handleClearAllFilters = useCallback(() => {
+  // Hydration and history traversal restore one snapshot before any list request.
+  useEffect(() => {
+    function restore() {
+      const next = parseDiscoverFilters(new URLSearchParams(window.location.search));
+      const canonical = filterUrl(next);
+      if (canonical !== window.location.href) window.history.replaceState(null, "", canonical);
+      setSearchQuery(next.q);
+      setFilters(next);
+    }
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
+  const commit = useCallback((patch: Partial<DiscoverFilters>) => {
+    if (!filters) return;
+    const next = changeDiscoverFilters(filters, patch);
+    if (next === filters) return;
+    window.history.pushState(null, "", filterUrl(next));
+    setFilters(next);
+  }, [filters]);
+
+  function handleClearAllFilters() {
     setSearchQuery("");
-    setDebouncedSearch("");
-    setCompanyFilter("");
-    setCityFilter("ALL");
-    setRadiusFilter("100");
-    setMinScoreFilter("0");
-    setMinSalaryFilter("0");
-    setSourceFilter("ALL");
-    setWorkplaceFilter("ALL");
-    setCanadianOnly(false);
-    setPostedWithin("all");
-    setPage(1);
-  }, []);
-
-  const urlHydratedRef = useRef(false);
-  const hasExplicitSortRef = useRef(false);
-  const skipNextPageResetRef = useRef(false);
+    commit(defaults);
+  }
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const q = params.get("q") ?? params.get("search");
-    if (q) {
-      skipNextPageResetRef.current = true;
-      setSearchQuery(q);
-      setDebouncedSearch(q.trim());
-    }
-    const c = params.get("company");
-    if (c) {
-      skipNextPageResetRef.current = true;
-      setCompanyFilter(c);
-    }
-    const w = params.get("workplace");
-    if (w && WORKPLACE_OPTIONS.some((o) => o.value === w)) {
-      skipNextPageResetRef.current = true;
-      setWorkplaceFilter(w);
-    }
-    const s = params.get("sort");
-    if (s && SORT_OPTIONS.some((o) => o.value === s)) {
-      skipNextPageResetRef.current = true;
-      hasExplicitSortRef.current = true;
-      setSortOrder(s);
-    }
-    const p = Number(params.get("page"));
-    if (Number.isInteger(p) && p > 0) {
-      skipNextPageResetRef.current = true;
-      setPage(p);
-    }
-    urlHydratedRef.current = true;
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !urlHydratedRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const setOrDel = (k: string, v: string, def = "") => {
-      if (v && v !== def) params.set(k, v);
-      else params.delete(k);
-    };
-    setOrDel("q", debouncedSearch);
-    setOrDel("company", companyFilter);
-    setOrDel("workplace", workplaceFilter, "ALL");
-    setOrDel("sort", sortOrder, "blended");
-    setOrDel("page", String(page), "1");
-    const qs = params.toString();
-    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
-    window.history.replaceState(null, "", nextUrl);
-  }, [debouncedSearch, companyFilter, workplaceFilter, sortOrder, page]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    const q = searchQuery.trim();
+    if (q === debouncedSearch) return;
+    const timer = window.setTimeout(() => commit({ q }), 250);
     return () => window.clearTimeout(timer);
-  }, [searchQuery]);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function loadSkills() {
-      const skillSet = new Set<string>();
-      try {
-        const demoConfig = await fetchDemoConfig();
-        if (!demoConfig?.demoMode) {
-          const res = await fetch("/api/evidence");
-          const json = await readJsonSafe(res);
-          if (res.ok && json?.success && Array.isArray(json.data)) {
-            for (const item of json.data as Array<{ tags?: string[] }>) {
-              if (Array.isArray(item.tags)) {
-                item.tags.forEach((t: string) => skillSet.add(t.toLowerCase()));
-              }
-            }
-          }
-        }
-      } catch {}
-      if (typeof window !== "undefined") {
-        try {
-          const guestRaw = localStorage.getItem("resumeforge_guest_evidence");
-          const guestList = guestRaw ? JSON.parse(guestRaw) : [];
-          if (Array.isArray(guestList)) {
-            for (const item of guestList) {
-              if (Array.isArray(item.tags)) {
-                item.tags.forEach((t: string) => skillSet.add(t.toLowerCase()));
-              }
-            }
-          }
-        } catch {}
-      }
-      if (!cancelled) {
-        if (skillSet.size > 0) {
-          setClientSkills(Array.from(skillSet));
-          if (!hasExplicitSortRef.current) {
-            setSortOrder("blended");
-          }
-        }
-        setSkillsInitialized(true);
-      }
-    }
-    void loadSkills();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [searchQuery, debouncedSearch, commit]);
 
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   const fetchIngestedJobs = useCallback(async () => {
-    if (!skillsInitialized) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
 
     try {
       setIsLoading(true);
-      const effectiveSort =
-        evidenceChecked && !hasEvidence && clientSkills.length === 0 && sortOrder === "blended"
-          ? "newest"
-          : sortOrder;
       const params = new URLSearchParams({
         page: String(page),
         limit: "30",
         postedWithin,
-        sort: effectiveSort,
+        sort: sortOrder === "blended" ? "auto" : sortOrder,
+        view: clientSkills.length ? "text" : "summary",
       });
-      if (debouncedSearch) params.set("search", debouncedSearch);
       if (companyFilter) params.set("company", companyFilter);
+      if (debouncedSearch) params.set("search", debouncedSearch);
       if (sourceFilter !== "ALL") params.set("source", sourceFilter);
       if (workplaceFilter !== "ALL") params.set("workplace", workplaceFilter);
       if (cityFilter !== "ALL") {
@@ -425,39 +428,20 @@ export function DiscoverFeed() {
       });
       const json = await readJsonSafe(res);
       if (!controller.signal.aborted && res.ok && json?.success) {
-        const meta = json.meta as { total?: number; totalPages?: number } | undefined;
-        const rawData = ((json.data as IngestedJobItem[]) || []);
-        const seenKeys = new Set<string>();
-        const dedupedData = rawData.filter((item) => {
-          const key = normalizeListingKey(item);
-          if (seenKeys.has(key)) return false;
-          seenKeys.add(key);
-          return true;
-        });
-        const dupCount = rawData.length - dedupedData.length;
-        const apiHasEvidence = Boolean(json.hasEvidence);
-        setHasEvidence(apiHasEvidence);
+        setLoadFailed(false);
+        const meta = json.meta as { total?: number; totalPages?: number; capped?: boolean } | undefined;
+        // The API resolves requisition identity and pages after filtering.
+        const rows = Array.isArray(json.data) ? json.data as IngestedJobItem[] : [];
+        listingText.current.clear();
+        closePreview();
+        setHasEvidence(Boolean(json.hasEvidence));
         setEvidenceChecked(true);
-        if (!apiHasEvidence && clientSkills.length === 0 && sortOrder === "blended") {
-          setSortOrder("newest");
-        }
-        if (companyFilter) {
-          const companyMatched = dedupedData.filter((item) =>
-            matchesCuratedCompany(item.companyName, companyFilter)
-          );
-          setJobs(companyMatched);
-          setTotalJobs(
-            meta?.total !== undefined ? Math.max(companyMatched.length, meta.total - dupCount) : companyMatched.length
-          );
-          setTotalPages(meta?.totalPages ?? 1);
-        } else {
-          setJobs(dedupedData);
-          setTotalJobs(
-            meta?.total !== undefined ? Math.max(dedupedData.length, meta.total - dupCount) : dedupedData.length
-          );
-          setTotalPages(meta?.totalPages ?? 1);
-        }
+        setJobs(rows);
+        setCandidatesCapped(meta?.capped === true);
+        setTotalJobs(meta?.total ?? rows.length);
+        setTotalPages(meta?.totalPages ?? 1);
       } else if (!controller.signal.aborted && (!res.ok || !json?.success)) {
+        setLoadFailed(true);
         const errMsg =
           (typeof json?.message === "string" && json.message) ||
           (typeof json?.error === "string" && json.error) ||
@@ -468,6 +452,7 @@ export function DiscoverFeed() {
       if (err instanceof Error && err.name === "AbortError") return;
       console.error("Failed to fetch connector jobs:", err);
       if (!controller.signal.aborted) {
+        setLoadFailed(true);
         setNotification({ message: "Network error loading discovered jobs.", tone: "error" });
       }
     } finally {
@@ -488,23 +473,17 @@ export function DiscoverFeed() {
     sortOrder,
     canadianOnly,
     postedWithin,
-    evidenceChecked,
-    skillsInitialized,
-    hasEvidence,
     clientSkills.length,
   ]);
 
+  const feedReady = filters !== null && viewer !== null;
   useEffect(() => {
+    if (!feedReady) return;
     void fetchIngestedJobs();
     return () => {
       fetchAbortRef.current?.abort();
     };
-  }, [fetchIngestedJobs]);
-
-  const activeClientSkills = useMemo(
-    () => clientSkills.filter((s) => s.length >= 2),
-    [clientSkills]
-  );
+  }, [feedReady, fetchIngestedJobs]);
 
   const disambiguatorById = useMemo(() => buildDiscoverDisambiguators(jobs), [jobs]);
 
@@ -515,70 +494,28 @@ export function DiscoverFeed() {
         fundingBadge: ReturnType<typeof formatFundingBadge>;
         h1bBadge: ReturnType<typeof formatH1BBadge>;
         matchedClientSkills: string[];
-        clientSkillPct: number | null;
+        requiredTags: { skill: string; verified: boolean }[];
       }
     >();
-    const denom = Math.min(clientSkills.length, 8);
     for (const j of jobs) {
       const intel = normalizeCompanyIntel(j.companyName);
       const fundingBadge = formatFundingBadge(intel.fundingIntel);
       const h1bBadge = formatH1BBadge(intel.h1bIntel);
-      const haystack = `${j.title} ${j.description || ""}`.toLowerCase();
-      const matchedClientSkills =
-        activeClientSkills.length > 0
-          ? activeClientSkills.filter((s) => haystack.includes(s))
-          : [];
-      const clientSkillPct =
-        clientSkills.length > 0
-          ? Math.min(98, Math.max(15, Math.round((matchedClientSkills.length / denom) * 100)))
-          : null;
-      map.set(j.id, { fundingBadge, h1bBadge, matchedClientSkills, clientSkillPct });
+      const haystack = clientSkills.length ? `${j.title} ${j.description || ""}` : "";
+      const matchedClientSkills = clientSkills.filter(skill => matchSkillToken(haystack, skill));
+      const requiredTags = (j.requirements?.requiredSkills ?? []).map(skill => ({
+        skill, verified: clientSkills.some(tag => matchSkillToken(skill, tag)),
+      }));
+      map.set(j.id, { fundingBadge, h1bBadge, matchedClientSkills, requiredTags });
     }
     return map;
-  }, [jobs, activeClientSkills, clientSkills.length]);
-
-  // Reset to page 1 on filter changes
-  useEffect(() => {
-    if (skipNextPageResetRef.current) {
-      skipNextPageResetRef.current = false;
-      return;
-    }
-    setPage(1);
-  }, [
-    searchQuery,
-    companyFilter,
-    sourceFilter,
-    workplaceFilter,
-    cityFilter,
-    radiusFilter,
-    minSalaryFilter,
-    minScoreFilter,
-    sortOrder,
-    canadianOnly,
-    postedWithin,
-  ]);
+  }, [jobs, clientSkills]);
 
   const handleSyncPublicFeeds = async () => {
+    if (!canSync) return;
     try {
       setIsSyncing(true);
       setNotification(null);
-      const demoConfig = await fetchDemoConfig();
-      if (demoConfig?.demoMode) {
-        setNotification({
-          message:
-            "Demo feed uses preloaded public jobs. Live connector sync requires signing in or self-hosting.",
-          tone: "info",
-        });
-        return;
-      }
-      const sessionUser = await fetchSessionUser();
-      if (!sessionUser) {
-        setNotification({
-          message: "Live import needs sign-in.",
-          tone: "info",
-        });
-        return;
-      }
       const res = await fetch("/api/connectors/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -609,6 +546,51 @@ export function DiscoverFeed() {
   };
 
   const handlePromoteJob = async (job: IngestedJobItem) => {
+    if (viewer === null) return;
+    setNotification(null);
+    if (viewer === "demo" || viewer === "guest") {
+      setPromotingId(job.id);
+      try {
+        const detail = await getText(job);
+        const description = detail.description || convertHtmlToCleanMarkdown(detail.descriptionHtml);
+        const list = readGuestJobs();
+        if (!findGuestTrackedJobId(job, list)) {
+          const hasDescription = !isPlaceholderDescription(description);
+          list.unshift({
+            id: `guest-job-connector-${job.id}`,
+            ingestedJobId: job.id,
+            company: job.companyName,
+            roleTitle: job.title,
+            rawDescription: description,
+            source: job.source || "connector",
+            status: "SAVED",
+            createdAt: new Date().toISOString(),
+            notes: guestJobNotes(job),
+            extractedRequirements: hasDescription
+              ? parseJobDescription(description)
+              : { requiredSkills: [], preferredSkills: [], domainTerms: [] },
+            requirementsStatus: hasDescription ? "ready" : "unparsed",
+            variants: [],
+            coverLetters: [],
+          });
+          workspaceStorage.setItem(GUEST_JOBS_KEY, JSON.stringify(list));
+        }
+        setGuestJobs(list);
+        setNotification({
+          message: `Saved "${job.title}" at ${job.companyName} to this browser’s tracker.`,
+          tone: "success",
+        });
+      } catch {
+        setNotification({
+          message: "Could not save this posting in your browser. Check the description and local storage, then try again.",
+          tone: "error",
+        });
+      } finally {
+        setPromotingId(null);
+      }
+      return;
+    }
+
     try {
       setPromotingId(job.id);
       const res = await fetch("/api/connectors/promote", {
@@ -620,6 +602,7 @@ export function DiscoverFeed() {
       const { id: promotedId, status: promotedStatus } = extractPromotedJobId(json?.data);
 
       if (res.ok && json?.success && promotedId) {
+        setViewer("account");
         setJobs((prev) =>
           prev.map((item) =>
             item.id === job.id
@@ -643,60 +626,6 @@ export function DiscoverFeed() {
           tone: "error",
         });
       } else {
-        const demoConfig = await fetchDemoConfig();
-        if (demoConfig?.demoMode && res.status === 401 && typeof window !== "undefined") {
-          const guestId = `guest-job-${Date.now()}`;
-          try {
-            const raw = localStorage.getItem("resumeforge_guest_jobs");
-            const existing = raw ? JSON.parse(raw) : [];
-            const list = Array.isArray(existing) ? existing : [];
-            list.unshift({
-              id: guestId,
-              company: job.companyName,
-              roleTitle: job.title,
-              rawDescription: job.description || "",
-              source: job.source || "connector",
-              status: "SAVED",
-              createdAt: new Date().toISOString(),
-              notes: [job.location ? `Location: ${job.location}` : "", job.applyUrl ? `Apply: ${job.applyUrl}` : ""]
-                .filter(Boolean)
-                .join("\n"),
-              extractedRequirements:
-                job.description && !isPlaceholderDescription(job.description)
-                  ? parseJobDescription(job.description)
-                  : { requiredSkills: [], preferredSkills: [], domainTerms: [] },
-              requirementsStatus:
-                job.description && !isPlaceholderDescription(job.description) ? "ready" : "unparsed",
-              variants: [],
-              coverLetters: [],
-            });
-            localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list));
-            setJobs((prev) =>
-              prev.map((item) =>
-                item.id === job.id
-                  ? {
-                      ...item,
-                      trackedJob: {
-                        id: guestId,
-                        status: "SAVED",
-                      },
-                    }
-                  : item
-              )
-            );
-            setNotification({
-              message: `Saved "${job.title}" at ${job.companyName} to your local demo tracker!`,
-              tone: "success",
-            });
-            return;
-          } catch {
-            setNotification({
-              message: "Demo mode: unable to save job to local browser storage.",
-              tone: "error",
-            });
-            return;
-          }
-        }
         const errMsg =
           (typeof json?.message === "string" && json.message) ||
           (typeof json?.error === "string" && json.error) ||
@@ -712,6 +641,7 @@ export function DiscoverFeed() {
     }
   };
 
+  const postedDate = useMemo(() => new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }), []);
   const salaryFmt = useMemo(() => {
     try {
       return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -742,47 +672,44 @@ export function DiscoverFeed() {
 
   return (
     <AppShell variant="tracker" layout="page">
-      <TrackerSubNav
-        actions={
-          <CommandButton
-            variant="secondary"
-            size="sm"
-            disabled={isSyncing}
-            onClick={handleSyncPublicFeeds}
-            aria-label={isSyncing ? "Syncing public feeds" : "Sync public feeds"}
-            data-testid="sync-connectors-btn"
-          >
-            {isSyncing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {isSyncing ? "Syncing Feeds…" : "Sync Public Feeds"}
-          </CommandButton>
-        }
-      />
+      <TrackerSubNav />
 
-      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
-        <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl surface-raised edge-glow p-4 sm:p-6">
-          <div className="flex min-w-0 items-start gap-3 border-l-2 border-primary pl-3 sm:gap-4 sm:pl-4">
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary sm:h-12 sm:w-12"
-              aria-hidden="true"
-            >
-              <Compass className="h-6 w-6" />
-            </div>
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3 px-4 py-3 md:gap-6 md:p-6 lg:p-8">
+        <header className="relative flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2 md:gap-4 md:pb-5">
+          <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+            <div className="hidden md:block"><DiscoveryCompass loading={isLoading} /></div>
             <div className="min-w-0 space-y-1">
-              <h2 className="text-2xl font-bold tracking-tight text-rf-cloud md:text-3xl">
-                Discovered Jobs
+              <h2 className="text-xl font-bold tracking-tight text-rf-cloud md:text-4xl">
+                Discovered <em className="title-emphasis">Jobs</em>
               </h2>
-              <p className="max-w-2xl text-sm text-text-secondary">
+              <p className="hidden max-w-2xl text-sm text-text-secondary md:block">
                 Explore roles from public job boards and save the ones you want to pursue.
               </p>
             </div>
           </div>
-          <span className="rounded-full border glass-bar px-3 py-1.5 text-xs font-semibold tabular-nums text-rf-cloud">
-            {totalJobs} {totalJobs === 1 ? "role" : "roles"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border glass-bar px-3 py-1.5 text-xs font-semibold tabular-nums text-rf-cloud" hidden={loadFailed}>
+              {totalJobs} {totalJobs === 1 ? "role" : "roles"}{candidatesCapped ? " in the latest 500 postings" : ""}
+            </span>
+            {viewer === "demo" ? (
+              <span className="text-xs font-medium text-text-secondary">Preloaded public feed</span>
+            ) : canSync ? (
+              <CommandButton
+                variant="secondary"
+                size="lg"
+                disabled={isSyncing}
+                onClick={handleSyncPublicFeeds}
+                data-testid="sync-connectors-btn"
+              >
+                {isSyncing ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {isSyncing ? "Syncing Feeds…" : "Sync Public Feeds"}
+              </CommandButton>
+            ) : null}
+          </div>
         </header>
 
         {notification ? (
@@ -793,13 +720,11 @@ export function DiscoverFeed() {
             className={`flex items-center justify-between rounded-lg border p-3 text-xs font-medium ${
               notification.tone === "error"
                 ? "border-status-danger/30 bg-status-danger/10 text-status-danger"
-                : notification.tone === "info"
-                  ? "border-status-warning/40 bg-status-warning/15 text-status-warning"
-                  : "border-signal/35 bg-signal/10 text-status-success-soft"
+                : "border-signal/35 bg-signal/10 text-status-success-soft"
             }`}
           >
             <div className="flex items-center gap-2">
-              {notification.tone === "error" || notification.tone === "info" ? (
+              {notification.tone === "error" ? (
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
               ) : (
                 <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
@@ -819,7 +744,7 @@ export function DiscoverFeed() {
 
         {/* Curated Company Quick-Filter Chips */}
         <div
-          className="flex flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible items-center gap-2 rounded-xl border glass-bar px-3 py-2 sm:px-4 sm:py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="hidden md:flex flex-wrap items-center gap-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           data-testid="curated-company-chips"
         >
           <span className="shrink-0 whitespace-nowrap text-xs font-mono uppercase tracking-wider text-muted-foreground mr-1">
@@ -834,9 +759,9 @@ export function DiscoverFeed() {
               <button
                 key={company.label}
                 type="button"
-                onClick={() =>
-                  setCompanyFilter(isActive && company.query !== "" ? "" : company.query)
-                }
+                onClick={() => {
+                  commit({ company: isActive ? "" : company.query });
+                }}
                 aria-pressed={isActive}
                 data-testid={`curated-chip-${(company.query || "all").toLowerCase()}`}
                 className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -852,7 +777,7 @@ export function DiscoverFeed() {
         </div>
 
         {/* Filter Toolbar */}
-        <div className="flex flex-col gap-3 rounded-xl surface-raised p-4">
+        <div className="flex flex-col gap-3 border-b border-hairline pb-2 md:pb-5">
           <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
             <div className="relative w-full lg:min-w-[220px] lg:flex-1">
               <label htmlFor="discover-search-input" className="sr-only">
@@ -871,67 +796,70 @@ export function DiscoverFeed() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <label htmlFor="discover-city-select" className="sr-only">
-                Filter by City
-              </label>
-              <select
-                id="discover-city-select"
-                name="discoverCity"
-                value={cityFilter}
-                onChange={(e) => setCityFilter(e.target.value)}
-                className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
-                data-testid="discover-city-select"
-              >
-                {CANADIAN_CITIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-
-              {/* Radius Select (Active when City is selected) */}
-              {cityFilter !== "ALL" && (
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 md:flex md:flex-wrap md:items-center">
+              {!mobile && (
                 <>
-                  <label htmlFor="discover-radius-select" className="sr-only">
-                    Distance Radius
+                  <label htmlFor="discover-city-select" className="sr-only">
+                    Filter by City
                   </label>
                   <select
-                    id="discover-radius-select"
-                    name="discoverRadius"
-                    value={radiusFilter}
-                    onChange={(e) => setRadiusFilter(e.target.value)}
+                    id="discover-city-select"
+                    name="discoverCity"
+                    value={cityFilter}
+                    onChange={(e) => { commit({ city: e.target.value }); }}
                     className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
-                    data-testid="discover-radius-select"
+                    data-testid="discover-city-select"
                   >
-                    {RADIUS_OPTIONS.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
+                    {CANADIAN_CITIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Radius Select (Active when City is selected) */}
+                  {cityFilter !== "ALL" && (
+                    <>
+                      <label htmlFor="discover-radius-select" className="sr-only">
+                        Distance Radius
+                      </label>
+                      <select
+                        id="discover-radius-select"
+                        name="discoverRadius"
+                        value={radiusFilter}
+                        onChange={(e) => { commit({ radiusKm: e.target.value }); }}
+                        className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
+                        data-testid="discover-radius-select"
+                      >
+                        {RADIUS_OPTIONS.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+
+                  {/* Match Score Filter */}
+                  <label htmlFor="discover-match-select" className="sr-only">
+                    Filter by Match Tier
+                  </label>
+                  <select
+                    id="discover-match-select"
+                    name="discoverMatchTier"
+                    value={minScoreFilter}
+                    onChange={(e) => { commit({ minScore: e.target.value }); }}
+                    className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
+                    data-testid="discover-match-select"
+                  >
+                    {MIN_SCORE_OPTIONS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
                       </option>
                     ))}
                   </select>
                 </>
               )}
-
-              {/* Match Score Filter */}
-              <label htmlFor="discover-match-select" className="sr-only">
-                Filter by Match Tier
-              </label>
-              <select
-                id="discover-match-select"
-                name="discoverMatchTier"
-                value={minScoreFilter}
-                onChange={(e) => setMinScoreFilter(e.target.value)}
-                className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
-                data-testid="discover-match-select"
-              >
-                {MIN_SCORE_OPTIONS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-
               {/* Sort Order Select */}
               <label htmlFor="discover-sort-select" className="sr-only">
                 Sort Listings
@@ -940,20 +868,19 @@ export function DiscoverFeed() {
                 id="discover-sort-select"
                 name="discoverSort"
                 value={
-                  evidenceChecked && !hasEvidence && clientSkills.length === 0 && sortOrder === "blended"
+                  evidenceChecked && !hasEvidence && sortOrder === "blended"
                     ? "newest"
                     : sortOrder
                 }
-                onChange={(e) => setSortOrder(e.target.value)}
-                className={`${FILTER_CONTROL} min-w-0 w-full sm:w-auto cursor-pointer text-rf-meta`}
+                onChange={(e) => { commit({ sort: e.target.value }); }}
+                className={`${FILTER_CONTROL} min-w-0 w-full md:w-auto cursor-pointer text-rf-meta`}
                 data-testid="discover-sort-select"
               >
                 {SORT_OPTIONS.map((s) => {
                   const isDisabledBlended =
                     s.value === "blended" &&
                     evidenceChecked &&
-                    !hasEvidence &&
-                    clientSkills.length === 0;
+                    !hasEvidence;
                   return (
                     <option key={s.value} value={s.value} disabled={isDisabledBlended}>
                       {isDisabledBlended ? "Blended Match (add evidence)" : s.label}
@@ -962,179 +889,186 @@ export function DiscoverFeed() {
                 })}
               </select>
 
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    data-testid="discover-more-filters-btn"
-                    className={`col-span-2 sm:col-span-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                      activeSecondaryFilterCount > 0
-                        ? "border-primary/50 bg-primary/15 text-primary"
-                        : "border-hairline bg-rf-elevated text-rf-cloud hover:border-control hover:text-foreground"
-                    }`}
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>More filters</span>
-                    {activeSecondaryFilterCount > 0 && (
-                      <span
-                        data-testid="discover-more-filters-count"
-                        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground"
-                      >
-                        {activeSecondaryFilterCount}
-                      </span>
-                    )}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  sideOffset={8}
-                  className="w-[min(calc(100vw-2rem),22rem)] border-hairline bg-elevated p-4 text-rf-cloud shadow-xl"
-                >
-                  <div className="flex flex-col gap-3.5">
-                    <div className="flex items-center justify-between border-b border-hairline pb-2.5">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-rf-cloud">
-                        More filters
-                      </span>
-                      {activeSecondaryFilterCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMinSalaryFilter("0");
-                            setSourceFilter("ALL");
-                            setWorkplaceFilter("ALL");
-                            setCanadianOnly(false);
-                            setPostedWithin("all");
-                          }}
-                          className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded px-1"
-                        >
-                          Reset
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3">
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor="discover-salary-select"
-                          className="text-xs font-mono uppercase tracking-wider text-rf-meta"
-                        >
-                          Minimum Salary
-                        </label>
-                        <select
-                          id="discover-salary-select"
-                          name="discoverMinSalary"
-                          value={minSalaryFilter}
-                          onChange={(e) => setMinSalaryFilter(e.target.value)}
-                          className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
-                          data-testid="discover-salary-select"
-                        >
-                          {MIN_SALARY_OPTIONS.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor="discover-source-select"
-                          className="text-xs font-mono uppercase tracking-wider text-rf-meta"
-                        >
-                          Source
-                        </label>
-                        <select
-                          id="discover-source-select"
-                          name="discoverSource"
-                          value={sourceFilter}
-                          onChange={(e) => setSourceFilter(e.target.value)}
-                          className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
-                          data-testid="discover-source-select"
-                        >
-                          {SOURCES.map((s) => (
-                            <option key={s.value} value={s.value}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor="discover-workplace-select"
-                          className="text-xs font-mono uppercase tracking-wider text-rf-meta"
-                        >
-                          Workplace
-                        </label>
-                        <select
-                          id="discover-workplace-select"
-                          name="discoverWorkplace"
-                          value={workplaceFilter}
-                          onChange={(e) => setWorkplaceFilter(e.target.value)}
-                          className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
-                          data-testid="discover-workplace-select"
-                        >
-                          {WORKPLACE_OPTIONS.map((w) => (
-                            <option key={w.value} value={w.value}>
-                              {w.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5">
-                        <span className="text-xs font-mono uppercase tracking-wider text-rf-meta">
-                          Posted
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {POSTED_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => setPostedWithin(opt.value)}
-                              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                                postedWithin === opt.value
-                                  ? "border border-primary/50 bg-primary/15 text-primary"
-                                  : "border border-hairline bg-rf-elevated text-muted-foreground hover:text-foreground"
-                              }`}
-                              aria-pressed={postedWithin === opt.value}
-                              data-testid={`posted-within-${opt.value}`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
+              {mobile ? (
+                <MobileDiscoverFilters
+                  filters={filters ?? defaults}
+                  commit={commit}
+                  clear={handleClearAllFilters}
+                  canClear={hasAnyActiveFilter}
+                />
+              ) : (
+                <>
+                  <Popover>
+                    <PopoverTrigger asChild>
                       <button
                         type="button"
-                        onClick={() => setCanadianOnly((prev) => !prev)}
-                        className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors ${
-                          canadianOnly
+                        data-testid="discover-more-filters-btn"
+                        className={`col-span-2 sm:col-span-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          activeSecondaryFilterCount > 0
                             ? "border-primary/50 bg-primary/15 text-primary"
-                            : "border-hairline bg-rf-elevated text-text-secondary hover:text-foreground"
+                            : "border-hairline bg-rf-elevated text-rf-cloud hover:border-control hover:text-foreground"
                         }`}
-                        aria-pressed={canadianOnly}
-                        data-testid="discover-canadian-toggle"
                       >
-                        <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Canada Only</span>
+                        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>More filters</span>
+                        {activeSecondaryFilterCount > 0 && (
+                          <span
+                            data-testid="discover-more-filters-count"
+                            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground"
+                          >
+                            {activeSecondaryFilterCount}
+                          </span>
+                        )}
                       </button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      sideOffset={8}
+                      className="w-[min(calc(100vw-2rem),22rem)] border-hairline bg-elevated p-4 text-rf-cloud shadow-xl"
+                    >
+                      <div className="flex flex-col gap-3.5">
+                        <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+                          <span className="text-xs font-semibold uppercase tracking-wider text-rf-cloud">
+                            More filters
+                          </span>
+                          {activeSecondaryFilterCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                commit({ minSalary: "0", source: "ALL", workplace: "ALL", canadianOnly: false, postedWithin: "all" });
+                              }}
+                              className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded px-1"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
 
-              {hasAnyActiveFilter && (
-                <button
-                  type="button"
-                  data-testid="discover-clear-filters-btn"
-                  onClick={handleClearAllFilters}
-                  className="col-span-2 sm:col-span-1 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-hairline bg-inset px-3 text-xs font-semibold text-foreground transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <X className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                  <span>Clear filters</span>
-                </button>
+                        <div className="grid grid-cols-1 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="discover-salary-select"
+                              className="text-xs font-mono uppercase tracking-wider text-rf-meta"
+                            >
+                              Minimum Salary
+                            </label>
+                            <select
+                              id="discover-salary-select"
+                              name="discoverMinSalary"
+                              value={minSalaryFilter}
+                              onChange={(e) => { commit({ minSalary: e.target.value }); }}
+                              className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
+                              data-testid="discover-salary-select"
+                            >
+                              {MIN_SALARY_OPTIONS.map((s) => (
+                                <option key={s.value} value={s.value}>
+                                  {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="discover-source-select"
+                              className="text-xs font-mono uppercase tracking-wider text-rf-meta"
+                            >
+                              Source
+                            </label>
+                            <select
+                              id="discover-source-select"
+                              name="discoverSource"
+                              value={sourceFilter}
+                              onChange={(e) => { commit({ source: e.target.value }); }}
+                              className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
+                              data-testid="discover-source-select"
+                            >
+                              {SOURCES.map((s) => (
+                                <option key={s.value} value={s.value}>
+                                  {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label
+                              htmlFor="discover-workplace-select"
+                              className="text-xs font-mono uppercase tracking-wider text-rf-meta"
+                            >
+                              Workplace
+                            </label>
+                            <select
+                              id="discover-workplace-select"
+                              name="discoverWorkplace"
+                              value={workplaceFilter}
+                              onChange={(e) => { commit({ workplace: e.target.value }); }}
+                              className={`${FILTER_CONTROL} w-full cursor-pointer text-rf-meta`}
+                              data-testid="discover-workplace-select"
+                            >
+                              {WORKPLACE_OPTIONS.map((w) => (
+                                <option key={w.value} value={w.value}>
+                                  {w.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-xs font-mono uppercase tracking-wider text-rf-meta">
+                              Posted
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {POSTED_OPTIONS.map((opt) => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => { commit({ postedWithin: opt.value }); }}
+                                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                                    postedWithin === opt.value
+                                      ? "border border-primary/50 bg-primary/15 text-primary"
+                                      : "border border-hairline bg-rf-elevated text-muted-foreground hover:text-foreground"
+                                  }`}
+                                  aria-pressed={postedWithin === opt.value}
+                                  data-testid={`posted-within-${opt.value}`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => { commit({ canadianOnly: !canadianOnly }); }}
+                            className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors ${
+                              canadianOnly
+                                ? "border-primary/50 bg-primary/15 text-primary"
+                                : "border-hairline bg-rf-elevated text-text-secondary hover:text-foreground"
+                            }`}
+                            aria-pressed={canadianOnly}
+                            data-testid="discover-canadian-toggle"
+                          >
+                            <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Canada Only</span>
+                          </button>
+                        </div>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+
+                  {hasAnyActiveFilter && (
+                    <button
+                      type="button"
+                      data-testid="discover-clear-filters-btn"
+                      onClick={handleClearAllFilters}
+                      className="col-span-2 sm:col-span-1 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-hairline bg-inset px-3 text-xs font-semibold text-foreground transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      <span>Clear filters</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1142,11 +1076,11 @@ export function DiscoverFeed() {
 
         {/* Listings Grid */}
         {isLoading ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
             {[...Array(6)].map((_, i) => (
               <div
                 key={i}
-                className="flex flex-col justify-between gap-4 rounded-xl surface-raised edge-glow p-5"
+                className="flex flex-col justify-between gap-4 border-t border-hairline py-3 md:py-6"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1176,10 +1110,21 @@ export function DiscoverFeed() {
               </div>
             ))}
           </div>
+        ) : loadFailed ? (
+          <div className="flex flex-col items-center gap-4 border-t border-hairline py-12 text-center">
+            <h3 className="text-2xl font-bold tracking-tight">Couldn’t load the job feed</h3>
+            <CommandButton variant="secondary" size="lg" onClick={() => {
+              setNotification(null);
+              void fetchIngestedJobs();
+            }}>
+              <RefreshCw aria-hidden="true" />
+              Try again
+            </CommandButton>
+          </div>
         ) : jobs.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-xl border-dashed surface-raised p-12 text-center">
+          <div className="flex flex-col items-center gap-3 border-t border-hairline py-12 text-center">
             <Building2 className="h-10 w-10 text-muted-foreground" />
-            <h3 className="text-sm font-semibold text-foreground">
+            <h3 className="text-2xl font-bold tracking-tight">
               {hasAnyActiveFilter ? "No jobs match your filters" : "No discovered jobs yet"}
             </h3>
             {activeFilterLabels.length > 0 && (
@@ -1192,7 +1137,9 @@ export function DiscoverFeed() {
               </ul>
             )}
             <p className="max-w-sm text-sm text-muted-foreground">
-              Try adjusting your city, radius, salary, or workplace filters, or click &quot;Sync Feeds Now&quot; to fetch new roles.
+              {minScoreFilter !== "0" && !hasEvidence
+                ? "Match filters need verified account skills. Clear the filter to browse unscored jobs."
+                : "Try a wider search radius or adjust your salary and workplace filters."}
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
               {hasAnyActiveFilter && (
@@ -1206,7 +1153,7 @@ export function DiscoverFeed() {
                   Clear filters
                 </button>
               )}
-              <button
+              {canSync && <button
                 type="button"
                 onClick={handleSyncPublicFeeds}
                 disabled={isSyncing}
@@ -1218,23 +1165,35 @@ export function DiscoverFeed() {
               >
                 {isSyncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                 Sync Feeds Now
-              </button>
+              </button>}
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
+            {!hasEvidence && (
+              <p className="col-span-full pb-3 text-sm text-text-secondary">
+                {clientSkills.length
+                  ? "Tag mentions count verified tags found in the posting. Personal fit requires verified account skills."
+                  : "Add verified skills to your Evidence Bank to compare them with job requirements."}
+              </p>
+            )}
+            {hasEvidence && minScoreFilter !== "0" && (
+              <p className="col-span-full pb-3 text-sm text-text-secondary">
+                Jobs qualify when either skill fit or blended match reaches {minScoreFilter}%. Unscored jobs are hidden.
+              </p>
+            )}
             {jobs.map((j) => {
               const salaryStr = formatSalary(j);
-              const trackedJobId = j.trackedJob?.id;
-              const isAlreadyTracked = Boolean(trackedJobId);
-              const matchScore = displayScore(j.blendedScore);
-              const requiredCount = j.compatibility?.totalRequiredCount ?? 0;
+              const trackedJobId = getTrackedJobId(j);
+              const matchScore = hasEvidence && j.fitStatus === "scored" ? displayScore(j.blendedScore) : null;
+              const fit = matchScore !== null ? j.compatibility : undefined;
+              const meta = jobCardMeta.get(j.id);
               const disambiguator = disambiguatorById.get(j.id);
 
               return (
                 <div
                   key={j.id}
-                  className="flex flex-col justify-between gap-4 rounded-xl surface-raised card-lift p-4"
+                  className="flex flex-col justify-between gap-4 border-t border-hairline py-3 md:py-6"
                   data-testid={`job-card-${j.id}`}
                 >
                   <div className="min-w-0 flex flex-col gap-2">
@@ -1258,67 +1217,54 @@ export function DiscoverFeed() {
                       </div>
                     </div>
 
-                    <h3 className="break-words text-base font-bold leading-snug tracking-tight text-foreground">
+                    <h3 className="break-words text-xl font-bold leading-snug tracking-tight text-foreground">
                       <button
                         type="button"
+                        id={"discover-title-" + j.id}
                         data-testid={`preview-job-title-${j.id}`}
-                        onClick={() => setPreviewJob(j)}
+                        onClick={() => void openPreview(j)}
                         className="text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                       >
                         {j.title}
                       </button>
                     </h3>
 
-                    {/* Signal Badge Pill with Popover, Funding & H1B Sub-Badges */}
-                    {(() => {
-                      const meta = jobCardMeta.get(j.id);
-                      const fundingBadge = meta?.fundingBadge ?? null;
-                      const h1bBadge = meta?.h1bBadge ?? null;
-                      const matchedClientSkills = meta?.matchedClientSkills ?? [];
-                      const clientSkillPct = meta?.clientSkillPct ?? null;
-                      return (
-                        <div className="flex flex-wrap items-center gap-2 my-0.5">
-                          {hasEvidence ? (
-                            <div className="flex items-center gap-2 [&_svg]:[filter:drop-shadow(0_0_10px_rgb(var(--accent-contrast)/0.45))]">
-                              <FitPercentageDial
-                                compositeScore={matchScore}
-                                breakdown={j.scoreBreakdown}
-                                size={28}
-                                showLabel={false}
-                              />
-                            </div>
+                    {fit ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <FitPercentageDial compositeScore={matchScore} breakdown={j.scoreBreakdown} size={28} showLabel={false} />
+                        <JobCardSignalBadge blended compositeScore={matchScore ?? undefined}
+                          fundingBadge={meta?.fundingBadge} h1bBadge={meta?.h1bBadge}
+                          companyName={j.companyName} jobId={j.id} />
+                        <span>Skill fit {formatFit(fit.overallScore)}</span>
+                        <span>Required {fit.totalRequiredCount ? formatFit(fit.requiredScore) : "N/A"}</span>
+                        <span>Preferred {fit.totalPreferredCount ? formatFit(fit.preferredScore) : "N/A"}</span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
+                        <span className="font-semibold">{j.fitStatus === "pending" ? "Checking fit…" : "Unscored"}</span>
+                        {j.fitStatus === "parse-failed" ? (
+                          <button type="button" className="text-primary underline" onClick={() => void fetchIngestedJobs()}>
+                            Retry extraction
+                          </button>
+                        ) : j.fitStatus === "missing-requirements" ? (
+                          <>
+                            <span>No skills identified</span>
+                            <button type="button" className="text-primary underline" onClick={() => void openPreview(j)}>Review posting</button>
+                          </>
+                        ) : j.fitStatus !== "pending" && (
+                          clientSkills.length ? (
+                            <span data-testid="discover-skill-match-badge">
+                              {meta?.matchedClientSkills.length ?? 0} of {clientSkills.length} tags mentioned
+                            </span>
                           ) : (
-                            <div className="flex items-center gap-2">
-                              {clientSkillPct !== null && matchedClientSkills.length > 0 && (
-                                <span
-                                  data-testid="discover-skill-match-badge"
-                                  className="rounded border border-signal/35 bg-signal/10 px-1.5 py-0.5 font-mono text-xs font-semibold text-status-success-soft"
-                                  title={`Matched skills: ${matchedClientSkills.slice(0, 5).join(", ")}`}
-                                >
-                                  {clientSkillPct}% Skill Match
-                                </span>
-                              )}
-                              <Link
-                                href="/library"
-                                className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                              >
-                                Add evidence to score
-                              </Link>
-                            </div>
-                          )}
-                          {hasEvidence ? (
-                          <JobCardSignalBadge
-                            compositeScore={matchScore ?? undefined}
-                            compatibility={j.compatibility}
-                            fundingBadge={fundingBadge}
-                            h1bBadge={h1bBadge}
-                            companyName={j.companyName}
-                            jobId={j.id}
-                          />
-                          ) : null}
-                        </div>
-                      );
-                    })()}
+                            <Link prefetch={false} href="/library" className="text-primary underline">Add evidence</Link>
+                          )
+                        )}
+                      </div>
+                    )}
+                    {!fit && clientSkills.length > 0 && !!meta?.requiredTags.length && (
+                      <TechDiffPillList items={meta.requiredTags} maxDisplay={5} />
+                    )}
 
                     <div className="mt-1 flex flex-col gap-1 font-mono text-xs text-muted-foreground">
                       <span className="flex items-center gap-1.5">
@@ -1341,27 +1287,27 @@ export function DiscoverFeed() {
                       {j.postedAt ? (
                         <span className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
                           <Calendar className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                          {new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(j.postedAt))}
+                          {postedDate.format(new Date(j.postedAt))}
                         </span>
                       ) : null}
                     </div>
 
-                    {j.compatibility && requiredCount > 0 && (
+                    {fit && fit.totalRequiredCount > 0 && (
                       <div className="mt-2 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
                           <span className="rounded bg-primary/10 border border-primary/35 px-2 py-0.5 text-primary">
-                            {j.compatibility.matchedSkills.length}/{requiredCount} Skills Matched
+                            {fit.matchedSkills.length}/{fit.totalRequiredCount} Skills Matched
                           </span>
-                          {j.compatibility.matchedEvidenceCount > 0 && (
+                          {fit.matchedEvidenceCount > 0 && (
                             <span className="rounded border border-signal/35 bg-signal/10 px-2 py-0.5 text-status-success-soft">
-                              {j.compatibility.matchedEvidenceCount} Evidence Items
+                              {fit.matchedEvidenceCount} Evidence Items
                             </span>
                           )}
                         </div>
                         {/* High-density Tech Diff Pill List */}
                         <TechDiffPillList
-                          verifiedSkillNames={j.compatibility.matchedSkills}
-                          missingSkillNames={j.compatibility.missingSkills}
+                          verifiedSkillNames={fit.matchedSkills}
+                          missingSkillNames={fit.missingSkills}
                           maxDisplay={5}
                         />
                       </div>
@@ -1373,7 +1319,7 @@ export function DiscoverFeed() {
                       <button
                         type="button"
                         data-testid={`preview-job-btn-${j.id}`}
-                        onClick={() => setPreviewJob(j)}
+                        onClick={() => void openPreview(j)}
                         className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 font-medium text-text-secondary transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                       >
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1394,19 +1340,19 @@ export function DiscoverFeed() {
                       )}
                     </div>
 
-                    {isAlreadyTracked && trackedJobId ? (
-                      <Link
+                    {trackedJobId ? (
+                      <Link prefetch={false}
                         href={`/tailor?jobId=${encodeURIComponent(trackedJobId)}`}
                         className="flex min-h-11 sm:min-h-0 items-center gap-1.5 rounded-md border border-signal/40 bg-signal/10 px-2.5 py-1 text-xs font-medium text-status-success-soft transition hover:bg-signal/20"
                         data-testid={`in-tracker-btn-${j.id}`}
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        In Tracker
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Open in Tailor
                       </Link>
                     ) : (
                       <button
                         type="button"
-                        disabled={promotingId === j.id}
+                        disabled={viewer === null || promotingId === j.id}
                         onClick={() => handlePromoteJob(j)}
                         className="flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-xs font-bold text-primary-foreground btn-glow active:scale-[0.98] hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50"
                         data-testid={`promote-btn-${j.id}`}
@@ -1427,12 +1373,12 @@ export function DiscoverFeed() {
         )}
 
         {/* Pagination */}
-        {!isLoading && totalJobs > 0 && (
+        {!isLoading && !loadFailed && totalJobs > 0 && (
           <div className="flex items-center justify-between gap-2 border-t border-hairline py-4">
             <button
               type="button"
               disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => commit({ page: page - 1 })}
               className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md border border-hairline bg-inset px-3 py-2 sm:py-1.5 text-xs text-rf-cloud transition hover:bg-elevated hover:text-foreground disabled:opacity-40"
               data-testid="discover-page-prev"
             >
@@ -1440,12 +1386,12 @@ export function DiscoverFeed() {
               Prev
             </button>
             <span className="text-center text-xs tabular-nums text-on-surface-variant" data-testid="discover-page-indicator">
-              Page {page} of {totalPages} ({totalJobs} total roles)
+              Page {page} of {totalPages} ({totalJobs} {candidatesCapped ? "in this selection" : "total roles"})
             </span>
             <button
               type="button"
               disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => commit({ page: page + 1 })}
               className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md border border-hairline bg-inset px-3 py-2 sm:py-1.5 text-xs text-rf-cloud transition hover:bg-elevated hover:text-foreground disabled:opacity-40"
               data-testid="discover-page-next"
             >
@@ -1459,41 +1405,62 @@ export function DiscoverFeed() {
       <Dialog
         open={Boolean(previewJob)}
         onOpenChange={(open) => {
-          if (!open) setPreviewJob(null);
+          if (!open) closePreview();
         }}
       >
-        <DialogContent
-          data-testid="discover-job-preview-dialog"
-          className="max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden p-5 sm:p-6"
-        >
+        <DiscoverPreviewPane returnTarget={() => previewTarget.current}>
           {previewJob ? (
             <>
-              <DialogHeader className="pr-8 text-left space-y-1.5 border-b border-hairline pb-4">
-                <DialogTitle className="text-xl font-bold text-foreground leading-snug">
-                  {previewJob.title}
-                </DialogTitle>
-                <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-secondary">
-                  <span className="font-semibold text-foreground">{previewJob.companyName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{previewJob.location || "Remote / Canada"}</span>
-                  {formatSalary(previewJob) ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-xs text-primary">{formatSalary(previewJob)}</span>
-                    </>
-                  ) : null}
-                </DialogDescription>
-              </DialogHeader>
-
-              <div
-                data-testid="discover-job-preview-body"
-                className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-hairline bg-inset p-4 text-sm leading-relaxed text-on-surface-variant whitespace-pre-wrap break-words"
-              >
-                {convertHtmlToCleanMarkdown(previewJob.description || previewJob.descriptionHtml || "") ||
-                  "No full description available in public feed."}
+              <div className="flex shrink-0 items-center gap-1 pr-9">
+                <button type="button" aria-label="Previous job" disabled={previewIndex === 0}
+                  className="grid size-11 place-items-center rounded-md hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                  onClick={() => void openPreview(jobs[previewIndex - 1])}>
+                  <ChevronLeft className="size-5" aria-hidden />
+                </button>
+                <span className="text-xs font-medium tabular-nums text-text-secondary" role="status">
+                  {previewIndex + 1} of {jobs.length}
+                </span>
+                <button type="button" aria-label="Next job" disabled={previewIndex === jobs.length - 1}
+                  className="grid size-11 place-items-center rounded-md hover:bg-elevated focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                  onClick={() => void openPreview(jobs[previewIndex + 1])}>
+                  <ChevronRight className="size-5" aria-hidden />
+                </button>
               </div>
+              <div key={previewJob.id} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" tabIndex={0}>
+                <DialogHeader className="text-left space-y-1.5 border-b border-hairline pb-4" aria-live="polite">
+                  <DialogTitle className="text-xl font-bold text-foreground leading-snug">
+                    {previewJob.title}
+                  </DialogTitle>
+                  <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-secondary">
+                    <span className="font-semibold text-foreground">{previewJob.companyName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{previewJob.location || "Remote / Canada"}</span>
+                    {formatSalary(previewJob) ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-xs text-primary">{formatSalary(previewJob)}</span>
+                      </>
+                    ) : null}
+                  </DialogDescription>
+                </DialogHeader>
 
-              <DialogFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 sm:justify-between">
+                <div
+                  data-testid="discover-job-preview-body"
+                  className="py-4 text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words"
+                >
+                  {previewJob.description !== undefined || previewJob.descriptionHtml ? (
+                    convertHtmlToCleanMarkdown(previewJob.description || previewJob.descriptionHtml || "") ||
+                    "No full description available in public feed."
+                  ) : previewErrorId === previewJob.id ? (
+                    <div role="alert">
+                      Could not load this description.{" "}
+                      <button type="button" className="text-primary underline" onClick={() => void openPreview(previewJob)}>Try again</button>
+                    </div>
+                  ) : <span role="status">Loading job description…</span>}
+                </div>
+
+              </div>
+              <DialogFooter className="flex shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 sm:justify-between">
                 {isSafeHref(previewJob.applyUrl) ? (
                   <a
                     href={previewJob.applyUrl}
@@ -1507,10 +1474,10 @@ export function DiscoverFeed() {
                 ) : (
                   <span />
                 )}
-                {previewJob.trackedJob?.id ? (
-                  <Link
-                    href={`/tailor?jobId=${encodeURIComponent(previewJob.trackedJob.id)}`}
-                    onClick={() => setPreviewJob(null)}
+                {previewTrackedJobId ? (
+                  <Link prefetch={false}
+                    href={`/tailor?jobId=${encodeURIComponent(previewTrackedJobId)}`}
+                    onClick={closePreview}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-signal/40 bg-signal/10 px-3.5 py-1.5 text-xs font-semibold text-status-success-soft hover:bg-signal/20"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1519,17 +1486,8 @@ export function DiscoverFeed() {
                 ) : (
                   <button
                     type="button"
-                    disabled={promotingId === previewJob.id}
-                    onClick={() => {
-                      const target = previewJob;
-                      void handlePromoteJob(target).then(() => {
-                        setPreviewJob((curr) =>
-                          curr && curr.id === target.id
-                            ? jobs.find((item) => item.id === target.id) ?? curr
-                            : curr
-                        );
-                      });
-                    }}
+                    disabled={viewer === null || promotingId === previewJob.id}
+                    onClick={() => handlePromoteJob(previewJob)}
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   >
                     {promotingId === previewJob.id ? (
@@ -1543,7 +1501,7 @@ export function DiscoverFeed() {
               </DialogFooter>
             </>
           ) : null}
-        </DialogContent>
+        </DiscoverPreviewPane>
       </Dialog>
     </AppShell>
   );

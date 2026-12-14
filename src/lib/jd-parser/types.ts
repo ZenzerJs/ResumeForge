@@ -1,9 +1,21 @@
 import { z } from "zod";
 
+const RequirementTermSchema = z.object({
+  term: z.string().trim().min(1),
+  classification: z.enum(["required", "preferred", "excluded", "inferred"]),
+  source: z.enum(["posting", "manual"]),
+  phrase: z.string().optional(),
+  start: z.number().int().nonnegative().optional(),
+  end: z.number().int().nonnegative().optional(),
+});
+
+export type RequirementTerm = z.infer<typeof RequirementTermSchema>;
+
 export const JobRequirementsSchema = z.object({
   requiredSkills: z.array(z.string()).default([]),
   preferredSkills: z.array(z.string()).default([]),
   domainTerms: z.array(z.string()).default([]),
+  terms: z.array(RequirementTermSchema).optional(),
   roleTitle: z.string().optional(),
   company: z.string().optional(),
   location: z.string().optional(),
@@ -14,6 +26,7 @@ export type JobRequirements = z.infer<typeof JobRequirementsSchema>;
 export const ParsedIngestedRequirementsSchema = z.object({
   requirements: JobRequirementsSchema,
   geoRemote: z.boolean(),
+  parseFailed: z.boolean().optional(),
 });
 
 export type ParsedIngestedRequirements = z.infer<typeof ParsedIngestedRequirementsSchema>;

@@ -98,7 +98,7 @@ async function previewAndExport(page: Page, source: string | null, name: string,
 
     localStorage.clear();
 
-    if (typst) localStorage.setItem("resumeforge_typst_source", typst);
+    if (typst) localStorage.setItem("resumeforge_guest_source_v2", typst);
 
   }, source);
 
@@ -549,7 +549,7 @@ test.describe("Real Typst resume rendering", () => {
 
     await page.route("**/api/demo-config", (route) => route.fulfill({ json: { demoMode: false } }));
 
-    await page.addInitScript((value) => { localStorage.clear(); localStorage.setItem("resumeforge_typst_source", value); }, source);
+    await page.addInitScript((value) => { localStorage.clear(); localStorage.setItem("resumeforge_guest_source_v2", value); }, source);
 
     await page.goto("/editor");
 
@@ -851,7 +851,7 @@ test.describe("Real Typst resume rendering", () => {
 
     await page.route("**/api/demo-config", (route) => route.fulfill({ json: { demoMode: false } }));
 
-    await page.addInitScript((value) => { localStorage.clear(); localStorage.setItem("resumeforge_typst_source", value); }, source);
+    await page.addInitScript((value) => { localStorage.clear(); localStorage.setItem("resumeforge_guest_source_v2", value); }, source);
 
     await page.goto("/editor");
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useEffect, useState } from "react";
 import { X, Plus, Loader2, Database } from "lucide-react";
 import { fetchDemoConfig } from "@/components/auth/session-user";
@@ -67,12 +69,12 @@ export function buildQuickAddEvidencePayload(input: {
 function appendGuestEvidenceItem(item: Record<string, unknown>): void {
   if (typeof window === "undefined") return;
   try {
-    const stored = localStorage.getItem("resumeforge_guest_evidence");
+    const stored = workspaceStorage.getItem("resumeforge_guest_evidence");
     const parsed = stored ? JSON.parse(stored) : [];
     const existing = Array.isArray(parsed) ? parsed : [];
-    localStorage.setItem("resumeforge_guest_evidence", JSON.stringify([item, ...existing]));
+    workspaceStorage.setItem("resumeforge_guest_evidence", JSON.stringify([item, ...existing]));
   } catch {
-    localStorage.setItem("resumeforge_guest_evidence", JSON.stringify([item]));
+    workspaceStorage.setItem("resumeforge_guest_evidence", JSON.stringify([item]));
   }
 }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React from "react";
 import type { PatchProposal } from "@/lib/ai/patch-schema";
 import { buildPreviewCandidate } from "./preview-candidate";
@@ -271,14 +273,14 @@ export async function resolveSuggestionPreview(params: {
 
 export function formatExcludedSuggestionsMessage(count: number): string {
   return count === 1
-    ? "1 conflicting or invalid suggestion is excluded from the candidate. Review the list below."
-    : `${count} conflicting or invalid suggestions are excluded from the candidate. Review the list below.`;
+    ? "1 conflicting or invalid suggestion is excluded from the candidate. See the review list."
+    : `${count} conflicting or invalid suggestions are excluded from the candidate. See the review list.`;
 }
 
 export function formatUnlocatedSuggestionsMessage(count: number): string {
   return count === 1
-    ? "1 suggestion has no verified location in this view; use the review list below."
-    : `${count} suggestions have no verified location in this view; use the review list below.`;
+    ? "1 suggestion has no verified location in this view. See the review list."
+    : `${count} suggestions have no verified location in this view. See the review list.`;
 }
 
 interface Props {
@@ -291,9 +293,7 @@ interface Props {
   decisions: Record<string, Decision>;
   selected: string | null;
   onSelect: (id: string) => void;
-  onDecision: (id: string, decision: Decision) => void;
   renderReview?: RenderReviewFn;
-  evidenceTitles?: Record<string, string>;
 }
 
 export function SuggestionPreview({
@@ -306,9 +306,7 @@ export function SuggestionPreview({
   decisions,
   selected,
   onSelect,
-  onDecision,
   renderReview,
-  evidenceTitles,
 }: Props) {
   const [localCurrent, setLocalCurrent] = React.useState<
     string | null | undefined
@@ -316,7 +314,7 @@ export function SuggestionPreview({
   React.useEffect(() => {
     if (!localStorageSourceKey) return;
     const check = () =>
-      setLocalCurrent(localStorage.getItem(localStorageSourceKey));
+      setLocalCurrent(workspaceStorage.getItem(localStorageSourceKey));
     check();
     window.addEventListener("storage", check);
     window.addEventListener("focus", check);
@@ -383,11 +381,6 @@ export function SuggestionPreview({
           anchors: anchorTargets,
         })
       : null;
-  const detailRef = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    if (selected) detailRef.current?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
-
   React.useEffect(() => {
     if (!key || !displayed) return;
     const snapshot = JSON.parse(key) as {
@@ -432,7 +425,6 @@ export function SuggestionPreview({
       </div>
     );
   const active = key && result?.key === key ? result : null;
-  const selectedPatch = patches.find((patch) => patch.id === selected);
   const excludedIds = new Set(candidate.excluded);
   const excludedCount = candidate.excluded.length + (externalExcludedCount ?? 0);
   const unlocatedCount = active
@@ -510,6 +502,7 @@ export function SuggestionPreview({
                         <button
                           type="button"
                           aria-label={`Review suggestion ${patchIndex + 1}, ${decisions[patch.id] || "pending"}`}
+                          aria-current={selected === patch.id ? "true" : undefined}
                           onClick={() => onSelect(patch.id)}
                           className={`absolute z-10 flex h-7 min-w-7 -translate-y-1/2 items-center justify-center rounded-full border px-1 text-xs font-bold shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-status-warning ${decisions[patch.id] === "accepted" ? "paper-marker-accepted" : decisions[patch.id] === "rejected" ? "border-status-danger bg-status-danger text-primary-foreground" : "border-status-warning bg-status-warning text-primary-foreground"}`}
                           style={{
@@ -533,56 +526,6 @@ export function SuggestionPreview({
             ? "Locating suggestions on preview…"
             : formatUnlocatedSuggestionsMessage(unlocatedCount)}
         </p>
-      )}
-      {selectedPatch && (
-        <div
-          ref={detailRef}
-          className="space-y-2 rounded-lg border border-status-warning/40 bg-inset p-3 text-sm text-foreground transition-opacity duration-150 motion-reduce:transition-none"
-          aria-live="polite"
-        >
-          <p className="text-xs font-semibold text-status-warning">
-            Suggestion {patches.indexOf(selectedPatch) + 1} ·{" "}
-            {decisions[selectedPatch.id] || "pending"}
-          </p>
-          <p className="break-words leading-relaxed">
-            <strong>Before:</strong> {selectedPatch.before || "(empty)"}
-          </p>
-          <p className="break-words leading-relaxed">
-            <strong>After:</strong> {selectedPatch.after || "(empty)"}
-          </p>
-          <p className="break-words text-sm leading-relaxed text-text-secondary">
-            <strong>Reason:</strong> {selectedPatch.rationale}
-          </p>
-          <p className="break-words text-sm text-text-secondary">
-            <strong>Evidence:</strong>{" "}
-            {selectedPatch.evidenceIds
-              .map((eid) => evidenceTitles?.[eid] || eid)
-              .join(", ")}
-            {evidenceTitles && selectedPatch.evidenceIds.some((eid) => evidenceTitles[eid]) ? (
-              <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">
-                IDs: {selectedPatch.evidenceIds.join(", ")}
-              </span>
-            ) : null}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => onDecision(selectedPatch.id, "accepted")}
-              aria-pressed={decisions[selectedPatch.id] === "accepted"}
-              className="rounded px-3 py-2 text-xs font-semibold paper-action-accepted transition-colors motion-reduce:transition-none"
-            >
-              Accept
-            </button>
-            <button
-              type="button"
-              onClick={() => onDecision(selectedPatch.id, "rejected")}
-              aria-pressed={decisions[selectedPatch.id] === "rejected"}
-              className="rounded border border-status-danger/30 bg-status-danger/10 px-3 py-2 text-xs font-semibold text-status-danger transition-colors motion-reduce:transition-none"
-            >
-              Reject
-            </button>
-          </div>
-        </div>
       )}
     </section>
   );

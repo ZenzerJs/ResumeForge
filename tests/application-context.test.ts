@@ -245,6 +245,7 @@ describe("application-context continuity helpers", () => {
       from: "tailor",
       href: "/tailor?jobId=job-99&tab=3-pane&variantId=var-99&mode=visual",
       jobId: "job-99",
+      sampleKind: null,
       tab: "3-pane",
       roleTitle: "Backend Engineer",
       company: "Nova Labs",
@@ -283,6 +284,48 @@ describe("application-context continuity helpers", () => {
       label: "Back to Tailor",
     });
     expect(buildTailorHref({ jobId: "job-1", tab: "bogus" })).toBe("/tailor?jobId=job-1&tab=job-info");
+  });
+
+  it("returns to the chosen sample or new draft even when another job is active", () => {
+    const storage = createMemoryStorage();
+    const scope = { demoMode: true };
+    writeActiveApplicationContext({ jobId: "stored-job", tab: "overview" }, scope, storage);
+
+    for (const sample of ["default", "backend", "frontend", "demo"] as const) {
+      const settings = buildSettingsHref({
+        from: "tailor",
+        sample,
+        tab: "3-pane",
+        variantId: "sample-variant",
+        resumeId: "sample-resume",
+        mode: "code",
+      });
+      const returnContext = parseTailorReturnContext(new URL(settings, "https://example.test").searchParams, { scope, storage });
+      expect(returnContext).toMatchObject({ jobId: null, sampleKind: sample });
+      const returnParams = new URL(returnContext!.href, "https://example.test").searchParams;
+
+      expect(resolveTailorEntryContext(returnParams, scope, { storage })).toMatchObject({
+        source: "explicit-sample",
+        jobId: null,
+        sampleKind: sample,
+        tab: "3-pane",
+        variantId: "sample-variant",
+        resumeId: "sample-resume",
+        mode: "code",
+      });
+    }
+
+    const draft = buildSettingsHref({ from: "tailor", newJob: true, tab: "job-info" });
+    expect(parseTailorReturnContext(new URL(draft, "https://example.test").searchParams)).toMatchObject({
+      href: "/tailor?new=1&tab=job-info",
+    });
+    expect(parseTailorReturnContext("from=tailor&new=draft&tab=job-info")?.href).toBe("/tailor?new=draft&tab=job-info");
+    expect(resolveTailorEntryContext("new=draft", scope, { storage }).source).toBe("explicit-new");
+    expect(parseTailorReturnContext("from=tailor&jobId=job-1&sample=backend&new=1&tab=overview")).toMatchObject({
+      href: "/tailor?jobId=job-1&tab=overview",
+      sampleKind: null,
+    });
+    expect(parseTailorReturnContext("from=tailor&sample=../bad")).toBeNull();
   });
 
   it("scopes pending review choices by account and jobId", () => {

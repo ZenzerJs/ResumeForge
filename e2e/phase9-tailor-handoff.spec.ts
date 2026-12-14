@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
 
+import { mockReviewWorkspace } from "./fixtures/review-workspace";
+
+test.beforeEach(async ({ page }) => mockReviewWorkspace(page));
+
 test.describe("Task 9.6 — Tailor AI Feedback -> Editor Handoff E2E Tests", () => {
   test("1. Real UI journey: Click Use as Prompt in Tailor -> Navigates to /editor with seeded feedback banner", async ({ page }) => {
     // Mock the AI qualitative review API route
@@ -19,14 +23,6 @@ test.describe("Task 9.6 — Tailor AI Feedback -> Editor Handoff E2E Tests", () 
           },
         }),
       });
-    });
-
-    // Configure mock AI settings before page load so BYOK vault migration picks it up cleanly
-    await page.addInitScript(() => {
-      localStorage.setItem(
-        "resumeforge_ai_settings",
-        JSON.stringify({ provider: "openai", apiKey: "sk-test-mock-key" })
-      );
     });
 
     // Navigate to /tailor
@@ -59,6 +55,7 @@ test.describe("Task 9.6 — Tailor AI Feedback -> Editor Handoff E2E Tests", () 
     const getFeedbackBtn = page.locator('[data-testid="get-ai-feedback-btn"]');
     await expect(getFeedbackBtn).toBeVisible({ timeout: 10000 });
     await getFeedbackBtn.click();
+    await page.getByRole("dialog", { name: "Review AI request" }).getByRole("button", { name: "Send to AI" }).click();
 
     // Verify Qualitative Review Panel & Use as prompt button appear
     const useAsPromptBtn = page.locator('[data-testid="use-as-prompt-btn"]');

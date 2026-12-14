@@ -1,3 +1,4 @@
+import { workspaceSession } from "@/lib/workspace-storage";
 /**
  * Shared application-continuity helpers for Tailor, Editor, Library, Settings,
  * Tracker, and global navigation.
@@ -127,6 +128,7 @@ export interface TailorReturnContext {
   from: ApplicationReturnOrigin;
   href: string;
   jobId: string | null;
+  sampleKind: SampleJobKind | null;
   tab: TailorWorkspaceTab;
   roleTitle: string | null;
   company: string | null;
@@ -144,7 +146,7 @@ export interface ApplicationHrefParams {
   mode?: string | null;
   from?: ApplicationReturnOrigin | null;
   sample?: boolean | SampleJobKind | null;
-  newJob?: boolean;
+  newJob?: boolean | "draft";
   skill?: string | null;
 }
 
@@ -191,7 +193,7 @@ export interface SaveBeforeNavigationController {
 function getDefaultSessionStorage(): StorageLike | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.sessionStorage;
+    return workspaceSession;
   } catch {
     return null;
   }
@@ -252,7 +254,7 @@ function isTruthyQueryFlag(value: string | null | undefined): boolean {
   return value === "1" || value === "true" || value === "yes";
 }
 
-function parseSampleQueryFlag(value: string | null | undefined): SampleJobKind | null {
+export function normalizeSampleJobParam(value: string | null | undefined): SampleJobKind | null {
   if (!value) return null;
   if (value === "1" || value === "true") return "default";
   if (value === "backend" || value === "frontend" || value === "demo") return value;
@@ -584,9 +586,10 @@ export function resolveTailorEntryContext(
   const explicitNew =
     Boolean(options?.explicitNewJob) ||
     isTruthyQueryFlag(params.get("new")) ||
+    params.get("new") === "draft" ||
     params.get("action") === "new";
 
-  const paramSampleKind = parseSampleQueryFlag(params.get("sample"));
+  const paramSampleKind = normalizeSampleJobParam(params.get("sample"));
   const optionSampleKind: SampleJobKind | null =
     options?.explicitSample === true
       ? "default"
@@ -694,13 +697,16 @@ export function buildSafeInternalRouteHref(
   if (!isKnownAppRoute(route)) return null;
 
   const query = new URLSearchParams();
+  const sampleKind = params.sample === true || params.sample === "default"
+    ? "default"
+    : typeof params.sample === "string" ? normalizeSampleJobParam(params.sample) : null;
 
   if (params.newJob) {
-    query.set("new", "1");
-  } else if (params.sample) {
-    query.set("sample", typeof params.sample === "string" ? params.sample : "1");
+    query.set("new", params.newJob === "draft" ? "draft" : "1");
   } else if (isValidContextId(params.jobId)) {
     query.set("jobId", params.jobId);
+  } else if (sampleKind) {
+    query.set("sample", sampleKind === "default" ? "1" : sampleKind);
   }
 
   if (params.from === "tailor" && route !== "/tailor") {
@@ -762,6 +768,8 @@ export function buildEditorHref(params: {
   mode?: string | null;
   jobId?: string | null;
   tab?: string | null;
+  sample?: SampleJobKind | null;
+  newJob?: ApplicationHrefParams["newJob"];
   from?: ApplicationReturnOrigin | null;
 } = {}): string {
   return buildSafeInternalRouteHref("/editor", params) ?? "/editor";
@@ -775,12 +783,16 @@ export function buildSettingsHref(params: {
   variantId?: string | null;
   resumeId?: string | null;
   mode?: string | null;
+  sample?: SampleJobKind | null;
+  newJob?: ApplicationHrefParams["newJob"];
 } = {}): string {
   return buildSafeInternalRouteHref("/settings", params) ?? "/settings";
 }
 
 /** Builds a validated `/library` href preserving Tailor return context, editor context, and optional skill filter. */
 export function buildLibraryHref(params: {
+  sample?: SampleJobKind | null;
+  newJob?: ApplicationHrefParams["newJob"];
   from?: ApplicationReturnOrigin | null;
   jobId?: string | null;
   tab?: string | null;
@@ -832,7 +844,7 @@ export function resolveGlobalTailorHref(
 
 /**
  * Parses and validates a contextual "Back to Tailor" return action from query parameters.
- * Returns `null` unless `from=tailor` AND a valid application context (`jobId` or recognized `tab`) exists.
+ * A saved job wins over sample and new-draft context.
  */
 export function parseTailorReturnContext(
   searchParams: SearchParamsInput,
@@ -856,6 +868,9 @@ export function parseTailorReturnContext(
     return null;
   }
   const jobId = hasRawJobId ? rawJobId : null;
+  const rawNewJob = params.get("new");
+  const newJob = !jobId && (rawNewJob === "draft" ? "draft" : isTruthyQueryFlag(rawNewJob));
+  const sampleKind = !jobId && !newJob ? normalizeSampleJobParam(params.get("sample")) : null;
 
   if (options?.requireJobId && !jobId) {
     return null;
@@ -863,7 +878,7 @@ export function parseTailorReturnContext(
 
   const rawTab = params.get("tab");
   const recognizedTab = isRecognizedTailorTab(rawTab) ? rawTab : null;
-  if (!jobId && !recognizedTab) {
+  if (!jobId && !sampleKind && !newJob && !recognizedTab) {
     return null;
   }
 
@@ -903,6 +918,8 @@ export function parseTailorReturnContext(
 
   const href = buildTailorHref({
     jobId,
+    sample: sampleKind,
+    newJob,
     tab,
     variantId,
     resumeId,
@@ -915,6 +932,7 @@ export function parseTailorReturnContext(
     from: "tailor",
     href,
     jobId,
+    sampleKind,
     tab,
     roleTitle,
     company,

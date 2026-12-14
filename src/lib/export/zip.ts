@@ -1,3 +1,4 @@
+import { exportFilenames, exportStem } from "@/lib/export/filename";
 import { ResumeFacts, TailoringValidationContext } from "@/lib/facts/types";
 import { resolveValidationFacts } from "@/lib/facts/extract";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
@@ -8,6 +9,8 @@ import { formatPlaintextLink, managedResumeExport } from "@/lib/export/resume-te
 export const ZIP_MANIFEST_SCHEMA_VERSION = 1;
 
 export interface ApplicationPackageZipOptions {
+  exportName?: string;
+  versionLabel?: string;
   typstSource: string;
   compiledPdf?: Uint8Array;
   layoutMeasurement?: LayoutMeasurement | null;
@@ -16,6 +19,9 @@ export interface ApplicationPackageZipOptions {
   masterFacts?: ResumeFacts | TailoringValidationContext | null;
   allowUnfrozenMasterSelfExport?: boolean;
   coverLetter?: string | null;
+  postingText?: string | null;
+  /** Only references explicitly selected for this revision, never the full evidence registry. */
+  citationReferences?: readonly string[];
   job?: {
     company?: string | null;
     roleTitle?: string | null;
@@ -32,24 +38,10 @@ export interface ApplicationPackageZipOptions {
   atsScore?: AtsEvaluationResult | null;
 }
 
-export interface ZipExportSnapshot {
-  typstSource: string;
+export interface ZipExportSnapshot extends Pick<ApplicationPackageZipOptions,
+  "exportName" | "versionLabel" | "typstSource" | "coverLetter" | "postingText" | "citationReferences" | "job" | "atsScore"
+> {
   masterFacts?: ResumeFacts | null;
-  coverLetter?: string | null;
-  job?: {
-    company?: string | null;
-    roleTitle?: string | null;
-    requirements?: {
-      requiredSkills?: string[];
-      preferredSkills?: string[];
-      domainTerms?: string[];
-      [key: string]: any;
-    } | null;
-    location?: string | null;
-    salarySnippet?: string | null;
-    [key: string]: any;
-  } | null;
-  atsScore?: AtsEvaluationResult | null;
   timestamp: string;
 }
 
@@ -63,6 +55,10 @@ export interface ManifestArtifact {
 export interface ZipManifest {
   schemaVersion: 1;
   exportedAt: string;
+  status: "prepared";
+  sourceRevisionSha256: string;
+  versionLabel?: string;
+  citationReferenceSha256?: string[];
   generator: "ResumeForge Multi-Format Exporter v1.0";
   guardrailStatus: "passed";
   integrityNote: "The manifest provides tamper-evident verification for accidental corruption or independently recorded expected hashes.";
@@ -81,6 +77,7 @@ export const ALLOWED_ZIP_ENTRIES = new Set([
   "resume.docx",
   "resume.txt",
   "resume.typ",
+  "job.posting.txt",
   "cover_letter.md",
   "cover_letter.txt",
   "application_summary.txt",
@@ -93,57 +90,31 @@ export const ENTRY_MEDIA_TYPES: Record<string, string> = {
   "resume.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "resume.txt": "text/plain;charset=utf-8",
   "resume.typ": "text/plain;charset=utf-8",
+  "job.posting.txt": "text/plain;charset=utf-8",
   "cover_letter.md": "text/markdown;charset=utf-8",
   "cover_letter.txt": "text/plain;charset=utf-8",
   "application_summary.txt": "text/plain;charset=utf-8",
   "manifest.json": "application/json;charset=utf-8",
 };
 
-/** Windows reserved device filenames */
-const RESERVED_DEVICE_NAMES = new Set([
-  "CON", "PRN", "AUX", "NUL",
-  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-]);
-
-/**
- * Sanitizes company and role title into an OS-safe zip archive filename.
- */
 export function sanitizeZipFilename(company?: string | null, roleTitle?: string | null): string {
-  const rawCompany = (company || "").trim();
-  const rawRole = (roleTitle || "").trim();
+  const name = [company?.trim(), roleTitle?.trim()].filter(Boolean).join("_") || "ResumeForge";
+  return exportFilenames(exportStem(name, "", 50)).zip;
+}
 
-  let combined = rawCompany;
-  if (rawRole) {
-    combined = combined ? `${combined}_${rawRole}` : rawRole;
-  }
-  if (!combined) {
-    combined = "ResumeForge";
-  }
-
-  // Replace separators and illegal characters
-  let clean = combined.replace(/[\s/\\:]+/g, "_").replace(/[^a-zA-Z0-9_-]/g, "");
-  clean = clean.replace(/_+/g, "_").replace(/^_+|_+$/g, "");
-
-  if (!clean || RESERVED_DEVICE_NAMES.has(clean.toUpperCase())) {
-    clean = `App_${clean || "Resume"}`;
-  }
-
-  // Check if first segment starts with a reserved device name
-  const firstToken = clean.split("_")[0].toUpperCase();
-  if (RESERVED_DEVICE_NAMES.has(firstToken)) {
-    clean = `App_${clean}`;
-  }
-
-  // Cap base name at 50 characters
-  clean = clean.slice(0, 50).replace(/_+$/, "");
-
-  return `${clean}_Application_Package.zip`;
+function packageNames(options: ApplicationPackageZipOptions) {
+  const files = exportFilenames(options.exportName ?? "resume", options.versionLabel);
+  return new Map([
+    ["resume.pdf", files.pdf],
+    ["resume.docx", files.docx],
+    ["resume.txt", files.txt],
+    ["resume.typ", files.typst],
+  ]);
 }
 
 /**
  * Computes deterministic SHA-256 checksum hex string for Uint8Array or string data.
- * Supports Web Crypto, Node crypto, and pure JS non-secure context fallback.
+ * Require a genuine digest before labelling any artifact as hashed.
  */
 export async function computeSha256(data: Uint8Array | string): Promise<string> {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
@@ -155,7 +126,7 @@ export async function computeSha256(data: Uint8Array | string): Promise<string> 
       const hashArray = Array.from(new Uint8Array(hashBuffer));
       return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
     } catch {
-      // Fall through to Node/pure JS fallback
+      // Try Node crypto when available.
     }
   }
 
@@ -163,19 +134,7 @@ export async function computeSha256(data: Uint8Array | string): Promise<string> 
     const nodeCrypto = await import("crypto");
     return nodeCrypto.createHash("sha256").update(bytes).digest("hex");
   } catch {
-    // Deterministic 64-char hex hash fallback for non-secure / legacy environments
-    let hash1 = 0xdeadbeef;
-    let hash2 = 0x41c6ce57;
-    for (let i = 0; i < bytes.length; i++) {
-      const ch = bytes[i];
-      hash1 = Math.imul(hash1 ^ ch, 2654435761);
-      hash2 = Math.imul(hash2 ^ ch, 1597334677);
-    }
-    hash1 = Math.imul(hash1 ^ (hash1 >>> 16), 2246822507) ^ Math.imul(hash2 ^ (hash2 >>> 13), 3266489909);
-    hash2 = Math.imul(hash2 ^ (hash2 >>> 16), 2246822507) ^ Math.imul(hash1 ^ (hash1 >>> 13), 3266489909);
-    const hex1 = (4294967296 + (hash1 >>> 0)).toString(16).substring(1);
-    const hex2 = (4294967296 + (hash2 >>> 0)).toString(16).substring(1);
-    return (hex1 + hex2).repeat(4).slice(0, 64);
+    throw new Error("SHA-256 is unavailable. Retry in a secure browser context.");
   }
 }
 
@@ -661,13 +620,13 @@ export function cleanTypstToText(source: string): string {
 /**
  * Generates an application summary document auditing the package, job metadata, and ATS score.
  */
-export function generateApplicationSummary(options: ApplicationPackageZipOptions): string {
+export function generateApplicationSummary(options: ApplicationPackageZipOptions, timestamp = new Date().toISOString()): string {
   const { job, atsScore, coverLetter } = options;
   const lines: string[] = [
     "================================================================================",
     "APPLICATION PACKAGE SUMMARY",
     "================================================================================",
-    `Generated: ${new Date().toISOString()}`,
+    `Generated: ${timestamp}`,
     "",
     "TARGET ROLE & COMPANY:",
     `Company: ${job?.company || "N/A"}`,
@@ -715,10 +674,14 @@ export function generateApplicationSummary(options: ApplicationPackageZipOptions
 
   lines.push("");
   lines.push("INCLUDED ASSETS:");
-  lines.push("- resume.pdf (Compiled PDF document)");
-  lines.push("- resume.docx (ATS single-column Word document)");
-  lines.push("- resume.txt (Clean plain text resume)");
-  lines.push("- resume.typ (Typst markup source)");
+  const names = packageNames(options);
+  lines.push(`- ${names.get("resume.pdf")} (Compiled PDF document)`);
+  lines.push(`- ${names.get("resume.docx")} (ATS single-column Word document)`);
+  lines.push(`- ${names.get("resume.txt")} (Clean plain text resume)`);
+  lines.push(`- ${names.get("resume.typ")} (Typst markup source)`);
+  if (options.postingText?.trim()) {
+    lines.push("- job.posting.txt (Selected job posting)");
+  }
   if (coverLetter && coverLetter.trim()) {
     lines.push("- cover_letter.md (Tailored markdown cover letter)");
     lines.push("- cover_letter.txt (Plain text cover letter)");
@@ -741,12 +704,17 @@ export async function generateApplicationPackageZip(
   const resolvedFacts = options.masterFacts
     ? resolveValidationFacts(options.masterFacts)
     : undefined;
+  const names = packageNames(options);
   const snapshot: ZipExportSnapshot = Object.freeze({
+    exportName: options.exportName,
+    versionLabel: options.versionLabel?.trim() || undefined,
     typstSource: options.typstSource,
-    masterFacts: resolvedFacts ? Object.freeze({ ...resolvedFacts }) : undefined,
+    masterFacts: resolvedFacts ? structuredClone(resolvedFacts) : undefined,
     coverLetter: options.coverLetter,
-    job: options.job ? Object.freeze({ ...options.job }) : null,
-    atsScore: options.atsScore ? Object.freeze({ ...options.atsScore }) : null,
+    postingText: options.postingText,
+    citationReferences: [...new Set(options.citationReferences?.map(ref => ref.trim()).filter(Boolean))],
+    job: options.job ? structuredClone(options.job) : null,
+    atsScore: options.atsScore ? structuredClone(options.atsScore) : null,
     timestamp: new Date().toISOString(),
   });
 
@@ -761,18 +729,8 @@ export async function generateApplicationPackageZip(
   // 3. Generate PDF and DOCX concurrently
   const getPdfBytes = async (): Promise<Uint8Array> => {
     if (options.compiledPdf) return new Uint8Array(options.compiledPdf);
-    if (typeof window === "undefined" && snapshot.typstSource.includes("// ResumeForge layout v2")) {
-      throw new Error("Layout v2 requires a browser-compiled PDF.");
-    }
-    try {
-      const { compileTypstToPdf } = await import("@/lib/typst/compiler");
-      return await compileTypstToPdf(snapshot.typstSource);
-    } catch (err: any) {
-      if (typeof window === "undefined" && err?.message?.includes("browser environment")) {
-        return new TextEncoder().encode("%PDF-1.4\n%Mock Typst PDF Export\n");
-      }
-      throw err;
-    }
+    const { compileTypstToPdf } = await import("@/lib/typst/compiler");
+    return compileTypstToPdf(snapshot.typstSource);
   };
 
   const getDocxBytes = async (): Promise<Uint8Array> => {
@@ -786,7 +744,7 @@ export async function generateApplicationPackageZip(
 
   // 4. Generate Plain Text Resume & Summary
   const textResume = cleanTypstToText(snapshot.typstSource);
-  const summaryText = generateApplicationSummary(snapshot);
+  const summaryText = generateApplicationSummary(snapshot, snapshot.timestamp);
 
   // 5. Prepare file entry records
   const entries: Array<{ name: string; content: Uint8Array | string }> = [
@@ -795,6 +753,11 @@ export async function generateApplicationPackageZip(
     { name: "resume.txt", content: textResume },
     { name: "resume.typ", content: snapshot.typstSource },
   ];
+
+  // Sanitized resume stems never contain dots, so this cannot overwrite the resume TXT.
+  if (snapshot.postingText?.trim()) {
+    entries.push({ name: "job.posting.txt", content: snapshot.postingText });
+  }
 
   if (snapshot.coverLetter && snapshot.coverLetter.trim()) {
     entries.push({ name: "cover_letter.md", content: snapshot.coverLetter });
@@ -817,7 +780,7 @@ export async function generateApplicationPackageZip(
     const bytes = typeof entry.content === "string" ? new TextEncoder().encode(entry.content) : entry.content;
     const sha256 = await computeSha256(bytes);
     artifacts.push({
-      name: entry.name,
+      name: names.get(entry.name) ?? entry.name,
       byteLength: bytes.length,
       sha256,
       mediaType: ENTRY_MEDIA_TYPES[entry.name] || "application/octet-stream",
@@ -825,7 +788,13 @@ export async function generateApplicationPackageZip(
   }
 
   const manifest: ZipManifest = {
-    schemaVersion: 1,
+    schemaVersion: ZIP_MANIFEST_SCHEMA_VERSION,
+    status: "prepared",
+    sourceRevisionSha256: artifacts.find(entry => entry.name === names.get("resume.typ"))!.sha256,
+    versionLabel: snapshot.versionLabel,
+    citationReferenceSha256: snapshot.citationReferences?.length
+      ? await Promise.all(snapshot.citationReferences.map(computeSha256))
+      : undefined,
     exportedAt: snapshot.timestamp,
     generator: "ResumeForge Multi-Format Exporter v1.0",
     guardrailStatus: "passed",
@@ -845,7 +814,7 @@ export async function generateApplicationPackageZip(
   const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   for (const entry of entries) {
-    zip.file(entry.name, entry.content);
+    zip.file(names.get(entry.name) ?? entry.name, entry.content);
   }
   zip.file("manifest.json", manifestContent);
 

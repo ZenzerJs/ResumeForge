@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { fetchWithUsage } from "@/lib/ai/usage";
+
 import React, { useState, useEffect, useCallback } from "react";
 import {
   Building2,
@@ -119,7 +121,7 @@ export function CompanyIntelDossierPanel({
       }
 
       const providerConfig = (await resolveClientProviderConfig()) || undefined;
-      const res = await fetch(`/api/companies/${encodeURIComponent(slug)}/dossier/generate`, {
+      const res = await fetchWithUsage(providerConfig, `/api/companies/${encodeURIComponent(slug)}/dossier/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

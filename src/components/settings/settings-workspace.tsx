@@ -36,8 +36,8 @@ import {
   EyeOff,
 } from "lucide-react";
 import { AppShell } from "@/components/design-system/app-shell";
+import { UsageSettings } from "./usage-settings";
 import { PageHeader } from "@/components/design-system/page-header";
-import { Surface } from "@/components/design-system/surface";
 import {
   Dialog,
   DialogContent,
@@ -46,6 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ProviderKey } from "@/components/design-system/workspace-art";
 import { PageSkeleton } from "@/components/design-system/page-skeleton";
 import {
   fetchDemoConfig,
@@ -574,12 +575,18 @@ export function SettingsWorkspace() {
       <div className="mx-auto w-full max-w-3xl flex-1 p-4 sm:p-6 md:p-8">
         <div className="space-y-6">
           <PageHeader
-            title={demoMode ? "Connect an AI provider for the demo" : "Connect an AI provider key (stored in this browser)"}
+            title={
+              <>
+                Connect an <em className="title-emphasis">AI provider</em>{demoMode ? " for the demo" : " key"}
+                {!demoMode && <span className="mt-1 block text-base font-normal tracking-normal text-text-secondary"> (stored in this browser)</span>}
+              </>
+            }
             description={
               demoMode
                 ? "Add a cloud provider API key to use AI. Resume drafts stay in this browser. Export a copy before clearing site data."
                 : "Choose a provider and test the connection."
             }
+            illustration={<ProviderKey testing={isTesting} verified={verificationStatus === "verified"} />}
             actions={
               tailorReturnContext ? (
                 <Link
@@ -594,7 +601,7 @@ export function SettingsWorkspace() {
             }
           />
 
-          <Surface variant="raised" className="edge-glow p-6 space-y-6">
+          <section className="space-y-6">
             {/* Provider Selection */}
             <div>
               <label htmlFor="provider-select" className="block font-mono text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
@@ -605,7 +612,7 @@ export function SettingsWorkspace() {
                 name="provider"
                 value={provider}
                 onChange={handleProviderChange}
-                className="w-full rounded-md border border-hairline bg-inset px-3.5 py-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="w-full rounded-md border border-control/80 bg-inset px-3.5 py-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <option value="gemini">Google Gemini (Direct API)</option>
                 <option value="openai">OpenAI</option>
@@ -635,7 +642,7 @@ export function SettingsWorkspace() {
                   value={baseUrl}
                   onChange={handleBaseUrlChange}
                   placeholder={provider === "ollama" ? "http://localhost:11434" : "http://localhost:8000"}
-                  className="w-full rounded-md border border-hairline bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
+                  className="w-full rounded-md border border-control/80 bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                 />
                 {provider === "ollama" ? (
                   <div
@@ -759,7 +766,7 @@ export function SettingsWorkspace() {
                           ? "gsk_..."
                           : "Optional API Key for custom endpoint"
                       }
-                      className="w-full rounded-md border border-hairline bg-inset pl-3.5 pr-11 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
+                      className="w-full rounded-md border border-control/80 bg-inset pl-3.5 pr-11 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                     />
                     <button
                       type="button"
@@ -857,7 +864,7 @@ export function SettingsWorkspace() {
                       value={baseUrl}
                       onChange={handleBaseUrlChange}
                       placeholder="https://api.openai.com"
-                      className="w-full rounded-md border border-hairline bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
+                      className="w-full rounded-md border border-control/80 bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                     />
                   </div>
                 )}
@@ -875,7 +882,7 @@ export function SettingsWorkspace() {
                     value={model}
                     onChange={handleModelChange}
                     placeholder={DEFAULT_MODELS[provider] || DEFAULT_MODELS.gemini}
-                    className="w-full rounded-md border border-hairline bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
+                    className="w-full rounded-md border border-control/80 bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                   />
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     Default for {provider}: <code className="text-text-secondary font-mono">{DEFAULT_MODELS[provider]}</code>
@@ -978,10 +985,12 @@ export function SettingsWorkspace() {
                 </div>
               </div>
             )}
-          </Surface>
+          </section>
+
+          {isSessionLoaded && <UsageSettings provider={provider} model={model.trim() || DEFAULT_MODELS[provider]} baseUrl={baseUrl} />}
 
           {(!demoMode || sessionUser) && (
-            <Surface variant="raised" className="edge-glow p-6 space-y-5" data-testid="account-settings">
+            <section className="border-t border-hairline pt-6 space-y-5" data-testid="account-settings">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-semibold uppercase tracking-wider text-text-secondary">Account</h2>
@@ -1014,7 +1023,7 @@ export function SettingsWorkspace() {
                         spellCheck={false}
                         value={usernameDraft}
                         onChange={(event) => setUsernameDraft(event.target.value)}
-                        className="h-11 w-full rounded-md border border-hairline bg-inset px-3.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="h-11 w-full rounded-md border border-control/80 bg-inset px-3.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       />
                       <button
                         type="button"
@@ -1107,7 +1116,7 @@ export function SettingsWorkspace() {
                   </Link>
                 </div>
               )}
-            </Surface>
+            </section>
           )}
         </div>
       </div>

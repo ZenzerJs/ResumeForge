@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateCoverLetter, resolveServerProviderConfig } from "@/lib/ai/gateway";
@@ -8,11 +9,13 @@ import {
 import { getEvidenceItems } from "@/lib/db/evidence";
 import { createCoverLetter } from "@/lib/db/cover-letters";
 import { getMasterResume } from "@/lib/db/resumes";
-import { sanitizeError } from "@/lib/ai/redact";
+import { coverLetterFailure, letterGatewayError } from "@/lib/ai/cover-letter-failure";
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { requireUserId } from "@/lib/security/auth-request";
 
-export async function POST(req: NextRequest) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(req: NextRequest) {
   try {
     const userId = await requireUserId(req);
     if (userId instanceof NextResponse) return userId;
@@ -21,10 +24,10 @@ export async function POST(req: NextRequest) {
     try {
       rawBody = await req.json();
     } catch {
-      return NextResponse.json({ success: false, error: "Invalid JSON payload" }, { status: 400 });
+      return NextResponse.json({ success: false, failureKind: "validation", error: "Invalid JSON payload" }, { status: 400 });
     }
     if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-      return NextResponse.json({ success: false, error: "Invalid request payload" }, { status: 400 });
+      return NextResponse.json({ success: false, failureKind: "validation", error: "Invalid request payload" }, { status: 400 });
     }
     const body = rawBody as Record<string, unknown>;
 
@@ -32,7 +35,7 @@ export async function POST(req: NextRequest) {
 
     if (!jobId || typeof jobId !== "string") {
       return NextResponse.json(
-        { success: false, error: "Missing or invalid required parameter: jobId" },
+        { success: false, failureKind: "validation", error: "Missing or invalid required parameter: jobId" },
         { status: 400 }
       );
     }
@@ -52,14 +55,14 @@ export async function POST(req: NextRequest) {
 
     if (!job) {
       return NextResponse.json(
-        { success: false, error: `Job record not found: ${jobId}` },
+        { success: false, failureKind: "validation", error: "Job record not found." },
         { status: 404 }
       );
     }
 
     if (hasVariantId && !variant) {
       return NextResponse.json(
-        { success: false, error: `ResumeVariant record not found: ${variantId}` },
+        { success: false, failureKind: "validation", error: "Resume variant not found." },
         { status: 404 }
       );
     }
@@ -67,24 +70,18 @@ export async function POST(req: NextRequest) {
     const parsedConfig = ProviderConfigSchema.safeParse(rawProviderConfig || body.provider);
     if (!parsedConfig.success || !parsedConfig.data.provider) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "No AI provider configured. Please configure your API key in Settings.",
-        },
+        coverLetterFailure("configuration"),
         { status: 400 }
       );
     }
     const resolvedConfig = resolveServerProviderConfig(parsedConfig.data);
     if (
-      !resolvedConfig.apiKey &&
+      !resolvedConfig.apiKey?.trim() &&
       resolvedConfig.provider !== "custom" &&
       resolvedConfig.provider !== "ollama"
     ) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "No AI provider configured. Please configure your API key in Settings.",
-        },
+        { ...coverLetterFailure("configuration"), error: "No AI provider configured. Please configure your API key in Settings." },
         { status: 400 }
       );
     }
@@ -97,6 +94,13 @@ export async function POST(req: NextRequest) {
     ]);
     const { activeEvidenceItems, activeEvidenceIds, resolvedCandidateName } =
       buildCoverLetterEvidenceContext(evidenceItems, master?.typstSource, body.candidateName);
+
+    if (!activeEvidenceItems.length) {
+      return NextResponse.json(
+        coverLetterFailure("evidence"),
+        { status: 400 }
+      );
+    }
 
     // Extract requirements object if available
     let extractedReqs = {};
@@ -126,13 +130,8 @@ export async function POST(req: NextRequest) {
     );
 
     if (!gatewayResult.success || !gatewayResult.rawJson) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: sanitizeError(gatewayResult.error || "Failed to generate cover letter from AI provider."),
-        },
-        { status: 502 }
-      );
+      const failure = letterGatewayError(gatewayResult);
+      return NextResponse.json(failure.body, { status: failure.status });
     }
 
     const validated = parseAndVerifyCoverLetterOutput(
@@ -165,14 +164,7 @@ export async function POST(req: NextRequest) {
       success: true,
       data: persisted,
     });
-  } catch (err: unknown) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Internal server error during cover letter generation.",
-        message: sanitizeError(String(err)),
-      },
-      { status: 500 }
-    );
+  } catch {
+    return NextResponse.json(coverLetterFailure("service"), { status: 500 });
   }
 }

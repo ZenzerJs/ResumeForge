@@ -1,3 +1,4 @@
+import { withTokenUsage } from "@/lib/ai/token-usage";
 import { NextResponse } from "next/server";
 import { GenerateCoverLetterInputSchema } from "@/lib/ai/cover-letter-schema";
 import { generateCoverLetter, resolveServerProviderConfig } from "@/lib/ai/gateway";
@@ -7,10 +8,12 @@ import {
 } from "@/lib/ai/cover-letter-verifier";
 import { getEvidenceItems } from "@/lib/db/evidence";
 import { getMasterResume } from "@/lib/db/resumes";
-import { sanitizeError } from "@/lib/ai/redact";
+import { coverLetterFailure, letterGatewayError } from "@/lib/ai/cover-letter-failure";
 import { requireUserId } from "@/lib/security/auth-request";
 
-export async function POST(request: Request) {
+export const POST = withTokenUsage(handlePost);
+
+async function handlePost(request: Request) {
   try {
     const userId = await requireUserId(request);
     if (userId instanceof NextResponse) return userId;
@@ -19,17 +22,13 @@ export async function POST(request: Request) {
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json({ success: false, error: "Invalid JSON payload" }, { status: 400 });
+      return NextResponse.json({ success: false, failureKind: "validation", error: "Invalid JSON payload" }, { status: 400 });
     }
 
     const parseResult = GenerateCoverLetterInputSchema.safeParse(body);
     if (!parseResult.success) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid input payload for cover letter generation.",
-          details: parseResult.error.flatten().fieldErrors,
-        },
+        coverLetterFailure(parseResult.error.issues.some(issue => issue.path[0] === "providerConfig") ? "configuration" : "validation"),
         { status: 400 }
       );
     }
@@ -39,32 +38,32 @@ export async function POST(request: Request) {
 
     if (!providerConfig?.provider) {
       return NextResponse.json(
-        {
-          success: false,
-          error: "No AI provider configured. Please configure your API key in Settings.",
-        },
+        coverLetterFailure("configuration"),
         { status: 400 }
       );
     }
 
     const resolvedConfig = resolveServerProviderConfig(providerConfig);
-    if (!resolvedConfig.apiKey && resolvedConfig.provider !== "custom" && resolvedConfig.provider !== "ollama") {
+    if (!resolvedConfig.apiKey?.trim() && resolvedConfig.provider !== "custom" && resolvedConfig.provider !== "ollama") {
       return NextResponse.json(
-        {
-          success: false,
-          error: "No AI provider configured. Please configure your API key in Settings.",
-        },
+        coverLetterFailure("configuration"),
         { status: 400 }
       );
     }
 
     // Fetch active evidence items and master resume in parallel
     const [evidenceItems, master] = await Promise.all([
-      getEvidenceItems(undefined, userId),
+      getEvidenceItems("verified", userId),
       getMasterResume(userId),
     ]);
     const { activeEvidenceItems, activeEvidenceIds, resolvedCandidateName } =
       buildCoverLetterEvidenceContext(evidenceItems, master?.typstSource, input.candidateName);
+    if (!activeEvidenceItems.length) {
+      return NextResponse.json(
+        coverLetterFailure("evidence"),
+        { status: 422 }
+      );
+    }
 
     // Invoke BYOK AI Gateway
     const gatewayResult = await generateCoverLetter(
@@ -75,13 +74,8 @@ export async function POST(request: Request) {
     );
 
     if (!gatewayResult.success || !gatewayResult.rawJson) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: gatewayResult.error || "Failed to generate cover letter from AI provider.",
-        },
-        { status: 500 }
-      );
+      const failure = letterGatewayError(gatewayResult);
+      return NextResponse.json(failure.body, { status: failure.status });
     }
 
     const validated = parseAndVerifyCoverLetterOutput(
@@ -97,14 +91,7 @@ export async function POST(request: Request) {
       success: true,
       data: validated.data,
     });
-  } catch (err) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Internal server error during cover letter generation.",
-        message: sanitizeError(String(err)),
-      },
-      { status: 500 }
-    );
+  } catch {
+    return NextResponse.json(coverLetterFailure("service"), { status: 500 });
   }
 }

@@ -1,3 +1,4 @@
+import { withUsage, UsageLimitError } from "./ai/usage";
 import { GoogleGenAI } from "@google/genai";
 import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from "@/lib/ai/model-defaults";
 import {
@@ -152,6 +153,12 @@ export async function callByokModel<T = unknown>(
   }
 
   let fullText = "";
+  const usage = isBrowser() ? { provider, model, baseUrl: resolvedBaseUrl } : null;
+  // External endpoints cannot attest to ResumeForge usage or deduplication headers.
+  const sendDirect = async (url: string, init: RequestInit) => {
+    const { response } = await withUsage(usage, async () => ({ response: await fetch(url, init) }), init.signal);
+    return response;
+  };
   const trackConfiguredStatus = isBrowser() && !options.apiKey;
 
   try {
@@ -180,11 +187,11 @@ export async function callByokModel<T = unknown>(
     }
 
     if (options.onToken) {
-      const stream = await ai.models.generateContentStream({
+      const stream = await withUsage(usage, () => ai.models.generateContentStream({
         model: geminiModel,
         contents,
         config,
-      });
+      }), options.signal);
 
       for await (const chunk of stream) {
         const token = chunk.text || "";
@@ -194,11 +201,11 @@ export async function callByokModel<T = unknown>(
         }
       }
     } else {
-      const response = await ai.models.generateContent({
+      const response = await withUsage(usage, () => ai.models.generateContent({
         model: geminiModel,
         contents,
         config,
-      });
+      }), options.signal);
       fullText = response.text || "";
     }
   } else if (provider === "ollama") {
@@ -224,7 +231,7 @@ export async function callByokModel<T = unknown>(
       headers["Authorization"] = `Bearer ${apiKey}`;
     }
 
-    const res = await fetch(endpoint, {
+    const res = await sendDirect(endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -300,7 +307,7 @@ export async function callByokModel<T = unknown>(
       }
     }
 
-    const res = await fetch(fetchUrl, {
+    const res = await sendDirect(fetchUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
@@ -340,7 +347,7 @@ export async function callByokModel<T = unknown>(
     markProviderConnectionStatus(provider, true);
   }
   } catch (err) {
-    if (trackConfiguredStatus && !(err instanceof Error && err.name === "AbortError")) {
+    if (trackConfiguredStatus && !(err instanceof UsageLimitError) && !(err instanceof Error && err.name === "AbortError")) {
       markProviderConnectionStatus(provider, false);
     }
     throw err;

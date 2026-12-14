@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ASSISTANT_WINDOW_KEY } from "@/lib/editor/layout-persistence";
 
 export type WindowMode = "docked" | "floating" | "maximized";
 
@@ -27,7 +28,6 @@ interface WindowGeometry {
   height: number;
 }
 
-const STORAGE_KEY = "resumeforge_assistant_window";
 const MIN_WIDTH = 380;
 const MIN_HEIGHT = 450;
 
@@ -77,47 +77,49 @@ export const AiAssistantWindow = React.memo(function AiAssistantWindow({
 
   const clampFloatingGeometry = useCallback((next: WindowGeometry): WindowGeometry => {
     if (typeof window === "undefined") return next;
-    const width = Math.max(MIN_WIDTH, Math.min(Math.max(MIN_WIDTH, window.innerWidth - 20), next.width));
-    const height = Math.max(MIN_HEIGHT, Math.min(Math.max(MIN_HEIGHT, window.innerHeight - 20), next.height));
+    const width = Math.min(Math.max(MIN_WIDTH, next.width), Math.max(1, window.innerWidth - 20));
+    const height = Math.min(Math.max(MIN_HEIGHT, next.height), Math.max(1, window.innerHeight - 20));
     const maxX = Math.max(10, window.innerWidth - width - 10);
-    const maxY = Math.max(10, window.innerHeight - 100);
+    const maxY = Math.max(10, window.innerHeight - height - 10);
     const x = Math.min(Math.max(10, next.x), maxX);
     const y = Math.min(Math.max(10, next.y), maxY);
     return { x, y, width, height };
   }, []);
 
+  const opensFloating = Boolean(onDock);
   useEffect(() => {
     setMounted(true);
+    if (opensFloating) setMode("floating");
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
+      const stored = localStorage.getItem(ASSISTANT_WINDOW_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed.mode === "floating" || parsed.mode === "maximized") {
-          setMode(parsed.mode);
-        } else if (parsed.mode && !onDock) {
-          setMode(parsed.mode);
-        } else {
-          setMode("floating");
+        if (parsed?.version === undefined || parsed.version === 1) {
+          if (parsed?.mode === "floating" || parsed?.mode === "maximized") setMode(parsed.mode);
+          const rect = parsed?.geometry;
+          if (rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) {
+            currentPosRef.current = rect;
+          }
         }
-        if (parsed.geometry) {
-          const clamped = clampFloatingGeometry(parsed.geometry);
-          setGeometry(clamped);
-          currentPosRef.current = clamped;
-        }
-      } else if (onDock) {
-        setMode("floating");
       }
     } catch {
       // ignore read error
     }
-  }, [clampFloatingGeometry, onDock]);
+    const fit = () => {
+      currentPosRef.current = clampFloatingGeometry(currentPosRef.current);
+      setGeometry(currentPosRef.current);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [clampFloatingGeometry, opensFloating]);
 
   const persistState = useCallback((newMode: WindowMode, newGeo: WindowGeometry) => {
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ mode: newMode, geometry: newGeo })
+        ASSISTANT_WINDOW_KEY,
+        JSON.stringify({ version: 1, mode: newMode, geometry: newGeo })
       );
     } catch {
       // ignore

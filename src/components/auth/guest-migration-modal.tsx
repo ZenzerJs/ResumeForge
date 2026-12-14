@@ -1,5 +1,7 @@
 "use client";
 
+import { guestMigrationStorage } from "@/lib/workspace-storage";
+
 import React, { useEffect, useState } from "react";
 import {
   Dialog,
@@ -298,13 +300,13 @@ export function GuestMigrationModal({
 
   const [migrationId] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      let storedId = localStorage.getItem("resumeforge_migration_id");
+      let storedId = guestMigrationStorage.getItem("resumeforge_migration_id");
       if (!storedId) {
         storedId =
           typeof crypto !== "undefined" && crypto.randomUUID
             ? crypto.randomUUID()
             : "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
-        localStorage.setItem("resumeforge_migration_id", storedId);
+        guestMigrationStorage.setItem("resumeforge_migration_id", storedId);
       }
       return storedId;
     }
@@ -313,12 +315,12 @@ export function GuestMigrationModal({
 
   const [guestEvidenceState, setGuestEvidenceState] = useState<ParsedGuestEvidenceEntries>(() => {
     if (typeof window === "undefined") return { items: [], rawEntries: [] };
-    return parseGuestEvidenceEntries(localStorage.getItem("resumeforge_guest_evidence"));
+    return parseGuestEvidenceEntries(guestMigrationStorage.getItem("resumeforge_guest_evidence"));
   });
 
   useEffect(() => {
     if (!isOpen || typeof window === "undefined") return;
-    setGuestEvidenceState(parseGuestEvidenceEntries(localStorage.getItem("resumeforge_guest_evidence")));
+    setGuestEvidenceState(parseGuestEvidenceEntries(guestMigrationStorage.getItem("resumeforge_guest_evidence")));
   }, [isOpen]);
 
   const guestEvidenceItems = guestEvidenceState.items;
@@ -345,17 +347,17 @@ export function GuestMigrationModal({
       // Cross-tab concurrency lock (15s TTL)
       if (typeof window !== "undefined") {
         const now = Date.now();
-        const existingLock = localStorage.getItem(lockKey);
+        const existingLock = guestMigrationStorage.getItem(lockKey);
         if (existingLock && now - parseInt(existingLock, 10) < 15000) {
           setError("A migration is already in progress in another tab. Please wait a moment.");
           setIsMigrating(false);
           return;
         }
-        localStorage.setItem(lockKey, String(now));
+        guestMigrationStorage.setItem(lockKey, String(now));
       }
 
       const result = await executeGuestMigrationBatches({
-        storage: typeof window !== "undefined" ? localStorage : null,
+        storage: typeof window !== "undefined" ? guestMigrationStorage : null,
         fetchFn: fetch,
         draftSource,
         hasCustomResumeDraft: hasResumeDraft,
@@ -372,13 +374,13 @@ export function GuestMigrationModal({
       if (result.ok) {
         // Strict cleanup ONLY after all batches succeed
         if (typeof window !== "undefined") {
-          localStorage.removeItem("resumeforge_typst_source");
-          localStorage.removeItem("resumeforge_has_guest_draft");
-          localStorage.removeItem("resumeforge_guest_evidence");
-          localStorage.removeItem("resumeforge_migration_id");
-          localStorage.removeItem("resumeforge_migration_dismissed");
-          localStorage.removeItem(lockKey);
-          localStorage.setItem("resumeforge_draft_migrated", "true");
+          guestMigrationStorage.removeItem("resumeforge_typst_source");
+          guestMigrationStorage.removeItem("resumeforge_has_guest_draft");
+          guestMigrationStorage.removeItem("resumeforge_guest_evidence");
+          guestMigrationStorage.removeItem("resumeforge_migration_id");
+          guestMigrationStorage.removeItem("resumeforge_migration_dismissed");
+          guestMigrationStorage.removeItem(lockKey);
+          guestMigrationStorage.setItem("resumeforge_draft_migrated", "true");
           window.dispatchEvent(
             new CustomEvent("resumeforge:guest-draft-migrated", { detail: { strategy } })
           );
@@ -392,7 +394,7 @@ export function GuestMigrationModal({
       setError(err instanceof Error ? err.message : "Network error during draft import.");
     } finally {
       if (typeof window !== "undefined") {
-        localStorage.removeItem(lockKey);
+        guestMigrationStorage.removeItem(lockKey);
       }
       setIsMigrating(false);
     }
@@ -400,7 +402,7 @@ export function GuestMigrationModal({
 
   const handleDismiss = () => {
     if (typeof window !== "undefined") {
-      localStorage.setItem("resumeforge_migration_dismissed", "true");
+      guestMigrationStorage.setItem("resumeforge_migration_dismissed", "true");
     }
     onClose();
   };

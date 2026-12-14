@@ -686,3 +686,13 @@ export function buildDiscoverDisambiguators(
 
   return result;
 }
+
+export function matchesCuratedCompany(companyName: string, targetCompany: string): boolean {
+  const needle = targetCompany.trim().toLowerCase();
+  if (!needle) return true;
+  const hay = (companyName || "").trim().toLowerCase();
+  if (!hay) return false;
+  if (hay === needle) return true;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i").test(hay);
+}

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceSession } from "@/lib/workspace-storage";
+
 import React from "react";
 import Link from "next/link";
 import {
@@ -51,6 +53,7 @@ const STATUS_BADGE_CLASSES: Record<JobStatus, string> = {
 const ALL_STATUSES = Object.keys(STATUS_LABELS) as JobStatus[];
 
 interface JobListRowProps {
+  selection?: React.ReactNode;
   job: JobItem;
   isSelected: boolean;
   isUpdatingStatus: boolean;
@@ -65,6 +68,7 @@ interface JobListRowProps {
 }
 
 export function JobListRow({
+  selection,
   job,
   isSelected,
   isUpdatingStatus,
@@ -107,7 +111,7 @@ export function JobListRow({
           : "bg-panel/60 hover:bg-panel",
       )}
     >
-      <CompanyAvatar company={job.company} className="relative z-10 pointer-events-none h-[34px] w-[34px]" />
+      {selection ?? <CompanyAvatar company={job.company} className="relative z-10 pointer-events-none h-[34px] w-[34px]" />}
 
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
@@ -194,7 +198,7 @@ export function JobListRow({
             href={`/tailor?jobId=${job.id}`}
             data-testid={`tailor-resume-btn-${job.id}`}
             onClick={() => {
-              sessionStorage.setItem("resumeforge_active_job_id", job.id);
+              workspaceSession.setItem("resumeforge_active_job_id", job.id);
             }}
             className={cn(
               "rounded-[6px] px-2.5 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
@@ -254,7 +258,7 @@ export function JobListRow({
                   <Link
                     href={`/tailor?jobId=${job.id}&tab=cover-letter`}
                     onClick={() => {
-                      sessionStorage.setItem("resumeforge_active_job_id", job.id);
+                      workspaceSession.setItem("resumeforge_active_job_id", job.id);
                     }}
                     className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-xs text-popover-foreground focus:bg-card focus:text-popover-foreground"
                   >

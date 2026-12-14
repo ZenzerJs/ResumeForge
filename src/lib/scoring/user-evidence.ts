@@ -26,7 +26,7 @@ export async function loadScoringEvidence(userId: string | null): Promise<{
     select: {
       id: true,
       tags: true,
-      bullets: { select: { id: true, technologies: true } },
+      bullets: { where: { verified: true }, select: { id: true, technologies: true } },
     },
   });
 

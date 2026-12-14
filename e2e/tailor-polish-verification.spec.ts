@@ -1,3 +1,4 @@
+import { approveReview, mockPatchReview } from "./fixtures/patch-review";
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -29,8 +30,9 @@ async function setup(page: Page) {
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   await page.addInitScript(() => {
+    localStorage.setItem("rf:v2:demo:resumeforge_typst_source", "= Example Candidate\n== Skills\nTypeScript");
     localStorage.setItem(
-      "resumeforge_guest_evidence",
+      "rf:v2:demo:resumeforge_guest_evidence",
       JSON.stringify([
         {
           id: "evidence-1",
@@ -164,7 +166,8 @@ test("desktop workflow, tabs, and profile evaluation", async ({ page }) => {
   }
   await expect(page.getByTestId("tailor-role-profile-select")).toHaveValue("Frontend");
   await page.getByTestId("tailor-tab-job-info").click();
-  const readiness = page.getByTestId("tailor-readiness");
+  await page.getByTestId("tailor-guide-toggle").click();
+  const readiness = page.locator("#tailor-guide");
   await expect(readiness).toContainText("Saved in this browser");
   await expect(readiness).toContainText("1 verified item");
   await expect(readiness).toContainText("Extracted");
@@ -175,6 +178,7 @@ test("desktop workflow, tabs, and profile evaluation", async ({ page }) => {
     localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "synthetic-test-key" }));
   });
   await page.reload();
+  await page.getByTestId("tailor-guide-toggle").click();
   await page.getByTestId("jd-textarea").fill("Join our team.");
   await expect(readiness).toContainText("Extraction needed");
   await page.getByRole("button", { name: "Extract requirements", exact: true }).click();
@@ -186,10 +190,13 @@ test("desktop workflow, tabs, and profile evaluation", async ({ page }) => {
     await pending;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: false, error: "Synthetic generation failure" }) });
   });
+  await mockPatchReview(page);
   await page.getByTestId("generate-patches-btn").click();
+  await approveReview(page);
   await expect(page.getByTestId("generate-patches-btn")).toBeDisabled();
   release();
-  await expect(page.getByText("Synthetic generation failure")).toBeVisible();
+  await expect(page.getByText("Could not generate patches. Please try again.")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Synthetic generation failure");
   await expect(page.getByTestId("generate-patches-btn")).toBeEnabled();
   expect(errors).toEqual([]);
 });

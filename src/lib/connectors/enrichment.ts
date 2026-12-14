@@ -19,10 +19,12 @@ export function computeIngestedJobEnrichment(input: {
   location?: string | null;
 }): IngestedJobEnrichment {
   const geo = geocodeCanadianLocation(input.location);
+  let parseFailed = false;
   let requirements: JobRequirements;
   try {
     requirements = JobRequirementsSchema.parse(parseJobDescription(input.description || ""));
   } catch {
+    parseFailed = true;
     requirements = JobRequirementsSchema.parse({
       requiredSkills: [],
       preferredSkills: [],
@@ -36,6 +38,7 @@ export function computeIngestedJobEnrichment(input: {
     cityNorm: geo ? geo.cityKey : null,
     parsedRequirements: ParsedIngestedRequirementsSchema.parse({
       requirements,
+      ...(parseFailed && { parseFailed }),
       geoRemote: Boolean(geo?.isRemote),
     }),
   };

@@ -34,19 +34,12 @@ export function BrandMark({
 
   return (
     <div className={cn("inline-flex items-center gap-2.5 min-w-0", className)}>
-      <span
-        aria-hidden="true"
-        className={cn(
-          "shrink-0 rounded-[8px] flex items-center justify-center font-bold text-primary-foreground select-none",
-          badgeSizeClass
-        )}
-        style={{
-          background: "linear-gradient(135deg, rgb(var(--accent-action)), rgb(var(--accent-secondary)))",
-          boxShadow: "0 0 0 1px rgb(255 255 255 / 0.12) inset, 0 6px 20px rgb(var(--accent-action) / 0.35)",
-        }}
-      >
-        R
-      </span>
+      <svg aria-hidden="true" viewBox="0 0 36 36" className={cn("shrink-0", badgeSizeClass)}>
+        <path fill="rgb(var(--accent-secondary))" d="M2 9 23 3l9 24-21 7a3 3 0 0 1-4-2L1 13a3 3 0 0 1 1-4Z" />
+        <path fill="rgb(var(--accent-action))" d="M10 1h14l9 9v19a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Z" />
+        <path fill="rgb(var(--accent-ink))" d="M13 9h7a6 6 0 0 1 3 11l5 6h-5l-5-6h-1v6h-4Zm4 3.5v4h3a2 2 0 0 0 0-4Z" fillRule="evenodd" />
+        <path fill="rgb(var(--text-primary))" d="M24 1v7a2 2 0 0 0 2 2h7Z" />
+      </svg>
       {showText && (
         <span
           className={cn(

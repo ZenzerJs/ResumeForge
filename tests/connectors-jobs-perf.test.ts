@@ -1,3 +1,4 @@
+import * as blended from "@/lib/scoring/blended-sort";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -18,6 +19,64 @@ describe("PERF-03 IngestedJob enrichment, backfill & two-pass reader", () => {
     activeStore.resume = [];
     activeStore.evidenceItem = [];
     vi.restoreAllMocks();
+  });
+
+  it("RF-01 filters eligible scores before pagination and keeps unknowns last", async () => {
+    const now = new Date();
+    const skills = ["Python"];
+    vi.spyOn(userEvidenceModule, "loadScoringEvidence").mockImplementation(async () => ({
+      candidateSkills: skills, evidenceItemsForMatching: [],
+    }));
+    vi.spyOn(blended, "calculateBlendedScore").mockImplementation(({ atsScore, salaryMax }) => ({
+      atsScore: atsScore!, finalScore: salaryMax!, recencyScore: 100, locationScore: 100, salaryScore: 100,
+    }));
+    for (const [id, hits, final] of [
+      ["unknown", -1, 100], ["a", 70, 69], ["b", 69, 70], ["c", 70, 70], ["d", 69, 69], ["zero", 0, 0],
+    ] as const) {
+      const requiredSkills = hits < 0 ? [] : Array.from({ length: 100 }, (_, i) => i < hits ? "Python" : "Docker");
+      await prisma.ingestedJob.create({ data: {
+        id, externalId: id, fingerprint: id, source: "GREENHOUSE", companyName: "Company " + id,
+        title: "Backend Engineer " + id, description: "Posting " + id, descriptionHtml: "", location: "Toronto",
+        workplaceType: "REMOTE", isCanadianEligible: true, salaryMax: final,
+        applyUrl: "https://example.org/jobs/" + id, postedAt: now, createdAt: now,
+        parsedRequirements: { geoRemote: true, requirements: { requiredSkills, preferredSkills: [], domainTerms: [] } },
+      } });
+    }
+    const feed = async (query: string) => (await GET(new NextRequest(
+      "http://localhost/api/connectors/jobs?view=summary&" + query
+    ))).json();
+    const page = await feed("minScore=70&limit=2&sort=blended");
+    expect(page.meta).toMatchObject({ total: 3, totalPages: 2 });
+    expect(page.data.map((row: { id: string }) => row.id)).toEqual(["b", "c"]);
+    expect((await feed("minScore=70&limit=2&page=2")).data).toMatchObject([{ id: "a" }]);
+    for (const sort of ["ats", "blended"]) {
+      const all = await feed("sort=" + sort);
+      expect(all.data.at(-1)).toMatchObject({ id: "unknown", fitStatus: "missing-requirements" });
+      expect(all.data.at(-1)).not.toHaveProperty("blendedScore");
+      expect(all.data.at(-2)).toMatchObject({ id: "zero", blendedScore: 0 });
+    }
+    skills.length = 0;
+    expect((await feed("minScore=70")).meta.total).toBe(0);
+    const unscored = await feed("");
+    expect(unscored.meta.total).toBe(6);
+    for (const row of unscored.data) expect(row).not.toHaveProperty("compatibility");
+  });
+
+  it("RF-01 retries a failed parse without mislabeling an empty successful parse", async () => {
+    const parser = vi.spyOn(parserModule, "parseJobDescription");
+    parser.mockImplementationOnce(() => { throw new Error("fixture"); });
+    const failed = computeIngestedJobEnrichment({ description: "Required: Python" });
+    expect(failed.parsedRequirements.parseFailed).toBe(true);
+    await prisma.ingestedJob.create({ data: {
+      id: "retry", externalId: "retry", fingerprint: "retry", source: "GREENHOUSE",
+      companyName: "Retry Co", descriptionHtml: "", title: "Backend Engineer", description: "Required: Python",
+      location: "Toronto", workplaceType: "REMOTE", isCanadianEligible: true,
+      applyUrl: "https://example.org/retry", postedAt: new Date(), ...failed,
+    } });
+    const feed = async () => (await GET(new NextRequest("http://localhost/api/connectors/jobs?view=summary"))).json();
+    parser.mockImplementationOnce(() => { throw new Error("fixture"); });
+    expect((await feed()).data[0].fitStatus).toBe("parse-failed");
+    expect((await feed()).data[0].fitStatus).toBe("missing-evidence");
   });
 
   it("backfills unprocessed rows in cursor batches with dry-run support and race guard", async () => {
@@ -233,6 +292,53 @@ describe("PERF-03 IngestedJob enrichment, backfill & two-pass reader", () => {
     expect(geocodeSpy).not.toHaveBeenCalled();
   });
 
+  it("filters company and search before pagination and serves descriptions on demand", async () => {
+    const now = Date.now();
+    const description = "Required: TypeScript";
+    const location = "Toronto, ON";
+    const posting = {
+      source: "LEVER" as const,
+      companyName: "Acme Inc.",
+      title: "Developer",
+      description,
+      descriptionHtml: "<p>Required: TypeScript</p>",
+      location,
+      createdAt: new Date(now - 60_000),
+      postedAt: new Date(now - 60_000),
+      ...computeIngestedJobEnrichment({ description, location }),
+    };
+    const entries = [
+      { id: "one" },
+      { id: "two", postedAt: null, createdAt: new Date(now - 120_000) },
+      { id: "three", companyName: "AcmeCorp" },
+      { id: "four", title: "Scientist" },
+      { id: "five", postedAt: new Date(now + 60_000), createdAt: new Date(now - 2 * 86_400_000) },
+    ];
+    await prisma.ingestedJob.createMany({ data: entries.map((entry) => ({
+      ...posting, ...entry, externalId: entry.id, fingerprint: entry.id, applyUrl: "https://jobs.example/" + entry.id,
+    })) });
+
+    const get = (query: string) => GET(new NextRequest("http://localhost/api/connectors/jobs?" + query));
+    const reads = vi.spyOn(prisma.ingestedJob, "findMany");
+    const query = "company=acme&search=developer&sort=auto&limit=1&page=2&postedWithin=1d";
+    const summary = await (await get(query + "&view=summary")).json();
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(summary.meta).toMatchObject({ total: 2, totalPages: 2, sort: "newest" });
+    expect(summary.data[0].id).toBe("two");
+    for (const field of ["description", "descriptionHtml", "trackedJobId", "parsedRequirements", "rawMetadata"]) {
+      expect(summary.data[0]).not.toHaveProperty(field);
+    }
+    const text = await (await get(query + "&view=text")).json();
+    expect(text.data[0]).toEqual({ ...summary.data[0], description,
+      requirements: { requiredSkills: ["TypeScript"], preferredSkills: [] },
+    });
+    const evidence = vi.spyOn(userEvidenceModule, "loadScoringEvidence");
+    const detail = await (await get("id=two")).json();
+    expect(detail.data).toEqual({ id: "two", description, descriptionHtml: posting.descriptionHtml });
+    expect((await get("id=missing")).status).toBe(404);
+    expect(evidence).not.toHaveBeenCalled();
+  });
+
   it("validates GET /api/connectors/jobs source against JobSource enum members and rejects stale/unknown sources with 400", async () => {
     const now = new Date();
     const sources = ["ADZUNA_CA", "JOBICY", "REMOTIVE", "REMOTEOK"] as const;
@@ -417,5 +523,62 @@ describe("PERF-03 IngestedJob enrichment, backfill & two-pass reader", () => {
     expect(jsonB.data[0].compatibility.overallScore).toBeGreaterThan(
       jsonA.data[0].compatibility.overallScore === 0 ? -1 : 0,
     );
+  });
+
+  it("keeps the viewer's saved cross-source copy when collapsing duplicate listings", async () => {
+    const viewer = await createTestUser();
+    const otherViewer = await createTestUser();
+    const older = new Date(Date.now() - 60_000);
+    const newer = new Date();
+    const description = "Required: TypeScript";
+    const location = "Toronto, ON";
+    const enrichment = computeIngestedJobEnrichment({ description, location });
+    const posting = {
+      companyName: "Example Observatory",
+      title: "Platform Intern",
+      location,
+      workplaceType: "ON_SITE" as const,
+      description,
+      descriptionHtml: "<p>Required: TypeScript</p>",
+      applyUrl: "https://jobs.lever.co/observatory/platform-123",
+      ...enrichment,
+    };
+    const viewerJob = await prisma.job.create({
+      data: { userId: viewer.user.id, rawDescription: description, status: "APPLIED" },
+    });
+    const foreignJob = await prisma.job.create({
+      data: { userId: otherViewer.user.id, rawDescription: description },
+    });
+    await prisma.ingestedJob.create({
+      data: {
+        ...posting,
+        source: "LEVER",
+        fingerprint: "fp-deduped-viewer",
+        externalId: "older",
+        trackedJobId: viewerJob.id,
+        postedAt: older,
+        createdAt: older,
+      },
+    });
+    await prisma.ingestedJob.create({
+      data: {
+        ...posting,
+        source: "GREENHOUSE",
+        fingerprint: "fp-deduped-foreign",
+        externalId: "newer",
+        trackedJobId: foreignJob.id,
+        postedAt: newer,
+        createdAt: newer,
+      },
+    });
+
+    const response = await GET(authedNextRequest("http://localhost/api/connectors/jobs", {}, viewer.cookie));
+    expect(response.status).toBe(200);
+    const { data } = await response.json();
+    expect(data).toHaveLength(1);
+    expect(data[0]).toMatchObject({
+      externalId: "older",
+      trackedJob: { id: viewerJob.id, status: "APPLIED" },
+    });
   });
 });

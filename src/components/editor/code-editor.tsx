@@ -427,10 +427,10 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     <div className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-panel text-foreground">
       <div
         data-testid="code-editor-toolbar"
-        className={`flex min-h-8 flex-wrap items-center justify-between border-b border-outline/70 bg-panel px-2.5 text-xs text-text-secondary ${
+        className={`flex min-h-8 flex-wrap items-center justify-between border-b border-hairline bg-panel px-2 text-xs text-text-secondary ${
           editorMode === "code"
             ? "gap-1.5 py-0.5 md:py-1"
-            : "gap-2 py-0.5 md:h-8 md:flex-nowrap"
+            : "gap-1 py-0.5 md:h-8 md:flex-nowrap md:overflow-x-auto [scrollbar-width:thin]"
         }`}
       >
         <div
@@ -448,9 +448,9 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
             aria-selected={editorMode === "visual"}
             onClick={() => setEditorMode("visual")}
             data-testid="editor-mode-visual"
-            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               editorMode === "visual"
-                ? "bg-elevated text-foreground shadow-xs"
+                ? "bg-primary/10 text-primary shadow-xs"
                 : "text-text-secondary hover:text-foreground"
             }`}
           >
@@ -464,9 +464,9 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
             aria-selected={editorMode === "code"}
             onClick={() => setEditorMode("code")}
             data-testid="editor-mode-code"
-            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               editorMode === "code"
-                ? "bg-elevated text-foreground shadow-xs"
+                ? "bg-primary/10 text-primary shadow-xs"
                 : "text-text-secondary hover:text-foreground"
             }`}
           >
