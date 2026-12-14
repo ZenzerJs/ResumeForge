@@ -46,25 +46,26 @@ function normalizeSkill(skill: string): string {
 }
 
 /**
- * Symmetric transitive equivalence map combining FRAMEWORK_ALIAS_MAP and COMMON_SYNONYMS.
- * Built once at module load so skill matching is an O(1) Set/Map lookup with zero per-call allocations.
+ * Symmetric 1-hop equivalence map combining FRAMEWORK_ALIAS_MAP and COMMON_SYNONYMS.
+ * Preserves the exact original `skillsMatch` semantics (1-hop framework alias or synonym in
+ * either direction without transitive bridging such as React -> JavaScript -> Angular).
  */
 const SKILL_EQUIVALENTS: Map<string, Set<string>> = (() => {
-  const adjacency = new Map<string, Set<string>>();
+  const map = new Map<string, Set<string>>();
   const link = (rawA: string, rawB: string) => {
     const a = normalizeSkill(rawA);
     const b = normalizeSkill(rawB);
     if (!a || !b || a === b) return;
-    let setA = adjacency.get(a);
+    let setA = map.get(a);
     if (!setA) {
       setA = new Set<string>();
-      adjacency.set(a, setA);
+      map.set(a, setA);
     }
     setA.add(b);
-    let setB = adjacency.get(b);
+    let setB = map.get(b);
     if (!setB) {
       setB = new Set<string>();
-      adjacency.set(b, setB);
+      map.set(b, setB);
     }
     setB.add(a);
   };
@@ -79,36 +80,7 @@ const SKILL_EQUIVALENTS: Map<string, Set<string>> = (() => {
       link(key, syn);
     }
   }
-
-  // Compute transitive closure via BFS per connected component
-  const closure = new Map<string, Set<string>>();
-  const visited = new Set<string>();
-  for (const start of adjacency.keys()) {
-    if (visited.has(start)) continue;
-    const component: string[] = [];
-    const queue: string[] = [start];
-    visited.add(start);
-    while (queue.length > 0) {
-      const node = queue.shift()!;
-      component.push(node);
-      const neighbors = adjacency.get(node);
-      if (!neighbors) continue;
-      for (const next of neighbors) {
-        if (!visited.has(next)) {
-          visited.add(next);
-          queue.push(next);
-        }
-      }
-    }
-    for (const member of component) {
-      const others = new Set<string>();
-      for (const peer of component) {
-        if (peer !== member) others.add(peer);
-      }
-      closure.set(member, others);
-    }
-  }
-  return closure;
+  return map;
 })();
 
 function addSkillWithEquivalents(target: Set<string>, rawSkill: string): void {
