@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { exportFilenames, suggestedExportName } from "@/lib/export/filename";
+import { describe, it, expect, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import JSZip from "jszip";
 import {
@@ -104,12 +106,115 @@ jane.doe@example.com | San Francisco, CA
     selectedProfile: "Full-stack",
   };
 
+  it("keeps Unicode names, sanitizes paths and reserves room for a visible version", () => {
+    const stem = suggestedExportName("Zoé   Muñoz", "Acme / Labs", "");
+    expect(exportFilenames(stem).pdf).toBe("Zoé_Muñoz_Acme_Labs.pdf");
+    expect(exportFilenames(".../CON.docx.pdf").txt).toBe("App_CON.txt");
+    expect(exportFilenames("lpt1").zip).toBe("App_lpt1_Application_Package.zip");
+    expect(exportFilenames("  ").typst).toBe("resume.typ");
+    const long = suggestedExportName("Alex Chen", "長".repeat(400), "API Engineer");
+    for (const filename of Object.values(exportFilenames(long, "v3"))) {
+      expect(filename).toContain("_API_Engineer_v3");
+      expect(filename.split(".")).toHaveLength(2);
+      expect(Buffer.byteLength(filename)).toBeLessThan(256);
+    }
+  });
+
+  it("keeps package names, summary, and manifest in sync", async () => {
+    const zip = await JSZip.loadAsync(await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
+      typstSource: sampleTypst, masterFacts, exportName: "../Zoé  Chen.pdf", versionLabel: "J4",
+    }));
+    const manifest: ZipManifest = JSON.parse(await zip.file("manifest.json")!.async("string"));
+    const summary = await zip.file("application_summary.txt")!.async("string");
+    for (const ext of ["pdf", "docx", "txt", "typ"]) {
+      const name = "Zoé_Chen_J4." + ext;
+      expect(summary).toContain(name);
+      const content = await zip.file(name)!.async("uint8array");
+      expect(manifest.artifacts.find(item => item.name === name)?.sha256).toBe(await computeSha256(content));
+    }
+  });
+
   it("exports ZIP_MANIFEST_SCHEMA_VERSION = 1 constant", () => {
     expect(ZIP_MANIFEST_SCHEMA_VERSION).toBe(1);
   });
 
+  it("keeps exact selected files, source revision and metadata together across edits", async () => {
+    const options = {
+      typstSource: sampleTypst, masterFacts, versionLabel: "R2",
+      compiledPdf: new TextEncoder().encode("%PDF-original"),
+      coverLetter: "Dear Team,\r\n\nThank you.\n",
+      postingText: "  J1 • Staff engineer\r\nRemote\n",
+      job: structuredClone(sampleJob),
+      atsScore: structuredClone(sampleAtsScore),
+      citationReferences: ["selected-ref", "selected-ref", " "],
+    };
+    const original = structuredClone(options);
+    const pending = generateApplicationPackageZip(options);
+    options.job.company = "Another employer";
+    options.job.requirements.requiredSkills.push("unrelated");
+    options.atsScore.gaps.push("unrelated");
+    options.typstSource = options.versionLabel = options.coverLetter = options.postingText = "changed";
+    options.compiledPdf.fill(0);
+    options.citationReferences.push("unrelated");
+
+    const zip = await JSZip.loadAsync(await pending);
+    const manifest: ZipManifest = JSON.parse(await zip.file("manifest.json")!.async("string"));
+    expect(manifest.status).toBe("prepared");
+    expect(manifest.versionLabel).toBe("R2");
+    expect(manifest.sourceRevisionSha256).toBe(createHash("sha256").update(sampleTypst).digest("hex"));
+    expect(manifest.job.company).toBe("Stripe");
+    expect(manifest.citationReferenceSha256).toEqual([await computeSha256("selected-ref")]);
+    expect(JSON.stringify(manifest)).not.toMatch(/selected-ref|evid-1|unrelated/);
+    expect(await zip.file("resume_R2.pdf")!.async("string")).toBe("%PDF-original");
+    expect(await zip.file("cover_letter.md")!.async("string")).toBe(original.coverLetter);
+    expect(await zip.file("job.posting.txt")!.async("string")).toBe(original.postingText);
+    const summary = await zip.file("application_summary.txt")!.async("string");
+    expect(summary).toContain(manifest.exportedAt);
+    expect(summary).toContain("job.posting.txt");
+    expect(summary).not.toContain("unrelated");
+    expect(manifest.artifacts.map(a => a.name).sort()).toEqual(Object.keys(zip.files).filter(n => n !== "manifest.json").sort());
+    for (const artifact of manifest.artifacts) {
+      const content = await zip.file(artifact.name)!.async("uint8array");
+      expect(artifact.byteLength).toBe(content.byteLength);
+      expect(artifact.sha256).toBe(createHash("sha256").update(content).digest("hex"));
+    }
+  });
+
+  it("keeps job details and private references out unless selected explicitly", async () => {
+    const zip = await JSZip.loadAsync(await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
+      typstSource: sampleTypst, masterFacts, postingText: "   ",
+      job: { ...sampleJob, postingText: "private posting", id: "private-id", notes: "private notes" },
+    }));
+    expect(zip.file("job.posting.txt")).toBeNull();
+    const manifest = await zip.file("manifest.json")!.async("string");
+    expect(manifest).not.toMatch(/private|evid-1|citationReferenceSha256|versionLabel/);
+    expect(await zip.file("application_summary.txt")!.async("string")).not.toMatch(/private|job\.posting\.txt/);
+  });
+
+  it("propagates PDF compilation failure instead of packaging placeholder bytes", async () => {
+    await expect(generateApplicationPackageZip({ typstSource: sampleTypst, masterFacts }))
+      .rejects.toThrow("PDF compilation requires browser environment");
+  });
+
+  it("rejects an incomplete package after preparing the PDF and allows a fresh retry", async () => {
+    const options = { typstSource: sampleTypst, masterFacts, compiledPdf: new TextEncoder().encode("%PDF-retry") };
+    const docx = await import("@/lib/export/docx");
+    const generator = vi.spyOn(docx, "generateAtsDocx").mockRejectedValueOnce(new Error("DOCX failed"));
+    try {
+      await expect(generateApplicationPackageZip(options)).rejects.toThrow("DOCX failed");
+    } finally {
+      generator.mockRestore();
+    }
+    const zip = await JSZip.loadAsync(await generateApplicationPackageZip(options));
+    expect(zip.file("resume.docx")).not.toBeNull();
+    expect(zip.file("manifest.json")).not.toBeNull();
+  });
+
   it("generates a valid ZIP bundle with manifest.json, mediaType, integrity note, and cryptographic checksums", async () => {
     const zipBytes = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: sampleTypst,
       masterFacts,
       job: sampleJob,
@@ -167,6 +272,7 @@ jane.doe@example.com | San Francisco, CA
     const coverLetter = `# Application for Staff Software Engineer at Stripe\n\nDear Hiring Team,\n\nI am excited to apply for the Staff Software Engineer role at Stripe.`;
 
     const zipBytes = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: sampleTypst,
       masterFacts,
       coverLetter,
@@ -190,6 +296,7 @@ jane.doe@example.com | San Francisco, CA
 
   it("omits cover letter files when cover letter is not provided or whitespace only", async () => {
     const zipBytesNull = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: sampleTypst,
       masterFacts,
       job: sampleJob,
@@ -200,6 +307,7 @@ jane.doe@example.com | San Francisco, CA
     expect(zipNull.file("cover_letter.txt")).toBeNull();
 
     const zipBytesWhitespace = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: sampleTypst,
       masterFacts,
       coverLetter: "   \n\t  ",
@@ -236,6 +344,7 @@ jane.doe@example.com | San Francisco, CA
 
   it("passes secret-pattern scanning: never leaks API keys or DB connections", async () => {
     const zipBytes = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: sampleTypst,
       masterFacts,
       job: sampleJob,
@@ -573,6 +682,7 @@ jane.doe@example.com | San Francisco, CA
 
     const extractedFacts = extractResumeFacts(aiMasterTypst);
     const zipBytes = await generateApplicationPackageZip({
+      compiledPdf: new TextEncoder().encode("%PDF-test"),
       typstSource: aiMasterTypst,
       masterFacts: extractedFacts,
       job: {

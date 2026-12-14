@@ -1,5 +1,12 @@
 "use client";
 
+import { fetchWithUsage } from "@/lib/ai/usage";
+
+import { useServerReview } from "@/components/ai/server-review";
+import { ClaimSources } from "@/components/ai/claim-sources";
+
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useState, useEffect } from "react";
 import {
   Sheet,
@@ -28,25 +35,27 @@ import {
 import { GuardrailFeedback } from "@/components/ui/guardrail-feedback";
 import { GuardrailResult } from "@/lib/guardrail/types";
 import { checkGuardrail } from "@/lib/guardrail/check";
-import { assertCanExport } from "@/lib/guardrail/policy";
+import { assertCanExport, GuardrailBlockError } from "@/lib/guardrail/policy";
 import { assertCanApplyPatches, markDocumentAsPatched } from "@/lib/guardrail/policy";
 import { applyPatchProposals } from "@/lib/ai/patch-application";
 import type { PatchProposal } from "@/lib/ai/patch-schema";
 import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
 import { AtsEvaluationResult } from "@/lib/ats-evaluator/types";
 import { generateAtsDocx } from "@/lib/export/docx";
-import { generateApplicationPackageZip, sanitizeZipFilename } from "@/lib/export/zip";
-import { compileTypstToPdf, measureTypstPageCount } from "@/lib/typst/compiler";
+import { generateApplicationPackageZip } from "@/lib/export/zip";
+import { useApplicationChecks } from "./use-application-checks";
+import { isSafeHref } from "@/lib/security/safe-url";
 import { ResumeFacts } from "@/lib/facts/types";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import type { Gap } from "@/lib/ai/patch-schema";
 import { fetchDemoConfig } from "@/components/auth/session-user";
-import { downloadBlob } from "@/lib/utils";
+import { useResumeExport } from "@/components/use-resume-export";
 import { readApiResponse, parseApiError } from "@/lib/api-error";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 
 export interface TrackerJobItem {
+  missingProof?: string[];
   id: string;
   company: string;
   roleTitle: string;
@@ -76,6 +85,12 @@ interface ApplySheetProps {
 
 type ApplyStep = "load" | "tailor" | "guardrail" | "score" | "export";
 type PatchReviewDecision = "pending" | "accepted" | "rejected";
+
+function citationReferences(accepted: PatchProposal[]) {
+  return accepted.flatMap(patch => patch.citations?.length
+    ? patch.citations.map(citation => JSON.stringify([citation.evidenceId ?? null, citation.bulletId ?? null]))
+    : patch.evidenceIds);
+}
 
 export function selectAcceptedPatchProposals(
   proposals: PatchProposal[],
@@ -108,6 +123,7 @@ export function ApplySheetPatchCard({
         <div className="rounded bg-status-danger/10 p-2 text-text-secondary"><span className="mb-1 block text-xs uppercase text-muted-foreground">Before</span>{patch.before || "(empty)"}</div>
         <div className="rounded bg-status-success/15 p-2 text-status-success-soft"><span className="mb-1 block text-xs uppercase text-muted-foreground">After</span>{patch.after || "(empty)"}</div>
       </div>
+      <ClaimSources review={patch.claimReview} />
       <p className="text-sm text-muted-foreground">{patch.rationale}</p>
     </article>
   );
@@ -127,6 +143,8 @@ export function ApplySheet({
   const [atsScore, setAtsScore] = useState<AtsEvaluationResult | null>(null);
   const [tailoredTypst, setTailoredTypst] = useState<string>(masterTypst);
   const [appliedPatchCount, setAppliedPatchCount] = useState<number>(0);
+  const [includedPosting, setIncludedPosting] = useState<string | null>(null);
+  const [appliedReferences, setAppliedReferences] = useState<string[]>([]);
   const [exportError, setExportError] = useState<string | null>(null);
   const [variantError, setVariantError] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(job?.appliedVariantId ?? null);
@@ -145,6 +163,8 @@ export function ApplySheet({
       setCurrentStep("load");
       setTailoredTypst(masterTypst);
       setAppliedPatchCount(0);
+      setIncludedPosting(null);
+      setAppliedReferences([]);
       setGuardrailResult(null);
       setAtsScore(null);
       setExportError(null);
@@ -182,7 +202,7 @@ export function ApplySheet({
             }
           } catch {}
           if (typeof window !== "undefined") {
-            const localSource = localStorage.getItem("resumeforge_typst_source");
+            const localSource = workspaceStorage.getItem("resumeforge_typst_source");
             if (!cancelled && localSource) {
               setTailoredTypst(localSource);
             }
@@ -194,6 +214,23 @@ export function ApplySheet({
       }
     }
   }, [open, job, masterTypst]);
+
+  const workingTypst = tailoredTypst || masterTypst;
+  const checks = useApplicationChecks(open, job?.id ?? "", job?.company ?? "", workingTypst, job?.missingProof ?? []);
+  const postingText = includedPosting === job?.rawDescription ? includedPosting : null;
+  const packageRevision = React.useMemo(() => ({
+    documents: checks.revision, postingText, appliedReferences, role: job?.roleTitle,
+  }), [checks.revision, postingText, appliedReferences, job?.roleTitle]);
+  const { nameFields, exportName, versionLabel, filenames, saveExport } = useResumeExport({
+    source: workingTypst, documentKey: job?.id, company: job?.company, roleTitle: job?.roleTitle,
+    suggest: open && !!guardrailResult, unavailable: !open || checks.blocked, packageRevision, active: open,
+  });
+
+  const privacy = useServerReview();
+  const patchInputRevision = React.useRef(0);
+  React.useLayoutEffect(() => {
+    patchInputRevision.current++;
+  }, [open, job, workingTypst]);
 
   if (!job) return null;
 
@@ -219,13 +256,13 @@ export function ApplySheet({
         job.id.startsWith("demo-sample-");
       if (isLocalJob) {
         try {
-          const raw = localStorage.getItem("resumeforge_guest_jobs");
+          const raw = workspaceStorage.getItem("resumeforge_guest_jobs");
           const parsed = raw ? JSON.parse(raw) : [];
           if (Array.isArray(parsed)) {
             const updated = parsed.map((item) =>
               item && item.id === job.id ? { ...item, appliedVariantId: variantId } : item
             );
-            localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(updated));
+            workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(updated));
           }
         } catch {}
         return;
@@ -247,7 +284,9 @@ export function ApplySheet({
     }
   };
 
-  const handleStartTailoring = async () => {
+  const handleStartTailoring = async (localOnly = false) => {
+    const inputRevision = patchInputRevision.current;
+    if (localOnly && (patchBatch || demoLocalPatches)) return;
     setIsProcessing(true);
     setCurrentStep("tailor");
     setExportError(null);
@@ -255,11 +294,11 @@ export function ApplySheet({
     try {
       let workingTypst = tailoredTypst || masterTypst;
       if (!workingTypst && typeof window !== "undefined") {
-        workingTypst = localStorage.getItem("resumeforge_typst_source") || "";
+        workingTypst = workspaceStorage.getItem("resumeforge_typst_source") || "";
       }
       if (demoLocalPatches) {
         const baseSource = demoPatchBaseSource;
-        if (!baseSource || workingTypst !== baseSource || localStorage.getItem("resumeforge_typst_source") !== baseSource) {
+        if (!baseSource || workingTypst !== baseSource || workspaceStorage.getItem("resumeforge_typst_source") !== baseSource) {
           throw new Error("The browser draft changed after these patches were generated. Generate patches again to protect your edits.");
         }
         const acceptedPatches = selectAcceptedPatchProposals(pendingPatches, patchDecisions);
@@ -269,7 +308,7 @@ export function ApplySheet({
         if (new Set(acceptedIds).size !== acceptedIds.length || reconstructed.appliedIds.length !== acceptedIds.length || acceptedIds.some((id) => !reconstructed.appliedIds.includes(id))) {
           throw new Error("The local proposal set changed. Generate patches again before applying.");
         }
-        const rawFacts = localStorage.getItem("resumeforge_demo_master_facts");
+        const rawFacts = workspaceStorage.getItem("resumeforge_demo_master_facts");
         const facts = rawFacts ? JSON.parse(rawFacts) as ResumeFacts : null;
         if (!facts) throw new Error("Freeze a local master resume before applying patches.");
         const unacknowledged = checkGuardrail(baseSource, facts, { patches: acceptedPatches }).violations
@@ -285,10 +324,11 @@ export function ApplySheet({
         const { compileTypstToSvg } = await import("@/lib/typst/compiler");
         const compiled = await compileTypstToSvg(localContent);
         if (!compiled.success) throw new Error("The local resume does not compile. Review the generated patches.");
-        localStorage.setItem("resumeforge_typst_source", localContent);
+        workspaceStorage.setItem("resumeforge_typst_source", localContent);
         workingTypst = localContent;
         setTailoredTypst(localContent);
         setAppliedPatchCount(acceptedIds.length);
+        setAppliedReferences(citationReferences(acceptedPatches));
         setDemoLocalPatches(false);
         setDemoPatchBaseSource(null);
         setPendingPatches([]);
@@ -340,6 +380,7 @@ export function ApplySheet({
         workingTypst = applyJson.data.typstContent;
         setTailoredTypst(workingTypst);
         setAppliedPatchCount(acceptedPatchIds.length);
+        setAppliedReferences(citationReferences(acceptedPatches));
         setPatchBatch(null);
         setPendingPatches([]);
         setPatchDecisions({});
@@ -351,7 +392,7 @@ export function ApplySheet({
         domainTerms: [],
       };
 
-      const demoConfig = await fetchDemoConfig();
+      const demoConfig = localOnly ? null : await fetchDemoConfig();
       const isDemo = demoConfig?.demoMode === true;
 
       if (
@@ -360,7 +401,7 @@ export function ApplySheet({
         job.rawDescription &&
         job.rawDescription.trim().length > 20
       ) {
-        if (isDemo) {
+        if (isDemo || localOnly) {
           const parsed = parseJobDescription(job.rawDescription);
           reqs = {
             requiredSkills: parsed.requiredSkills || [],
@@ -398,7 +439,7 @@ export function ApplySheet({
 
       // Generate a saved proposal batch for signed-in use, or a stateless BYOK
       // proposal set for the browser-local public demo.
-      if (!patchBatch && !demoLocalPatches && (reqs.requiredSkills.length > 0 || reqs.preferredSkills.length > 0)) {
+      if (!localOnly && !patchBatch && !demoLocalPatches && (reqs.requiredSkills.length > 0 || reqs.preferredSkills.length > 0)) {
         const aiConfig = await resolveClientProviderConfig();
         if (!aiConfig) {
           setTailoringNotice(isDemo
@@ -407,25 +448,35 @@ export function ApplySheet({
         } else {
           setTailoringNotice(null);
           const demoContext = isDemo ? getDemoContextFromBrowser() : undefined;
-          if (isDemo && (!demoContext?.masterTypst || demoContext.masterTypst !== workingTypst || localStorage.getItem("resumeforge_typst_source") !== workingTypst)) {
+          if (isDemo && (!demoContext?.masterTypst || demoContext.masterTypst !== workingTypst || workspaceStorage.getItem("resumeforge_typst_source") !== workingTypst)) {
             throw new Error("The browser resume changed. Reload the demo draft before generating patches.");
           }
-          const patchRes = await fetch(isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches", {
+          const url = isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches";
+          const decision = await privacy.review("patches", url, {
+            providerConfig: aiConfig,
+            jobRequirements: {
+              requiredSkills: reqs.requiredSkills,
+              preferredSkills: reqs.preferredSkills,
+              domainTerms: reqs.domainTerms,
+              roleTitle: job.roleTitle || undefined,
+              company: job.company || undefined,
+            },
+            ...(isDemo ? (demoContext || {}) : { jobId: job.id }),
+          }, () =>
+            open &&
+            patchInputRevision.current === inputRevision &&
+            (!isDemo || JSON.stringify(getDemoContextFromBrowser()) === JSON.stringify(demoContext))
+          );
+          if (!decision) {
+            setCurrentStep("load");
+            return;
+          }
+          const patchRes = await fetchWithUsage(decision.usage, url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              providerConfig: aiConfig,
-              jobRequirements: {
-                requiredSkills: reqs.requiredSkills,
-                preferredSkills: reqs.preferredSkills,
-                domainTerms: reqs.domainTerms,
-                roleTitle: job.roleTitle || undefined,
-                company: job.company || undefined,
-              },
-              ...(isDemo ? (demoContext || {}) : { jobId: job.id }),
-            }),
+            body: decision.body,
           });
-          const { ok: patchOk, data: patchJson, error: patchError } = await readApiResponse<{
+          const { ok: patchOk, data: patchJson } = await readApiResponse<{
             success?: boolean;
             data?: {
               verified?: PatchProposal[];
@@ -438,7 +489,7 @@ export function ApplySheet({
             setPatchGaps(Array.isArray(patchJson.data.gaps) ? patchJson.data.gaps as Gap[] : []);
             if (verified.length > 0) {
               if (isDemo) {
-                if (workingTypst !== demoContext?.masterTypst || localStorage.getItem("resumeforge_typst_source") !== workingTypst) {
+                if (workingTypst !== demoContext?.masterTypst || workspaceStorage.getItem("resumeforge_typst_source") !== workingTypst) {
                   throw new Error("The browser resume changed during generation. Generate patches again.");
                 }
                 setDemoLocalPatches(true);
@@ -464,23 +515,21 @@ export function ApplySheet({
               setCurrentStep("tailor");
               return;
             }
+          } else {
+            throw new Error(patchRes.status === 409
+              ? "The patch request changed. Review it again before sending."
+              : "Could not generate patches. Please try again.");
           }
-          if (!patchOk) throw new Error(patchError || "AI patch generation failed.");
         }
       }
 
       // 1. Guardrail check
       let gResult: GuardrailResult;
-      if (masterFacts) {
-        gResult = checkGuardrail(workingTypst, masterFacts);
-      } else {
-        gResult = {
-          passed: true,
-          status: "clean",
-          hasHardViolations: false,
-          hasSoftViolations: false,
-          violations: [],
-        };
+      try {
+        gResult = assertCanExport(workingTypst, masterFacts);
+      } catch (error) {
+        if (!(error instanceof GuardrailBlockError)) throw error;
+        gResult = error.result;
       }
       setGuardrailResult(gResult);
       setCurrentStep("guardrail");
@@ -498,13 +547,11 @@ export function ApplySheet({
   const handleDownloadPdf = async () => {
     try {
       setExportError(null);
-      const workingTypst = tailoredTypst || masterTypst;
       assertCanExport(workingTypst, masterFacts);
 
-      const pdfBytes = await compileTypstToPdf(workingTypst);
+      const pdfBytes = checks.requireMeasurement().compiledPdf;
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
-      const safeName = (job.company || "Job").replace(/[^a-zA-Z0-9_-]/g, "_");
-      downloadBlob(blob, `${safeName}_Resume.pdf`);
+      saveExport(blob, "pdf");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to download PDF");
     }
@@ -513,17 +560,16 @@ export function ApplySheet({
   const handleDownloadDocx = async () => {
     try {
       setExportError(null);
-      const workingTypst = tailoredTypst || masterTypst;
       assertCanExport(workingTypst, masterFacts);
 
+      checks.requireMeasurement();
       const docxBytes = await generateAtsDocx(workingTypst, {
         facts: masterFacts || undefined,
       });
       const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       });
-      const safeName = (job.company || "Job").replace(/[^a-zA-Z0-9_-]/g, "_");
-      downloadBlob(blob, `${safeName}_Resume.docx`);
+      saveExport(blob, "docx");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to download DOCX");
     }
@@ -532,21 +578,16 @@ export function ApplySheet({
   const handleDownloadZip = async () => {
     try {
       setExportError(null);
-      const workingTypst = tailoredTypst || masterTypst;
       assertCanExport(workingTypst, masterFacts);
 
-      const measurement = await measureTypstPageCount(workingTypst, {
-        callerId: "apply-sheet-zip",
-        mode: "export",
-      });
-
       const zipBytes = await generateApplicationPackageZip({
+        ...checks.requireMeasurement(),
+        coverLetter: checks.letter,
+        postingText,
+        citationReferences: appliedReferences,
         typstSource: workingTypst,
-        compiledPdf: measurement.pdf,
-        layoutMeasurement: {
-          pages: measurement.pageCount,
-          source: measurement.source,
-        },
+        exportName,
+        versionLabel,
         masterFacts: masterFacts || undefined,
         job: job
           ? {
@@ -562,7 +603,7 @@ export function ApplySheet({
       const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
         type: "application/zip",
       });
-      downloadBlob(blob, sanitizeZipFilename(job.company, job.roleTitle));
+      saveExport(blob, "zip");
     } catch (err) {
       setExportError(
         err instanceof Error
@@ -584,6 +625,7 @@ export function ApplySheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
+      {privacy.dialog}
       <SheetContent
         data-testid="apply-sheet"
         className="w-full sm:max-w-lg bg-panel border-hairline text-foreground p-6 flex flex-col justify-between overflow-y-auto"
@@ -628,6 +670,20 @@ export function ApplySheet({
               )}
             </label>
           )}
+
+          {checks.checklist}
+          {job.rawDescription?.trim() && (
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input id="attach-posting" name="attach-posting" type="checkbox" checked={!!postingText}
+                onChange={event => setIncludedPosting(event.target.checked ? job.rawDescription ?? null : null)} />
+              Include job posting in ZIP
+            </label>
+          )}
+          <p className="text-xs text-text-secondary">
+            ZIP includes résumé files, a job summary, checksums and any letter entered here.
+            {appliedReferences.length > 0 && " Accepted evidence references are included as hashes."}
+            {" "}The previous ZIP stays in memory until you close this sheet or switch jobs.
+          </p>
 
           {/* Progress Indicator */}
           <div className="space-y-1.5">
@@ -787,10 +843,16 @@ export function ApplySheet({
 
         {/* Step 5: Downloads & Direct Application Link Footer */}
         <SheetFooter className="flex-col gap-2 pt-4 sm:flex-col">
+          {!guardrailResult && !patchBatch && !demoLocalPatches && (
+            <Button type="button" variant="outline" disabled={isProcessing || !workingTypst.trim()}
+              onClick={() => void handleStartTailoring(true)}>
+              Verify without AI
+            </Button>
+          )}
           {!guardrailResult ? (
             <Button
               type="button"
-              onClick={handleStartTailoring}
+              onClick={() => void handleStartTailoring()}
               disabled={isProcessing}
               data-testid="start-tailor-btn"
               className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs gap-2 shadow-lg shadow-primary/20"
@@ -800,12 +862,18 @@ export function ApplySheet({
             </Button>
           ) : (
             <div className="space-y-2 w-full">
+              {nameFields}
+              <div className="break-all text-xs text-text-secondary">
+                <p>{filenames.pdf}</p>
+                <p>{filenames.docx}</p>
+                <p>{filenames.zip}</p>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={handleDownloadPdf}
-                  disabled={hasHardViolations}
+                  disabled={hasHardViolations || checks.blocked}
                   data-testid="apply-download-pdf-btn"
                   className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
                 >
@@ -816,7 +884,7 @@ export function ApplySheet({
                   type="button"
                   variant="outline"
                   onClick={handleDownloadDocx}
-                  disabled={hasHardViolations}
+                  disabled={hasHardViolations || checks.blocked}
                   data-testid="apply-download-docx-btn"
                   className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
                 >
@@ -829,7 +897,7 @@ export function ApplySheet({
                 type="button"
                 variant="outline"
                 onClick={handleDownloadZip}
-                disabled={hasHardViolations}
+                disabled={hasHardViolations || checks.blocked}
                 data-testid="apply-download-zip-btn"
                 className="w-full border-hairline bg-inset text-foreground hover:bg-elevated disabled:opacity-50 disabled:cursor-not-allowed text-xs gap-1.5"
               >
@@ -837,7 +905,7 @@ export function ApplySheet({
                 Download Package (.zip)
               </Button>
 
-              {job.jobUrl && (
+              {job.jobUrl && isSafeHref(job.jobUrl) && (
                 <a
                   href={job.jobUrl}
                   target="_blank"

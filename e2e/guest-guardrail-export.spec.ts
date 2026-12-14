@@ -22,6 +22,8 @@ test.describe("Guest Guardrail Export Flow — Unfrozen Master vs. Patched Varia
 
     const downloadPromise = page.waitForEvent("download", { timeout: 20000 });
     await exportBtn.click();
+    await page.getByTestId("export-generic").check();
+    await expect(page.getByTestId("export-docx-filename")).toHaveText("resume.docx");
     await page.locator('[data-testid="export-docx-menu-item"]').click();
 
     const download = await downloadPromise;
@@ -47,7 +49,7 @@ test.describe("Guest Guardrail Export Flow — Unfrozen Master vs. Patched Varia
     await page.addInitScript(() => {
       window.sessionStorage.clear();
       window.localStorage.setItem(
-        "resumeforge_typst_source",
+        "resumeforge_guest_source_v2",
         '// @resumeforge-patched: true\n#set page(paper: "us-letter")\n= Alex Rivera\n- Engineered distributed backend systems.\n'
       );
     });
