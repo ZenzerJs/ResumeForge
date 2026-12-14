@@ -1,3 +1,4 @@
+import { recordTokenUsage } from "../token-usage";
 import {
   ProviderConfig,
   TestConnectionResult,
@@ -341,6 +342,7 @@ export async function completeText(
     }
 
     const data = await res.json();
+    recordTokenUsage(data?.usageMetadata?.promptTokenCount, data?.usageMetadata?.candidatesTokenCount);
     const text = extractGeminiVisibleText(data.candidates?.[0]?.content?.parts);
 
     if (!text) {
@@ -495,6 +497,7 @@ export async function chatGemini(
   }
 
   const data = await res.json();
+  recordTokenUsage(data?.usageMetadata?.promptTokenCount, data?.usageMetadata?.candidatesTokenCount);
   const parts = data.candidates?.[0]?.content?.parts || [];
 
   const textContent = extractGeminiVisibleText(parts);

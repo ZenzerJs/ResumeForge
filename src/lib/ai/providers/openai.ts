@@ -1,3 +1,4 @@
+import { recordTokenUsage } from "../token-usage";
 import {
   ProviderConfig,
   TestConnectionResult,
@@ -177,6 +178,7 @@ export async function chatOpenAI(
   }
 
   const data = await res.json();
+  recordTokenUsage(data?.usage?.prompt_tokens, data?.usage?.completion_tokens);
   const choice = data.choices?.[0]?.message;
   const content = choice?.content || "";
   const rawToolCalls = choice?.tool_calls || [];
