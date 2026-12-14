@@ -440,6 +440,11 @@ export function createModelMock(modelName: string) {
         if (!row.status) row.status = "SAVED";
         if (!row.source) row.source = "pasted";
         if (!row.extractedRequirements) row.extractedRequirements = "{}";
+        if (!row.workplaceType) row.workplaceType = "UNSPECIFIED";
+        if (row.isPlaceholder === undefined) row.isPlaceholder = false;
+        if (row.postedAt === undefined) row.postedAt = null;
+        if (row.salaryLabel === undefined) row.salaryLabel = null;
+        if (row.dedupeKey === undefined) row.dedupeKey = null;
       }
       if (tableKey === "resumeVariant") {
         if (!row.status) row.status = "DRAFT";

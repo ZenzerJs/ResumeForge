@@ -6,7 +6,7 @@ import { getConfiguredSocialProviders } from "@/lib/auth/providers-config";
 import { ensureAuthUserForLegacyUser } from "@/lib/auth/user-sync";
 import { attachBetterAuthSession } from "@/lib/auth/session-bridge";
 import { isAuthEmailAvailable } from "@/lib/email/send-auth-email";
-import { hasLegacySessionCookie, requireUserId } from "@/lib/security/auth-request";
+import { hasLegacySessionCookie, invalidateSessionVersionCache, requireUserId } from "@/lib/security/auth-request";
 import { hashPassword, verifyPassword } from "@/lib/security/passwords";
 import { buildSessionCookie, cookieSecure, createSessionToken } from "@/lib/security/session";
 
@@ -173,6 +173,7 @@ export async function POST(request: Request) {
 
       return u;
     });
+    invalidateSessionVersionCache(snapshot.user.id);
 
     const response = NextResponse.json({
       success: true,

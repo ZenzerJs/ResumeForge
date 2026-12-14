@@ -160,13 +160,59 @@ export async function getVariantsByJobId(jobId: string, userId?: string) {
   });
 }
 
+export interface VariantListOptions {
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
 /**
  * Fetches all ResumeVariants ordered by creation date descending.
  */
-export async function getVariants(userId?: string) {
+export async function getVariants(userId?: string, options?: VariantListOptions) {
+  const pagination = {
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+  };
+
+  if (options?.summary) {
+    const rows = await prisma.resumeVariant.findMany({
+      where: userId ? { masterResume: { userId } } : undefined,
+      orderBy: { createdAt: "desc" },
+      ...pagination,
+      select: {
+        id: true,
+        masterResumeId: true,
+        jobId: true,
+        variantTitle: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        job: {
+          select: {
+            id: true,
+            company: true,
+            roleTitle: true,
+          },
+        },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      masterResumeId: r.masterResumeId,
+      jobId: r.jobId,
+      variantTitle: r.variantTitle,
+      status: r.status,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      job: r.job,
+    }));
+  }
+
   return await prisma.resumeVariant.findMany({
     where: userId ? { masterResume: { userId } } : undefined,
     orderBy: { createdAt: "desc" },
+    ...pagination,
     include: {
       job: {
         select: {

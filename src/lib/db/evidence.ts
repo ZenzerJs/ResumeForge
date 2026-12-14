@@ -112,7 +112,17 @@ function normalizeIsoTimestamp(value?: string | Date | null): string | null {
   return date.toISOString();
 }
 
-export async function getEvidenceItems(statusFilter?: string, userId?: string) {
+export interface EvidenceListOptions {
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export async function getEvidenceItems(
+  statusFilter?: string,
+  userId?: string,
+  options?: EvidenceListOptions
+) {
   const where: Record<string, unknown> = {};
   if (statusFilter === "active") {
     where.status = { not: "archived" };
@@ -120,6 +130,32 @@ export async function getEvidenceItems(statusFilter?: string, userId?: string) {
     where.status = statusFilter;
   }
   if (userId) where.userId = userId;
+
+  const pagination = {
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+  };
+
+  if (options?.summary) {
+    const items = await prisma.evidenceItem.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      ...pagination,
+    });
+    return items.map((item) => ({
+      ...item,
+      tags: parseJsonArray(item.tags),
+      bullets: [] as Array<{
+        id: string;
+        evidenceId: string;
+        text: string;
+        technologies: string[];
+        roleAffinity: string[];
+        verified: boolean;
+        orderIndex: number;
+      }>,
+    }));
+  }
 
   const items = await prisma.evidenceItem.findMany({
     where,
@@ -129,6 +165,7 @@ export async function getEvidenceItems(statusFilter?: string, userId?: string) {
       },
     },
     orderBy: { createdAt: "desc" },
+    ...pagination,
   });
 
   return items.map((item) => ({
@@ -246,7 +283,7 @@ export async function updateEvidenceItem(
       where: { id, ...(userId ? { userId } : {}) },
       select: { id: true, userId: true, updatedAt: true },
     });
-    if (!existing) return false;
+    if (!existing) return null;
 
     const expectedIso = normalizeIsoTimestamp(input.expectedUpdatedAt);
     const currentIso = normalizeIsoTimestamp(existing.updatedAt);
@@ -341,14 +378,27 @@ export async function updateEvidenceItem(
     }
 
     await invalidateOpenProposalBatches(tx, existing.userId ?? userId);
-    return true;
+    const refreshed = await tx.evidenceItem.findFirst({
+      where: { id, ...(userId ? { userId } : {}) },
+      include: {
+        bullets: {
+          orderBy: { orderIndex: "asc" },
+        },
+      },
+    });
+    if (!refreshed) return null;
+    return {
+      ...refreshed,
+      tags: parseJsonArray(refreshed.tags),
+      bullets: refreshed.bullets.map((b) => ({
+        ...b,
+        technologies: parseJsonArray(b.technologies),
+        roleAffinity: parseJsonArray(b.roleAffinity),
+      })),
+    };
   });
 
-  if (!updated) return null;
-
-  // Transaction committed; re-read outside the transaction callback so the
-  // updated row (including synced bullets) is returned to callers.
-  return await getEvidenceItemById(id, userId);
+  return updated;
 }
 
 export async function archiveEvidenceItem(id: string, userId?: string) {

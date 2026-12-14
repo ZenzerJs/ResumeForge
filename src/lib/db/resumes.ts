@@ -114,10 +114,48 @@ export async function updateResume(id: string, input: UpdateResumeInput) {
   });
 }
 
-export async function getResumes(userId?: string) {
+export interface ListQueryOptions {
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export async function getResumes(userId?: string, options?: ListQueryOptions) {
+  const pagination = {
+    ...(options?.offset !== undefined ? { skip: options.offset } : {}),
+    ...(options?.limit !== undefined ? { take: options.limit } : {}),
+  };
+
+  if (options?.summary) {
+    const rows = await prisma.resume.findMany({
+      where: userId ? { userId } : undefined,
+      orderBy: { updatedAt: "desc" },
+      ...pagination,
+      select: {
+        id: true,
+        title: true,
+        isMaster: true,
+        isProtected: true,
+        userId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      isMaster: r.isMaster,
+      isProtected: r.isProtected,
+      userId: r.userId,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }));
+  }
+
   return await prisma.resume.findMany({
     where: userId ? { userId } : undefined,
     orderBy: { updatedAt: "desc" },
+    ...pagination,
   });
 }
 

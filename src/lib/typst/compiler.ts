@@ -109,11 +109,31 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
         type: "module",
       }) as unknown as TypstWorkerLike);
 
+  const IDLE_DISPOSE_MS = 60_000;
   let worker: TypstWorkerLike | null = null;
   let nextJobId = 1;
   let activeJob: QueuedJob | null = null;
   let activeTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingQueue: QueuedJob[] = [];
+
+  function clearIdleTimer() {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function scheduleIdleDispose() {
+    clearIdleTimer();
+    if (!worker || activeJob || pendingQueue.length > 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (!activeJob && pendingQueue.length === 0) {
+        detachAndTerminateWorker();
+      }
+    }, IDLE_DISPOSE_MS);
+  }
 
   function clearActiveTimer() {
     if (activeTimer !== null) {
@@ -124,6 +144,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
 
   function detachAndTerminateWorker() {
     clearActiveTimer();
+    clearIdleTimer();
     if (!worker) return;
     const current = worker;
     worker = null;
@@ -233,7 +254,12 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
   }
 
   function dispatchNext() {
-    if (activeJob || pendingQueue.length === 0) return;
+    if (activeJob) return;
+    if (pendingQueue.length === 0) {
+      scheduleIdleDispose();
+      return;
+    }
+    clearIdleTimer();
     const next = pendingQueue.shift();
     if (!next) return;
 

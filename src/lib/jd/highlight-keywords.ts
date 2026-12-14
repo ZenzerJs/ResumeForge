@@ -8,6 +8,38 @@ export interface HighlightToken {
   isMatch: boolean;
 }
 
+const HIGHLIGHT_CACHE_MAX = 128;
+const highlightMatcherCache = new Map<
+  string,
+  { regex: RegExp; lowerSkillsSet: Set<string> }
+>();
+
+function getHighlightMatcher(validSkills: string[]): {
+  regex: RegExp;
+  lowerSkillsSet: Set<string>;
+} {
+  // Sort by length descending so longer compound terms match first (e.g. "JavaScript" before "Java", "ASP.NET" before ".NET")
+  const sortedSkills = [...validSkills].sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const key = sortedSkills.join("\u0000");
+  const cached = highlightMatcherCache.get(key);
+  if (cached) return cached;
+
+  const escaped = sortedSkills.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // Match terms using lookbehind and lookahead so symbols like C++, C#, .NET, and AWS/GCP match correctly
+  const regex = new RegExp(`((?<![a-zA-Z0-9])(?:${escaped.join("|")})(?![a-zA-Z0-9]))`, "gi");
+  const lowerSkillsSet = new Set(sortedSkills.map((s) => s.toLowerCase()));
+  const entry = { regex, lowerSkillsSet };
+
+  if (highlightMatcherCache.size >= HIGHLIGHT_CACHE_MAX) {
+    const oldestKey = highlightMatcherCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      highlightMatcherCache.delete(oldestKey);
+    }
+  }
+  highlightMatcherCache.set(key, entry);
+  return entry;
+}
+
 export function tokenizeHighlightedJd(text: string, skills: string[]): HighlightToken[] {
   if (!text) return [];
 
@@ -19,15 +51,8 @@ export function tokenizeHighlightedJd(text: string, skills: string[]): Highlight
     return [{ text, isMatch: false }];
   }
 
-  // Sort by length descending so longer compound terms match first (e.g. "JavaScript" before "Java", "ASP.NET" before ".NET")
-  const sortedSkills = [...validSkills].sort((a, b) => b.length - a.length);
-  const escaped = sortedSkills.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-
-  // Match terms using lookbehind and lookahead so symbols like C++, C#, .NET, and AWS/GCP match correctly
-  const regex = new RegExp(`((?<![a-zA-Z0-9])(?:${escaped.join("|")})(?![a-zA-Z0-9]))`, "gi");
+  const { regex, lowerSkillsSet } = getHighlightMatcher(validSkills);
   const parts = text.split(regex);
-
-  const lowerSkillsSet = new Set(validSkills.map((s) => s.toLowerCase()));
 
   return parts
     .filter((p) => p.length > 0)

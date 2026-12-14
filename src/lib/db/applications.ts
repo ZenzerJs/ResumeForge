@@ -24,32 +24,33 @@ export async function upsertApplication(
   tx?: Prisma.TransactionClient
 ) {
   const db: DbClient = tx ?? prisma;
-  const job = await db.job.findFirst({
-    where: {
-      id: jobId,
-      OR: [{ userId: null }, { userId }],
-    },
-    select: { id: true },
-  });
-  if (!job) return null;
-
-  if (input.variantId) {
-    const variant = await db.resumeVariant.findFirst({
+  const [job, variant, existing] = await Promise.all([
+    db.job.findFirst({
       where: {
-        id: input.variantId,
-        jobId,
-        masterResume: { userId },
+        id: jobId,
+        OR: [{ userId: null }, { userId }],
       },
       select: { id: true },
-    });
-    if (!variant) {
-      throw new ApplicationInputError("Variant does not belong to this job");
-    }
-  }
+    }),
+    input.variantId
+      ? db.resumeVariant.findFirst({
+          where: {
+            id: input.variantId,
+            jobId,
+            masterResume: { userId },
+          },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+    db.jobApplication.findFirst({
+      where: { userId, jobId },
+    }),
+  ]);
+  if (!job) return null;
 
-  const existing = await db.jobApplication.findFirst({
-    where: { userId, jobId },
-  });
+  if (input.variantId && !variant) {
+    throw new ApplicationInputError("Variant does not belong to this job");
+  }
 
   const nextStatus = input.status ?? existing?.status ?? "SAVED";
   let appliedAt = existing?.appliedAt ?? null;

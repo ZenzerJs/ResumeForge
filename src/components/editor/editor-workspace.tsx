@@ -695,11 +695,14 @@ export function EditorWorkspace() {
 
   const compileGeneration = useRef(0);
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const uiTimers = useRef<number[]>([]);
+  const uiTimers = useRef<Set<number>>(new Set());
 
   const scheduleUiTimer = (fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    uiTimers.current.push(id);
+    const id = window.setTimeout(() => {
+      uiTimers.current.delete(id);
+      fn();
+    }, ms);
+    uiTimers.current.add(id);
   };
 
   useEffect(() => {
@@ -717,6 +720,7 @@ export function EditorWorkspace() {
         }
       }
       for (const id of timers) window.clearTimeout(id);
+      timers.clear();
     };
   }, []);
 
@@ -803,11 +807,12 @@ export function EditorWorkspace() {
 
     if (typeof window !== "undefined") {
       const timerId = window.setTimeout(() => {
+        uiTimers.current.delete(timerId);
         shortcutToastTimerRef.current = null;
         setShowShortcutSaveToast(false);
       }, 2200);
       shortcutToastTimerRef.current = timerId;
-      uiTimers.current.push(timerId);
+      uiTimers.current.add(timerId);
     }
   }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam]);
 

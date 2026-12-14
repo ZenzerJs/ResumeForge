@@ -48,11 +48,21 @@ export async function GET(req: Request) {
       const cutoff = new Date(now.getTime() - WITHIN_DAYS[postedWithin] * 86_400_000);
       andFilters.push({
         OR: [
-          { createdAt: { gte: cutoff } },
+          { datePostedAt: { gte: cutoff } },
           {
             AND: [
-              { datePosted: { not: null } },
-              { NOT: { datePosted: { endsWith: "ago" } } },
+              { datePostedAt: null },
+              {
+                OR: [
+                  { createdAt: { gte: cutoff } },
+                  {
+                    AND: [
+                      { datePosted: { not: null } },
+                      { NOT: { datePosted: { endsWith: "ago" } } },
+                    ],
+                  },
+                ],
+              },
             ],
           },
         ],
@@ -84,11 +94,18 @@ export async function GET(req: Request) {
     }
     filtered.splice(200);
 
-    return NextResponse.json({
-      success: true,
-      data: filtered,
-      meta: { postedWithin, filter, count: filtered.length },
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        data: filtered,
+        meta: { postedWithin, filter, count: filtered.length },
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+        },
+      },
+    );
   } catch (err) {
     return NextResponse.json(
       { success: false, error: "Failed to fetch discovered jobs", message: sanitizeError(err) },

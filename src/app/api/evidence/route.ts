@@ -25,6 +25,17 @@ const CreateEvidenceSchema = z.object({
   bullets: z.array(BulletSchema).optional(),
 });
 
+const PRIVATE_CACHE_HEADERS = {
+  "Cache-Control": "private, max-age=15, stale-while-revalidate=30",
+};
+
+function parseOptionalInt(raw: string | null, min: number, max: number): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
 export async function GET(request: Request) {
   try {
     const userId = await getRequestUserId(request);
@@ -33,12 +44,18 @@ export async function GET(request: Request) {
     }
     const { searchParams } = new URL(request.url);
     const status = searchParams.get("status") || undefined;
+    const summary = searchParams.get("fields") === "summary";
+    const limit = parseOptionalInt(searchParams.get("limit"), 1, 200);
+    const offset = parseOptionalInt(searchParams.get("offset"), 0, 100_000);
 
     const [items, counts] = await Promise.all([
-      getEvidenceItems(status, userId),
+      getEvidenceItems(status, userId, { summary, limit, offset }),
       getEvidenceStatusCounts(userId).catch(() => undefined),
     ]);
-    return NextResponse.json({ success: true, data: items, ...(counts ? { counts } : {}) });
+    return NextResponse.json(
+      { success: true, data: items, ...(counts ? { counts } : {}) },
+      { headers: PRIVATE_CACHE_HEADERS }
+    );
   } catch (err) {
     return NextResponse.json(
       { success: false, error: "Failed to fetch evidence items", message: sanitizeError(err) },

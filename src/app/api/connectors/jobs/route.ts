@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { findFtsMatchingIngestedJobIds } from "@/lib/db/search-fts";
 import { JobSource, Prisma, WorkplaceType } from "@prisma/client";
 import { isWithinRadiusKm } from "@/lib/geo/geocoding";
 import { calculateBlendedScore, type ScoreBreakdown } from "@/lib/scoring/blended-sort";
@@ -94,14 +95,20 @@ export async function GET(req: NextRequest) {
     }
 
     if (search) {
-      andConditions.push({
-        OR: [
-          { companyName: { contains: search, mode: "insensitive" } },
-          { title: { contains: search, mode: "insensitive" } },
-          { location: { contains: search, mode: "insensitive" } },
-          { description: { contains: search, mode: "insensitive" } },
-        ],
-      });
+      const ftsIds = await findFtsMatchingIngestedJobIds(search);
+      const searchOr: Prisma.IngestedJobWhereInput[] = [
+        { companyName: { contains: search, mode: "insensitive" } },
+        { title: { contains: search, mode: "insensitive" } },
+        { location: { contains: search, mode: "insensitive" } },
+      ];
+      if (ftsIds !== null) {
+        if (ftsIds.length > 0) {
+          searchOr.push({ id: { in: ftsIds } });
+        }
+      } else {
+        searchOr.push({ description: { contains: search, mode: "insensitive" } });
+      }
+      andConditions.push({ OR: searchOr });
     }
 
     if (postedWithin && postedWithin !== "all") {
