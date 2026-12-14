@@ -431,10 +431,13 @@ export async function getJobsList(query: JobListQuery = {}) {
   }
 
   if (trimmedLoc) {
-    // Location matches only notes metadata (indexed via Job_notes_trgm_idx) so city names
-    // appearing solely in company names or role titles never produce false positives.
+    // Location matches notes metadata and rawDescription (never company or roleTitle,
+    // avoiding city-in-company false positives while still matching pasted jobs).
     andFilters.push({
-      notes: { contains: trimmedLoc, mode: "insensitive" },
+      OR: [
+        { notes: { contains: trimmedLoc, mode: "insensitive" } },
+        { rawDescription: { contains: trimmedLoc, mode: "insensitive" } },
+      ],
     });
   }
 
@@ -542,6 +545,7 @@ export async function getJobsList(query: JobListQuery = {}) {
       userId: true,
       company: true,
       roleTitle: true,
+      source: true,
       notes: true,
       isPlaceholder: true,
       createdAt: true,
