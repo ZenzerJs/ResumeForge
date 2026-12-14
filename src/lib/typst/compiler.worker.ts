@@ -1,10 +1,16 @@
-import { $typst, loadFonts } from "@myriaddreamin/typst.ts";
+import { $typst, createTypstCompiler, loadFonts } from "@myriaddreamin/typst.ts";
 
-export interface TypstWorkerRequest {
-  id: number;
-  kind: "svg" | "pdf";
-  source: string;
-}
+export type TypstWorkerRequest =
+  | {
+      id: number;
+      kind: "svg" | "pdf";
+      source: string;
+    }
+  | {
+      id: number;
+      kind: "warmup";
+      source?: undefined;
+    };
 
 export type TypstWorkerResponse =
   | {
@@ -21,10 +27,53 @@ export type TypstWorkerResponse =
     }
   | {
       id: number;
-      kind: "svg" | "pdf";
+      kind: "warmup";
+      ok: true;
+    }
+  | {
+      id: number;
+      kind: "svg" | "pdf" | "warmup";
       ok: false;
       errorMessage: string;
     };
+
+export const CORE_FONT_PATHS = [
+  "/fonts/typst/LibertinusSerif-Regular.otf",
+  "/fonts/typst/LibertinusSerif-Bold.otf",
+  "/fonts/typst/LibertinusSerif-Italic.otf",
+  "/fonts/typst/LibertinusSerif-BoldItalic.otf",
+  "/fonts/typst/DejaVuSansMono.ttf",
+] as const;
+
+export const EXTENDED_FONT_PATHS = [
+  "/fonts/typst/LibertinusSerif-Semibold.otf",
+  "/fonts/typst/LibertinusSerif-SemiboldItalic.otf",
+  "/fonts/typst/NewCM10-Regular.otf",
+  "/fonts/typst/NewCM10-Bold.otf",
+  "/fonts/typst/NewCM10-Italic.otf",
+  "/fonts/typst/NewCM10-BoldItalic.otf",
+  "/fonts/typst/NewCMMath-Regular.otf",
+  "/fonts/typst/NewCMMath-Book.otf",
+  "/fonts/typst/NewCMMath-Bold.otf",
+  "/fonts/typst/DejaVuSansMono-Bold.ttf",
+  "/fonts/typst/DejaVuSansMono-Oblique.ttf",
+  "/fonts/typst/DejaVuSansMono-BoldOblique.ttf",
+] as const;
+
+const EXTENDED_FONT_FAMILY_PATTERN = /\b(?:New Computer Modern|NewCM10|NewCMMath|NewCM)\b/i;
+const SEMIBOLD_WEIGHT_PATTERN = /weight\s*:\s*(?:"semibold"|600\b)/i;
+const UNESCAPED_MATH_PATTERN = /\$[^$\n]+\$/;
+
+/**
+ * Returns true when Typst source references NewCM/math/extra font weights that
+ * are excluded from the default ~1.5 MB resume font bundle.
+ */
+export function needsExtendedFonts(source: string): boolean {
+  if (EXTENDED_FONT_FAMILY_PATTERN.test(source)) return true;
+  if (SEMIBOLD_WEIGHT_PATTERN.test(source)) return true;
+  const withoutEscapedDollars = source.replace(/\\\$/g, "");
+  return UNESCAPED_MATH_PATTERN.test(withoutEscapedDollars);
+}
 
 interface WorkerGlobalLike {
   location?: { origin?: string };
@@ -32,13 +81,14 @@ interface WorkerGlobalLike {
   postMessage: (message: TypstWorkerResponse, transfer?: Transferable[]) => void;
 }
 
-const workerScope = self as unknown as WorkerGlobalLike;
+const workerScope = typeof self !== "undefined" ? (self as unknown as WorkerGlobalLike) : null;
 
 let isInitialized = false;
+let extendedFontsLoaded = false;
 let workerQueue: Promise<void> = Promise.resolve();
 
 function resolveAssetUrl(path: string): string {
-  const origin = workerScope.location?.origin;
+  const origin = workerScope?.location?.origin;
   if (origin && origin !== "null") {
     return new URL(path, origin).toString();
   }
@@ -56,38 +106,24 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
 
 type WasmBindgenModuleOption = { module_or_path: string };
 
-async function ensureTypstInitialized() {
-  if (isInitialized) return;
-  $typst.setCompilerInitOptions({
+function buildCompilerInitOptions(fontPaths: readonly string[]) {
+  return {
     getModule: () =>
       ({
         module_or_path: resolveAssetUrl("/wasm/typst_ts_web_compiler_bg.wasm"),
       }) satisfies WasmBindgenModuleOption as unknown as string,
     beforeBuild: [
       loadFonts(
-        [
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-Regular.otf"),
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-Bold.otf"),
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-Italic.otf"),
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-BoldItalic.otf"),
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-Semibold.otf"),
-          resolveAssetUrl("/fonts/typst/LibertinusSerif-SemiboldItalic.otf"),
-          resolveAssetUrl("/fonts/typst/NewCM10-Regular.otf"),
-          resolveAssetUrl("/fonts/typst/NewCM10-Bold.otf"),
-          resolveAssetUrl("/fonts/typst/NewCM10-Italic.otf"),
-          resolveAssetUrl("/fonts/typst/NewCM10-BoldItalic.otf"),
-          resolveAssetUrl("/fonts/typst/NewCMMath-Regular.otf"),
-          resolveAssetUrl("/fonts/typst/NewCMMath-Book.otf"),
-          resolveAssetUrl("/fonts/typst/NewCMMath-Bold.otf"),
-          resolveAssetUrl("/fonts/typst/DejaVuSansMono.ttf"),
-          resolveAssetUrl("/fonts/typst/DejaVuSansMono-Bold.ttf"),
-          resolveAssetUrl("/fonts/typst/DejaVuSansMono-Oblique.ttf"),
-          resolveAssetUrl("/fonts/typst/DejaVuSansMono-BoldOblique.ttf"),
-        ],
+        fontPaths.map((fontPath) => resolveAssetUrl(fontPath)),
         { assets: false },
       ),
     ],
-  });
+  };
+}
+
+async function ensureTypstInitialized() {
+  if (isInitialized) return;
+  $typst.setCompilerInitOptions(buildCompilerInitOptions(CORE_FONT_PATHS));
   $typst.setRendererInitOptions({
     getModule: () =>
       ({
@@ -97,62 +133,86 @@ async function ensureTypstInitialized() {
   isInitialized = true;
 }
 
-workerScope.onmessage = (event: MessageEvent<TypstWorkerRequest>) => {
-  const request = event.data;
-  if (!request || typeof request.id !== "number") return;
+async function ensureExtendedFontsLoaded(source: string) {
+  if (extendedFontsLoaded || !needsExtendedFonts(source)) return;
+  const extendedCompiler = createTypstCompiler();
+  await extendedCompiler.init(
+    buildCompilerInitOptions([...CORE_FONT_PATHS, ...EXTENDED_FONT_PATHS]),
+  );
+  $typst.setCompiler(extendedCompiler);
+  extendedFontsLoaded = true;
+}
 
-  void serialized(async () => {
-    try {
-      await ensureTypstInitialized();
-      if (request.kind === "svg") {
-        const svgResult = await $typst.svg({ mainContent: request.source });
-        if (!svgResult) {
+if (workerScope) {
+  workerScope.onmessage = (event: MessageEvent<TypstWorkerRequest>) => {
+    const request = event.data;
+    if (!request || typeof request.id !== "number") return;
+
+    void serialized(async () => {
+      try {
+        await ensureTypstInitialized();
+        if (request.kind === "warmup") {
+          await $typst.getCompiler();
           workerScope.postMessage({
             id: request.id,
-            kind: "svg",
-            ok: false,
-            errorMessage: "Compilation produced empty output.",
+            kind: "warmup",
+            ok: true,
           });
           return;
         }
-        workerScope.postMessage({
-          id: request.id,
-          kind: "svg",
-          ok: true,
-          svg: svgResult,
-        });
-        return;
-      }
 
-      const pdfBytes = await $typst.pdf({ mainContent: request.source });
-      if (!pdfBytes) {
+        await ensureExtendedFontsLoaded(request.source);
+
+        if (request.kind === "svg") {
+          const svgResult = await $typst.svg({ mainContent: request.source });
+          if (!svgResult) {
+            workerScope.postMessage({
+              id: request.id,
+              kind: "svg",
+              ok: false,
+              errorMessage: "Compilation produced empty output.",
+            });
+            return;
+          }
+          workerScope.postMessage({
+            id: request.id,
+            kind: "svg",
+            ok: true,
+            svg: svgResult,
+          });
+          return;
+        }
+
+        const pdfBytes = await $typst.pdf({ mainContent: request.source });
+        if (!pdfBytes) {
+          workerScope.postMessage({
+            id: request.id,
+            kind: "pdf",
+            ok: false,
+            errorMessage: "Failed to compile Typst document to PDF.",
+          });
+          return;
+        }
+
+        // Copy into an owned Uint8Array so transferring never detaches WASM memory.
+        const ownedBytes = pdfBytes.slice();
+        workerScope.postMessage(
+          {
+            id: request.id,
+            kind: "pdf",
+            ok: true,
+            pdf: ownedBytes,
+          },
+          [ownedBytes.buffer],
+        );
+      } catch (err) {
         workerScope.postMessage({
           id: request.id,
-          kind: "pdf",
+          kind: request.kind,
           ok: false,
-          errorMessage: "Failed to compile Typst document to PDF.",
+          errorMessage: err instanceof Error ? err.message : String(err),
         });
-        return;
       }
-
-      // Copy into an owned Uint8Array so transferring never detaches WASM memory.
-      const ownedBytes = pdfBytes.slice();
-      workerScope.postMessage(
-        {
-          id: request.id,
-          kind: "pdf",
-          ok: true,
-          pdf: ownedBytes,
-        },
-        [ownedBytes.buffer],
-      );
-    } catch (err) {
-      workerScope.postMessage({
-        id: request.id,
-        kind: request.kind,
-        ok: false,
-        errorMessage: err instanceof Error ? err.message : String(err),
-      });
-    }
-  });
-};
+    });
+  };
+}

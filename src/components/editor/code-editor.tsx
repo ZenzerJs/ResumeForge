@@ -366,6 +366,11 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     }
   }, [mode, value]);
 
+  const parsedManagedResume = useMemo(
+    () => (editorMode === "visual" ? parseManagedResume(value) : null),
+    [editorMode, value],
+  );
+
   const handleAddReviewMarker = useCallback(() => {
     const view = editorRef.current?.view;
     if (!view) return;
@@ -543,7 +548,11 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
 
       <div className="relative flex-1 overflow-auto bg-inset">
         {editorMode === "visual" ? (
-          parseManagedResume(value) ? <ManagedResumeForm value={value} onChange={onChange} /> : <ResumeFormBuilder value={value} onChange={onChange} />
+          parsedManagedResume ? (
+            <ManagedResumeForm value={value} onChange={onChange} parsedManaged={parsedManagedResume} />
+          ) : (
+            <ResumeFormBuilder value={value} onChange={onChange} />
+          )
         ) : (
           <CodeMirror
             ref={editorRef}

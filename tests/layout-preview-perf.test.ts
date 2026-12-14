@@ -131,4 +131,123 @@ describe("PERF-02b compiler measurement deduplication and selective page renderi
       });
     }
   });
+
+  it("compiles, counts, and renders requested pages in a single PDF.js pass using WebP blob URLs", async () => {
+    const originalWindow = globalThis.window;
+    const originalWorker = globalThis.Worker;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const fakePdf = new Uint8Array([37, 80, 68, 70]);
+    const revoked: string[] = [];
+    let toBlobFormat = "";
+    let workerPostCount = 0;
+
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onmessageerror: ((event: MessageEvent) => void) | null = null;
+      postMessage(msg: { id: number; kind: string }) {
+        workerPostCount += 1;
+        setTimeout(() => {
+          this.onmessage?.({
+            data: { id: msg.id, ok: true, kind: "pdf", pdf: fakePdf },
+          } as MessageEvent);
+        }, 5);
+      }
+      terminate() {}
+    }
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        document: {
+          createElement: () => ({
+            width: 0,
+            height: 0,
+            getContext: () => ({}),
+            toBlob: (cb: (blob: Blob | null) => void, type?: string) => {
+              toBlobFormat = type ?? "";
+              cb(new Blob(["webp-bytes"], { type: type ?? "image/webp" }));
+            },
+            toDataURL: () => "data:image/png;base64,FALLBACK",
+          }),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "Worker", {
+      configurable: true,
+      value: FakeWorker,
+    });
+    URL.createObjectURL = () => "blob:mock-page-1";
+    URL.revokeObjectURL = (url: string) => {
+      revoked.push(url);
+    };
+
+    try {
+      vi.resetModules();
+      const { measureAndRenderTypstPages, revokePdfPageUrls } = await import("@/lib/typst/compiler");
+      const result = await measureAndRenderTypstPages("single-pass-source", [1]);
+
+      expect(workerPostCount).toBe(1);
+      expect(getDocumentCallCount).toBe(1);
+      expect(result.pageCount).toBe(3);
+      expect(renderedPagesSpy).toEqual([1]);
+      expect(toBlobFormat).toBe("image/webp");
+      expect(result.renderedPages[1]).toBe("blob:mock-page-1");
+
+      revokePdfPageUrls([result.renderedPages[1], "data:image/png;base64,IGNORED", undefined]);
+      expect(revoked).toEqual(["blob:mock-page-1"]);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: originalWindow,
+      });
+      Object.defineProperty(globalThis, "Worker", {
+        configurable: true,
+        value: originalWorker,
+      });
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
+
+  it("loads only 5 core fonts by default and detects when extended fonts are required", async () => {
+    const { CORE_FONT_PATHS, EXTENDED_FONT_PATHS, needsExtendedFonts } = await import(
+      "@/lib/typst/compiler.worker"
+    );
+
+    expect(CORE_FONT_PATHS).toHaveLength(5);
+    expect(EXTENDED_FONT_PATHS.length).toBeGreaterThan(0);
+
+    // Standard Libertinus resume and escaped currency signs should stay on core fonts.
+    expect(needsExtendedFonts('= Jane Doe\nSaved \\$50k annually and \\$120k total.')).toBe(false);
+    // Math mode, New Computer Modern, and semibold weight trigger extended fonts.
+    expect(needsExtendedFonts('Solved $O(n log n)$ optimization.')).toBe(true);
+    expect(needsExtendedFonts('#set text(font: "New Computer Modern")')).toBe(true);
+    expect(needsExtendedFonts('#text(weight: "semibold")[Summary]')).toBe(true);
+  });
+
+  it("warms up the Typst worker once without duplicating warmup messages", async () => {
+    const { createTypstCompilerClient } = await import("@/lib/typst/compiler");
+    const posted: unknown[] = [];
+
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onmessageerror: ((event: MessageEvent) => void) | null = null;
+      postMessage(msg: unknown) {
+        posted.push(msg);
+      }
+      terminate() {}
+    }
+
+    const client = createTypstCompilerClient({
+      isBrowser: () => true,
+      createWorker: () => new FakeWorker(),
+    });
+
+    client.warmup();
+    client.warmup();
+    expect(posted).toEqual([{ id: 0, kind: "warmup" }]);
+  });
 });
