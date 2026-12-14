@@ -1,5 +1,12 @@
 "use client";
 
+import { fetchWithUsage } from "@/lib/ai/usage";
+
+import { useServerReview } from "@/components/ai/server-review";
+
+import { workspaceStorage, workspaceSession, workspaceInvalidated } from "@/lib/workspace-storage";
+import { recordRecent } from "@/lib/tailor/recent-items";
+
 import React, { useState, useEffect, useLayoutEffect, useRef, useDeferredValue, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -20,21 +27,21 @@ import {
   RefreshCw,
   Check,
 } from "lucide-react";
-import { JobRequirementsSchema, type JobRequirements } from "@/lib/jd-parser/types";
+import { JobRequirementsSchema, type RequirementTerm, type JobRequirements } from "@/lib/jd-parser/types";
 import { RoleProfile, ROLE_PROFILES, AtsEvaluationResult } from "@/lib/ats-evaluator/types";
 import { auditResume } from "@/lib/diagnostics/auditResume";
+import { subscribeAiChanges } from "@/lib/ai/client-changes";
 import {
-  BYOK_UPDATED_EVENT,
   getActiveConfig,
   markProviderConnectionStatus,
   resolveClientProviderConfig,
 } from "@/lib/byok-vault";
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
-import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { fetchDemoConfig, fetchSessionPayload, fetchSessionUser } from "@/components/auth/session-user";
 import { DEMO_EVIDENCE, DEMO_JOB, DEMO_RESUME_SOURCE } from "@/lib/demo-samples";
 import { readApiResponse } from "@/lib/api-error";
-import { parseJobDescription } from "@/lib/jd-parser/parser";
+import { applyRequirementCorrections, parseJobDescription } from "@/lib/jd-parser/parser";
 import {
   hasUnverifiedMarker,
   matchEvidenceToRequirements,
@@ -102,6 +109,7 @@ import {
 import type { CoverLetterResponse } from "@/lib/ai/cover-letter-schema";
 import type {
   PatchDecision,
+  PatchDiffReviewHandle,
   EvidenceMetadataEntry,
   StructuredPatchError,
 } from "./patch-diff-review";
@@ -121,6 +129,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
+import { DraftIllustration } from "@/components/design-system/workspace-art";
+import art from "@/components/design-system/workspace-art.module.css";
 import { PageSkeleton } from "@/components/design-system/page-skeleton";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
 import { JD_PASTE_TEMPLATE, convertHtmlToCleanMarkdown } from "@/lib/ingestion/jd-format";
@@ -129,9 +139,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { QuickAddEvidenceModal } from "./quick-add-evidence-modal";
 import {
   parseJobDescriptionDocument,
-  createUserRequirement,
   JobDescriptionDocument,
-  ProvenanceRequirement,
 } from "@/lib/jd/document-pipeline";
 import { Plus, Columns3 } from "lucide-react";
 import { TechDiffPillList } from "@/components/tracker/tech-diff-pill-list";
@@ -146,7 +154,9 @@ import {
   clearActiveApplicationContext,
   clearPendingReviewChoices,
   createSaveBeforeNavigationController,
+  isValidContextId,
   normalizeEditorModeParam,
+  normalizeSampleJobParam,
   normalizeTailorTabParam,
   readActiveApplicationContext,
   readPendingReviewChoices,
@@ -158,6 +168,7 @@ import {
   type ApplicationAccountScope,
   type EditorModeParam,
   type TailorWorkspaceTab,
+  type SampleJobKind,
 } from "@/lib/tailor/application-context";
 
 interface RankedMatch {
@@ -196,6 +207,8 @@ Requirements:
 Preferred:
 - Experience with Docker or cloud platforms (AWS/GCP).
 - Coursework or projects in distributed systems or full-stack web apps.`;
+
+const TAILOR_DRAFT_STORAGE_KEY = "resumeforge_active_tailor_job";
 
 const SAMPLE_BACKEND_JD = `Senior Backend Engineer — Nova Labs
 
@@ -458,6 +471,12 @@ export function transitionTailorNavigation(
   };
 }
 
+function isSamplePosting(company: string, description: string) {
+  return description === DEMO_JOB.rawDescription ||
+    (company === "Nova Labs" && (description === SAMPLE_INTERN_JD || description === SAMPLE_BACKEND_JD)) ||
+    (company === "WebCraft Systems" && description === SAMPLE_FRONTEND_JD);
+}
+
 export function shouldAutoFillRoleTitle(options: {
   parsedRoleTitle?: string | null;
   currentRoleTitle: string;
@@ -471,34 +490,49 @@ export function shouldAutoFillRoleTitle(options: {
   return true;
 }
 
+export function getEditSetupMessage(step: "job" | "resume" | "evidence" | "provider", demo: boolean, savedProvider: boolean) {
+  switch (step) {
+    case "job": return "Extract job requirements before requesting AI edits.";
+    case "resume": return demo
+      ? "Save a resume draft in the Editor before requesting AI edits."
+      : "Save and freeze a master resume in the Editor before requesting AI edits.";
+    case "evidence": return "Verify an item in the Evidence Bank before requesting AI edits.";
+    case "provider": return savedProvider
+      ? "Test your saved AI provider connection in Settings before requesting edits."
+      : "No AI provider configured. Connect a provider in Settings to request edits.";
+  }
+}
+
 export function TailorWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const jobIdParam = searchParams.get("jobId");
   const newParam = searchParams.get("new");
   const actionParam = searchParams.get("action");
-  const sampleParam = searchParams.get("sample");
+  const sampleKind = normalizeSampleJobParam(searchParams.get("sample"));
   const variantIdParam = searchParams.get("variantId");
+  const resumeIdParam = searchParams.get("resumeId");
   const modeParam = searchParams.get("mode");
   const isExplicitNewEntry =
-    newParam === "1" || newParam === "true" || actionParam === "new";
-  const isFrontendSampleEntry = sampleParam === "frontend";
-  const isBackendSampleEntry = sampleParam === "backend";
-  const isExplicitSampleEntry = Boolean(sampleParam);
-  const hasExplicitEntryOverride = Boolean(
-    jobIdParam || isExplicitNewEntry || isExplicitSampleEntry || variantIdParam || searchParams.get("resumeId")
-  );
-  const hasInitialJobId = useRef(Boolean(jobIdParam || isExplicitNewEntry || isExplicitSampleEntry));
+    newParam === "1" || newParam === "true" || newParam === "yes" || newParam === "draft" ||
+    actionParam === "new";
+  const isFrontendSampleEntry = sampleKind === "frontend";
+  const isBackendSampleEntry = sampleKind === "backend";
+  const isExplicitSampleEntry = Boolean(sampleKind);
+  const hasExplicitEntryOverride = Boolean(jobIdParam || isExplicitNewEntry || isExplicitSampleEntry || variantIdParam || resumeIdParam);
+  const startWithSample = isExplicitSampleEntry && !jobIdParam && !isExplicitNewEntry;
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [showEditSetup, setShowEditSetup] = useState(false);
 
   const [company, setCompany] = useState(
-    jobIdParam || isExplicitNewEntry
+    !startWithSample
       ? ""
       : isFrontendSampleEntry
         ? "WebCraft Systems"
         : "Nova Labs"
   );
   const [roleTitle, setRoleTitle] = useState(
-    jobIdParam || isExplicitNewEntry
+    !startWithSample
       ? ""
       : isFrontendSampleEntry
         ? "Frontend Engineer"
@@ -507,7 +541,7 @@ export function TailorWorkspace() {
           : "Software Engineering Intern"
   );
   const [rawDescription, setRawDescription] = useState(
-    jobIdParam || isExplicitNewEntry
+    !startWithSample
       ? ""
       : isFrontendSampleEntry
         ? SAMPLE_FRONTEND_JD
@@ -517,7 +551,7 @@ export function TailorWorkspace() {
   );
 
   const [extractedRequirements, setExtractedRequirements] = useState<JobRequirements | null>(
-    jobIdParam || isExplicitNewEntry
+    !startWithSample
       ? null
       : isFrontendSampleEntry
         ? parseJobDescription(SAMPLE_FRONTEND_JD)
@@ -571,8 +605,11 @@ export function TailorWorkspace() {
   const selectTab = useCallback(
     (nextTab: TailorWorkspaceTab, options?: { preserveReturnRoute?: boolean }) => {
       setNavState((prev) => transitionTailorNavigation(prev, nextTab, options));
-      if (accountScopeRef.current.scopeResolved !== false) {
-        updateActiveApplicationContext({ tab: nextTab }, accountScopeRef.current);
+      if (savedJobIdRef.current) {
+        updateActiveApplicationContext(
+          { jobId: savedJobIdRef.current, tab: nextTab },
+          accountScopeRef.current
+        );
       }
       if (typeof window !== "undefined") {
         const url = new URL(window.location.href);
@@ -612,7 +649,8 @@ export function TailorWorkspace() {
     }
   }, [focusJobDescription]);
   const [newUserReqText, setNewUserReqText] = useState("");
-  const [customUserReqs, setCustomUserReqs] = useState<ProvenanceRequirement[]>([]);
+  const corrections = useRef<RequirementTerm[]>([]);
+  const withCorrections = (parsed: JobRequirements) => applyRequirementCorrections(parsed, corrections.current);
 
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
   const needsJobDoc = jobInfoSubTab === "structured" || isDiagnosticsOpen;
@@ -667,6 +705,7 @@ export function TailorWorkspace() {
   const [patchError, setPatchError] = useState<string | null>(null);
   const [structuredPatchError, setStructuredPatchError] = useState<StructuredPatchError | null>(null);
   const [selectedPatchId, setSelectedPatchId] = useState<string | null>(null);
+  const patchReviewRef = useRef<PatchDiffReviewHandle>(null);
   const [secondaryDeskTab, setSecondaryDeskTab] = useState<"preview" | "ats" | "job">("preview");
   const [showJobContextSheet, setShowJobContextSheet] = useState(false);
   const [showTypstSource, setShowTypstSource] = useState(false);
@@ -744,6 +783,7 @@ export function TailorWorkspace() {
   useEffect(() => {
     if (!hasUnsavedWork) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (workspaceInvalidated()) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -782,23 +822,18 @@ export function TailorWorkspace() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handleRefresh = (event: Event) => {
-      if (event.type !== "focus") providerConfigRevision.current++;
-      void refreshProviderStatus();
-    };
+    const handleRefresh = () => { void refreshProviderStatus(); };
     window.addEventListener("focus", handleRefresh);
-    window.addEventListener("storage", handleRefresh);
-    window.addEventListener(BYOK_UPDATED_EVENT, handleRefresh);
     return () => {
       window.removeEventListener("focus", handleRefresh);
-      window.removeEventListener("storage", handleRefresh);
-      window.removeEventListener(BYOK_UPDATED_EVENT, handleRefresh);
     };
   }, [refreshProviderStatus]);
 
   const [atsResult, setAtsResult] = useState<AtsEvaluationResult | null>(null);
 
-  const loadEvidenceMetadata = useCallback(async (isDemoMode?: boolean) => {
+  const evidenceLoad = useRef(0);
+  const loadEvidenceMetadata = useCallback(async (localOnly: boolean) => {
+    const sequence = ++evidenceLoad.current;
     const buildMap = (items: Array<{
       id: string;
       title?: string;
@@ -806,7 +841,7 @@ export function TailorWorkspace() {
       dates?: string | null;
       status?: string;
       verifiedSummary?: string;
-      bullets?: Array<{ id: string; text: string }>;
+      bullets?: Array<{ id: string; text: string; verified?: boolean }>;
     }>) => {
       const next: Record<string, EvidenceMetadataEntry> = {};
       for (const item of items) {
@@ -814,7 +849,7 @@ export function TailorWorkspace() {
         const bulletTexts: Record<string, string> = {};
         if (Array.isArray(item.bullets)) {
           for (const bullet of item.bullets) {
-            if (bullet?.id && bullet.text) {
+            if (bullet?.id && bullet.verified === true && bullet.text && !hasUnverifiedMarker(bullet.text)) {
               bulletTexts[bullet.id] = bullet.text;
             }
           }
@@ -824,7 +859,7 @@ export function TailorWorkspace() {
           title: item.title || item.id,
           organization: item.organization ?? null,
           dates: item.dates ?? null,
-          status: item.status || "verified",
+          status: item.status || "draft",
           verifiedSummary: item.verifiedSummary || "",
           bulletTexts,
         };
@@ -833,15 +868,13 @@ export function TailorWorkspace() {
     };
 
     try {
-      if (isDemoMode && typeof window !== "undefined") {
-        const evidence = getDemoContextFromBrowser()?.evidenceItems ?? [];
-        setVerifiedEvidenceCount(evidence.length);
-        setSampleEvidenceCount(evidence.filter((item) => item.id.startsWith("demo-sample-")).length);
-        const raw = localStorage.getItem("resumeforge_guest_evidence");
-        const parsed = raw ? JSON.parse(raw) : [];
-        if (Array.isArray(parsed)) {
-          setEvidenceMetadata(buildMap(parsed));
-        }
+      if (localOnly) {
+        const parsed = JSON.parse(workspaceStorage.getItem("resumeforge_guest_evidence") ?? "[]");
+        const metadata = buildMap(Array.isArray(parsed) ? parsed : []);
+        const verified = Object.values(metadata).filter(item => item.status === "verified");
+        setVerifiedEvidenceCount(verified.length);
+        setSampleEvidenceCount(verified.filter(item => item.id.startsWith("demo-sample-")).length);
+        setEvidenceMetadata(metadata);
         return;
       }
 
@@ -856,10 +889,11 @@ export function TailorWorkspace() {
           dates?: string | null;
           status?: string;
           verifiedSummary?: string;
-          bullets?: Array<{ id: string; text: string }>;
+          bullets?: Array<{ id: string; text: string; verified?: boolean }>;
         }>;
       }>(res);
 
+      if (sequence !== evidenceLoad.current || workspaceInvalidated()) return;
       if (ok && json?.success && Array.isArray(json.data) && !json.guest) {
         setVerifiedEvidenceCount(json.data.filter((item) => item.status === "verified").length);
         setEvidenceMetadata(buildMap(json.data));
@@ -867,14 +901,7 @@ export function TailorWorkspace() {
       }
 
       setVerifiedEvidenceCount(ok && json?.guest ? 0 : null);
-
-      if (typeof window !== "undefined") {
-        const raw = localStorage.getItem("resumeforge_guest_evidence");
-        const parsed = raw ? JSON.parse(raw) : [];
-        if (Array.isArray(parsed)) {
-          setEvidenceMetadata(buildMap(parsed));
-        }
-      }
+      setEvidenceMetadata({});
     } catch {
       setVerifiedEvidenceCount((count) => count ?? null);
     }
@@ -892,10 +919,11 @@ export function TailorWorkspace() {
   useEffect(() => {
     async function loadMasterOrStarterResume() {
       try {
-        const [config, sessionUser] = await Promise.all([
+        const [config, session] = await Promise.all([
           fetchDemoConfig(),
-          fetchSessionUser(),
+          fetchSessionPayload(),
         ]);
+        const sessionUser = session.data;
         const resolvedScope: ApplicationAccountScope = {
           userId: sessionUser?.id ?? null,
           demoMode: config?.demoMode === true,
@@ -904,10 +932,7 @@ export function TailorWorkspace() {
         setAccountScope(resolvedScope);
         accountScopeRef.current = resolvedScope;
 
-        const entry = resolveTailorEntryContext(searchParams, resolvedScope, {
-          explicitNewJob: isExplicitNewEntry,
-          explicitSample: isFrontendSampleEntry ? "frontend" : isExplicitSampleEntry ? true : false,
-        });
+        const entry = resolveTailorEntryContext(searchParams, resolvedScope);
         if (entry.variantId) setActiveVariantId(entry.variantId);
         if (entry.mode) setEditorMode(entry.mode);
         if (entry.source === "stored-active" && entry.jobId) {
@@ -941,27 +966,40 @@ export function TailorWorkspace() {
             // Fall back cleanly to isolated sample sandbox
           }
         }
+        if (entry.source === "explicit-new" && newParam === "draft") {
+          try {
+            const draft = JSON.parse(workspaceSession.getItem(TAILOR_DRAFT_STORAGE_KEY) ?? "null");
+            if (
+              draft?.scopeKey === resolveApplicationScopeKey(resolvedScope) &&
+              draft.job && !draft.job.jobId && !draft.job.rawDescription
+            ) {
+              setCompany(typeof draft.job.company === "string" ? draft.job.company : "");
+              setRoleTitle(typeof draft.job.roleTitle === "string" ? draft.job.roleTitle : "");
+              setHasExplicitJobSelection(true);
+            }
+          } catch {
+            // The draft is unavailable in this browser session.
+          }
+        }
+
+        if (session.guest && !config.demoMode) {
+          await loadEvidenceMetadata(true);
+          // Reading a personal draft does not turn it into a frozen master.
+          const draft = workspaceStorage.getItem("resumeforge_typst_source") ?? "";
+          setMasterTypstSource(draft);
+          setActiveVariantContent(draft);
+          setResumeReady(false);
+          return;
+        }
 
         if (config?.demoMode) {
           setIsDemo(true);
-          initializeDemoSamples();
-          let localSource = localStorage.getItem("resumeforge_typst_source");
-          if (!localSource) {
-            const starterResponse = await fetch("/templates/starter-resume.typ").catch(() => null);
-            localSource = starterResponse?.ok ? await starterResponse.text() : `// Local demo draft\n= Resume\n\n== Skills\nTypeScript, PostgreSQL\n`;
-            localStorage.setItem("resumeforge_typst_source", localSource);
-            localStorage.setItem("resumeforge_has_guest_draft", "true");
-          }
+          if (startWithSample || entry.jobId === DEMO_JOB.id) initializeDemoSamples();
+          const localSource = workspaceStorage.getItem("resumeforge_typst_source") ?? "";
           setMasterTypstSource(localSource);
           setActiveVariantContent(localSource);
           setResumeReady(Boolean(localSource));
-          if (!hasInitialJobId.current && entry.source !== "stored-active" && !hasExplicitEntryOverride) {
-            setCompany(DEMO_JOB.company);
-            setRoleTitle(DEMO_JOB.roleTitle);
-            setRawDescription(DEMO_JOB.rawDescription);
-            setExtractedRequirements(DEMO_JOB.requirements);
-          }
-          const frozen = localStorage.getItem("resumeforge_demo_master_facts");
+          const frozen = workspaceStorage.getItem("resumeforge_demo_master_facts");
           try {
             setMasterFactsSnapshot(frozen ? JSON.parse(frozen) as ResumeFacts : null);
           } catch {
@@ -1112,6 +1150,7 @@ export function TailorWorkspace() {
         return false;
       }
       savedJobIdRef.current = jobId;
+      recordRecent("job", jobId);
       setSavedJobId(jobId);
       setHasExplicitJobSelection(true);
       if (current.searchParams.get("jobId") !== jobId || isExplicitNewEntry || isExplicitSampleEntry) {
@@ -1126,7 +1165,7 @@ export function TailorWorkspace() {
     const saveLocalGuestJob = (targetId?: string | null): string | null => {
       const localId = targetId || `guest-job-${Date.now()}`;
       try {
-        const list = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") ?? "[]");
+        const list = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") ?? "[]");
         if (!Array.isArray(list)) throw new Error("Invalid local job storage.");
         const idx = list.findIndex((item) => item?.id === localId);
         const existingRecord = idx >= 0 ? list[idx] : {};
@@ -1137,11 +1176,13 @@ export function TailorWorkspace() {
           roleTitle: payload.roleTitle || "Target Role",
           rawDescription: payload.rawDescription,
           requirements: payload.extractedRequirements,
+          extractedRequirements: payload.extractedRequirements,
+          requirementsStatus: payload.extractedRequirements ? "ready" : "unparsed",
           status: existingRecord?.status || "SAVED",
         };
         if (idx >= 0) list[idx] = nextRecord;
         else list.unshift(nextRecord);
-        localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list));
+        workspaceStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list));
       } catch {
         setSaveStatus("Could not save the job in this browser. Your edits are still here.");
         return null;
@@ -1292,42 +1333,45 @@ export function TailorWorkspace() {
     return run;
   };
 
+  const privacy = useServerReview();
+  const patchInputRevision = React.useRef(0);
+  const invalidatePatchRequest = useCallback(() => {
+    patchInputRevision.current++;
+    const controller = generatePatchesAbortRef.current;
+    if (!controller) return;
+    controller.abort();
+    generatePatchesAbortRef.current = null;
+    setIsGeneratingPatches(false);
+    setPatchStage("done");
+  }, []);
+  React.useLayoutEffect(() => {
+    invalidatePatchRequest();
+  }, [rawDescription, roleTitle, company, extractedRequirements, masterTypstSource, activeVariantContent,
+    accountScope, activeVariantId, selectedRoleProfile, invalidatePatchRequest]);
+  useEffect(() => subscribeAiChanges(kind => {
+    invalidatePatchRequest();
+    if (kind === "provider") {
+      providerConfigRevision.current++;
+      void refreshProviderStatus();
+    } else if (kind === "evidence") {
+      const scope = accountScopeRef.current;
+      if (scope.scopeResolved !== false) void loadEvidenceMetadata(Boolean(scope.demoMode || !scope.userId));
+    }
+  }), [invalidatePatchRequest, loadEvidenceMetadata, refreshProviderStatus]);
+
   const handleGeneratePatches = async () => {
+    const inputRevision = patchInputRevision.current;
+    if (generatePatchesAbortRef.current && !generatePatchesAbortRef.current.signal.aborted) return;
     if (!extractedRequirements || nextStep) {
-      const message = nextStep === "resume"
-        ? isDemo ? "Save a resume draft in the Editor first." : "Save and freeze your master resume in the Editor first."
-        : nextStep === "evidence" ? "Add or verify an item in the Evidence Bank first."
-        : nextStep === "provider"
-          ? providerConfigStatus.hasSavedConfig
-            ? "AI provider is saved but not verified. Test your connection in Settings before generating edits."
-            : "No AI provider configured. Please configure your API key in Settings."
-        : "Extract requirements from the job description first.";
+      setShowEditSetup(true);
+      setGuideOpen(false);
       setStructuredPatchError(null);
-      setPatchError(message);
-      setPatchStage("error");
+      setPatchError(null);
+      setPatchStage("done");
       return;
     }
 
-    const attemptedConfigRevision = providerConfigRevision.current;
-    const [aiSettings, activeConfig, demoConfig] = await Promise.all([
-      resolveClientProviderConfig(),
-      getActiveConfig(),
-      fetchDemoConfig(),
-    ]);
-
-    if (!aiSettings) {
-      setPatchError("No AI provider configured. Please configure your API key in Settings.");
-      setPatchStage("error");
-      return;
-    }
-
-    if (!demoConfig.demoMode && !activeConfig.verified) {
-      setPatchError("AI provider is saved but not verified. Test your connection in Settings before generating edits.");
-      setPatchStage("error");
-      return;
-    }
-
-    generatePatchesAbortRef.current?.abort();
+    setShowEditSetup(false);
     const controller = new AbortController();
     generatePatchesAbortRef.current = controller;
 
@@ -1338,7 +1382,23 @@ export function TailorWorkspace() {
     setShowErrorTechDetails(false);
 
     try {
+      const attemptedConfigRevision = providerConfigRevision.current;
+      const [aiSettings, activeConfig, demoConfig] = await Promise.all([
+        resolveClientProviderConfig(),
+        getActiveConfig(),
+        fetchDemoConfig(),
+      ]);
       if (controller.signal.aborted) return;
+      if (!aiSettings) {
+        setPatchError("No AI provider configured. Please configure your API key in Settings.");
+        setPatchStage("error");
+        return;
+      }
+      if (!demoConfig.demoMode && !activeConfig.verified) {
+        setPatchError("AI provider is saved but not verified. Test your connection in Settings before generating edits.");
+        setPatchStage("error");
+        return;
+      }
       const isDemo = demoConfig?.demoMode === true;
       let jobId: string | null = null;
       let demoContext: ReturnType<typeof getDemoContextFromBrowser>;
@@ -1356,36 +1416,46 @@ export function TailorWorkspace() {
         if (!jobId) throw new Error("Failed to save job posting before patch generation.");
       }
 
+      const url = isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches";
+      const decision = await privacy.review("patches", url, {
+        providerConfig: {
+          provider: aiSettings.provider,
+          apiKey: aiSettings.apiKey,
+          baseUrl: aiSettings.baseUrl || undefined,
+          model: aiSettings.model || undefined,
+        },
+        jobRequirements: {
+          requiredSkills: extractedRequirements.requiredSkills,
+          preferredSkills: extractedRequirements.preferredSkills,
+          domainTerms: extractedRequirements.domainTerms,
+          roleTitle: roleTitle || undefined,
+          company: company || undefined,
+        },
+        ...(isDemo ? (demoContext || {}) : { jobId }),
+      }, () =>
+        !controller.signal.aborted &&
+        providerConfigRevision.current === attemptedConfigRevision &&
+        (isDemo || savedJobIdRef.current === jobId) &&
+        patchInputRevision.current === inputRevision &&
+        (!isDemo || JSON.stringify(getDemoContextFromBrowser()) === JSON.stringify(demoContext)),
+        controller.signal
+      );
+      if (!decision) {
+        setPatchStage("done");
+        return;
+      }
       setPatchStage("writing");
-      const res = await fetch(isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches", {
+      const res = await fetchWithUsage(decision.usage, url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({
-          providerConfig: {
-            provider: aiSettings.provider,
-            apiKey: aiSettings.apiKey,
-            baseUrl: aiSettings.baseUrl || undefined,
-            model: aiSettings.model || undefined,
-          },
-          jobRequirements: {
-            requiredSkills: extractedRequirements.requiredSkills,
-            preferredSkills: extractedRequirements.preferredSkills,
-            domainTerms: extractedRequirements.domainTerms,
-            roleTitle: roleTitle || undefined,
-            company: company || undefined,
-          },
-          ...(isDemo ? (demoContext || {}) : { jobId }),
-        }),
+        body: decision.body,
       });
 
-      const { ok: patchOk, data: json, error: patchApiError } = await readApiResponse<{
+      const { ok: patchOk, data: json } = await readApiResponse<{
         success?: boolean;
-        error?: string;
         providerStatus?: number;
         errorCategory?: string;
-        recoveryAction?: string;
-        details?: Record<string, unknown>;
         data?: {
           verified?: PatchProposal[];
           rejected?: RejectedPatch[];
@@ -1402,17 +1472,24 @@ export function TailorWorkspace() {
           demo?: boolean;
         };
       }>(res, "Failed to generate patches.");
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || workspaceInvalidated()) return;
+      if ((!isDemo && savedJobIdRef.current !== jobId) ||
+          (isDemo && JSON.stringify(getDemoContextFromBrowser()) !== JSON.stringify(demoContext))) {
+        setPatchStage("done");
+        return;
+      }
 
       if (!patchOk || !json?.success || !json.data) {
-        const message = json?.error || patchApiError || "Failed to generate patches.";
+        const message = res.status === 409
+          ? "The patch request changed. Review it again before sending."
+          : "Could not generate patches. Please try again.";
         const parsedCategory = PatchErrorCategorySchema.safeParse(json?.errorCategory);
         if (parsedCategory.success) {
           setStructuredPatchError({
             category: parsedCategory.data,
             message,
-            recoveryAction: json?.recoveryAction || getPatchRecoveryAction(parsedCategory.data),
-            details: json?.details,
+            recoveryAction: getPatchRecoveryAction(parsedCategory.data),
+            details: { status: res.status },
           });
         } else if (isProviderAuthFailure(json?.providerStatus)) {
           const currentConfig = await resolveClientProviderConfig();
@@ -1460,7 +1537,7 @@ export function TailorWorkspace() {
         setSecondaryDeskTab("preview");
       }
       selectTab("3-pane");
-      void loadEvidenceMetadata(isDemo);
+      void loadEvidenceMetadata(isDemo || !accountScopeRef.current.userId);
       setPatchStage("done");
     } catch (err) {
       if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
@@ -1469,6 +1546,7 @@ export function TailorWorkspace() {
       setPatchStage("error");
     } finally {
       if (!controller.signal.aborted) {
+        generatePatchesAbortRef.current = null;
         setIsGeneratingPatches(false);
       }
     }
@@ -1481,8 +1559,7 @@ export function TailorWorkspace() {
   const matchGuestEvidenceLocally = useCallback((reqs: JobRequirements): RankedMatch[] => {
     if (typeof window === "undefined") return [];
     try {
-      initializeDemoSamples();
-      const raw = localStorage.getItem("resumeforge_guest_evidence");
+      const raw = workspaceStorage.getItem("resumeforge_guest_evidence");
       const parsed = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(parsed)) return [];
       return matchGuestEvidenceItems(parsed, reqs);
@@ -1497,6 +1574,7 @@ export function TailorWorkspace() {
       return;
     }
 
+    pendingRescanRef.current = false;
     const extractGeneration = ++scanGenerationRef.current;
     setIsAutoScanning(false);
     setErrorMessage(null);
@@ -1510,7 +1588,7 @@ export function TailorWorkspace() {
       if (extractGeneration !== scanGenerationRef.current) return;
 
       if (!sessionUser || demoConfig?.demoMode) {
-        const parsed = parseJobDescription(rawDescription);
+        const parsed = withCorrections(parseJobDescription(rawDescription));
         setExtractedRequirements(parsed);
         if (parsed.roleTitle && !roleTitleRef.current) {
           roleTitleRef.current = parsed.roleTitle;
@@ -1534,7 +1612,7 @@ export function TailorWorkspace() {
       if (extractGeneration !== scanGenerationRef.current) return;
       if (!ok || !json?.success || !json.data) {
         if (status === 401 || demoConfig?.demoMode) {
-          const parsed = parseJobDescription(rawDescription);
+          const parsed = withCorrections(parseJobDescription(rawDescription));
           setExtractedRequirements(parsed);
           if (parsed.roleTitle && !roleTitleRef.current) {
             roleTitleRef.current = parsed.roleTitle;
@@ -1549,16 +1627,17 @@ export function TailorWorkspace() {
         return;
       }
 
-      setExtractedRequirements(json.data);
-      if (json.data.roleTitle && !roleTitleRef.current) {
-        roleTitleRef.current = json.data.roleTitle;
-        setRoleTitle(json.data.roleTitle);
+      const corrected = withCorrections(json.data);
+      setExtractedRequirements(corrected);
+      if (corrected.roleTitle && !roleTitleRef.current) {
+        roleTitleRef.current = corrected.roleTitle;
+        setRoleTitle(corrected.roleTitle);
       }
 
       // Persist posting + extracted requirements into PostgreSQL
-      await ensureJobSaved({ forceUpdate: true, requirements: json.data, scanGeneration: extractGeneration });
+      await ensureJobSaved({ forceUpdate: true, requirements: corrected, scanGeneration: extractGeneration });
 
-      if (extractGeneration === scanGenerationRef.current) await fetchMatches(json.data);
+      if (extractGeneration === scanGenerationRef.current) await fetchMatches(corrected);
     } catch (err) {
       if (extractGeneration !== scanGenerationRef.current) return;
       setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1578,11 +1657,15 @@ export function TailorWorkspace() {
     }
   };
 
-  const isSampleJob =
-    !savedJobId &&
-    ((company === "Nova Labs" &&
-      (rawDescription === SAMPLE_INTERN_JD || rawDescription === SAMPLE_BACKEND_JD)) ||
-      (company === "WebCraft Systems" && rawDescription === SAMPLE_FRONTEND_JD));
+  const currentSampleKind: SampleJobKind | null =
+    company === "Nova Labs" && rawDescription === SAMPLE_INTERN_JD
+      ? sampleKind === "demo" ? "demo" : "default"
+      : company === "Nova Labs" && rawDescription === SAMPLE_BACKEND_JD
+        ? "backend"
+        : company === "WebCraft Systems" && rawDescription === SAMPLE_FRONTEND_JD
+          ? "frontend"
+          : null;
+  const isSampleJob = isSamplePosting(company, rawDescription);
   const isSampleJobRef = useRef(isSampleJob);
   isSampleJobRef.current = isSampleJob;
 
@@ -1595,9 +1678,9 @@ export function TailorWorkspace() {
         return;
       }
 
-      const demoConfig = await fetchDemoConfig();
+      const [demoConfig, session] = await Promise.all([fetchDemoConfig(), fetchSessionPayload()]);
       if (signal?.aborted) return;
-      if (demoConfig?.demoMode) {
+      if (demoConfig.demoMode || session.guest) {
         setMatches(matchGuestEvidenceLocally(reqs));
         return;
       }
@@ -1645,6 +1728,7 @@ export function TailorWorkspace() {
     userEditedRoleRef.current = false;
     setIsJdDirty(false);
     setCoverLetterDraft(null);
+    corrections.current = [];
     setExtractedRequirements(null);
     setMatches([]);
 
@@ -1675,8 +1759,7 @@ export function TailorWorkspace() {
         let responseStatus: number | null = null;
 
         if (localOnly) {
-          if (demoMode) initializeDemoSamples();
-          const jobs = JSON.parse(localStorage.getItem("resumeforge_guest_jobs") ?? "[]");
+          const jobs = JSON.parse(workspaceStorage.getItem("resumeforge_guest_jobs") ?? "[]");
           job = (Array.isArray(jobs) ? jobs.find((item) => item?.id === jobId) : null) ??
             (jobId === DEMO_JOB.id ? DEMO_JOB : null);
         } else {
@@ -1713,8 +1796,11 @@ export function TailorWorkspace() {
         setJobLoadError(null);
         setCompany(job.company ?? "");
         setRoleTitle(job.roleTitle ?? "");
-        setRawDescription(convertHtmlToCleanMarkdown(job.rawDescription ?? ""));
+        const description = localOnly ? job.rawDescription ?? "" : convertHtmlToCleanMarkdown(job.rawDescription ?? "");
+        isSampleJobRef.current = isSamplePosting(job.company ?? "", description);
+        setRawDescription(description);
         savedJobIdRef.current = job.id === DEMO_JOB.id ? null : job.id;
+        if (savedJobIdRef.current) recordRecent("job", savedJobIdRef.current);
         setSavedJobId(savedJobIdRef.current);
         setHasExplicitJobSelection(true);
 
@@ -1723,6 +1809,7 @@ export function TailorWorkspace() {
           : job.requirementsStatus === "ready" ? job.extractedRequirements : undefined;
         const parsed = JobRequirementsSchema.safeParse(storedRequirements);
         if (parsed.success && job.rawDescription?.trim()) {
+          corrections.current = parsed.data.terms?.filter(t => t.source === "manual") ?? [];
           setExtractedRequirements(parsed.data);
           void fetchMatches(parsed.data, signal);
         }
@@ -1768,27 +1855,15 @@ export function TailorWorkspace() {
     return () => controller.abort();
   }, [targetJobToLoad, fetchMatches, triggerTier2Fetch]);
 
-  const handleRemoveRequirement = (category: "required" | "preferred" | "domain", termToRemove: string) => {
-    if (!extractedRequirements) return;
-
-    const updated: JobRequirements = {
-      ...extractedRequirements,
-      requiredSkills:
-        category === "required"
-          ? extractedRequirements.requiredSkills.filter((t) => t !== termToRemove)
-          : extractedRequirements.requiredSkills,
-      preferredSkills:
-        category === "preferred"
-          ? extractedRequirements.preferredSkills.filter((t) => t !== termToRemove)
-          : extractedRequirements.preferredSkills,
-      domainTerms:
-        category === "domain"
-          ? extractedRequirements.domainTerms.filter((t) => t !== termToRemove)
-          : extractedRequirements.domainTerms,
-    };
-
+  const correctRequirement = (term: string, classification: RequirementTerm["classification"]) => {
+    if (!term.trim() || !rawDescription.trim()) return;
+    const updated = applyRequirementCorrections(extractedRequirements ?? parseJobDescription(rawDescription), [
+      { term: term.trim(), classification, source: "manual" },
+    ]);
+    corrections.current = updated.terms?.filter(t => t.source === "manual") ?? [];
     setExtractedRequirements(updated);
-    fetchMatches(updated);
+    void ensureJobSaved({ forceUpdate: true, requirements: updated, requireSuccess: true });
+    void fetchMatches(updated);
   };
 
   const coveredSkills = useMemo(
@@ -1819,7 +1894,7 @@ export function TailorWorkspace() {
     pendingActiveJobSyncRef.current = false;
     try {
       if (!currentRaw.trim() && !currentRole.trim() && !currentCompany.trim() && !currentSavedJobId) {
-        sessionStorage.removeItem("resumeforge_active_tailor_job");
+        workspaceSession.removeItem(TAILOR_DRAFT_STORAGE_KEY);
         return;
       }
       if (
@@ -1830,8 +1905,8 @@ export function TailorWorkspace() {
       ) {
         return;
       }
-      sessionStorage.setItem(
-        "resumeforge_active_tailor_job",
+      workspaceSession.setItem(
+        TAILOR_DRAFT_STORAGE_KEY,
         JSON.stringify({
           scopeKey,
           job: {
@@ -1921,7 +1996,7 @@ export function TailorWorkspace() {
         };
 
         if (!sessionUser || demoConfig?.demoMode) {
-          const parsed = parseJobDescription(rawDescription);
+          const parsed = withCorrections(parseJobDescription(rawDescription));
           pendingRescanRef.current = false;
           setExtractedRequirements(parsed);
           maybeAutoFillRole(parsed.roleTitle);
@@ -1943,7 +2018,7 @@ export function TailorWorkspace() {
         if (generation !== scanGenerationRef.current) return;
         pendingRescanRef.current = false;
         if (status === 401) {
-          const parsed = parseJobDescription(rawDescription);
+          const parsed = withCorrections(parseJobDescription(rawDescription));
           setExtractedRequirements(parsed);
           maybeAutoFillRole(parsed.roleTitle);
           await fetchMatches(parsed, controller.signal);
@@ -1951,9 +2026,10 @@ export function TailorWorkspace() {
           return;
         }
         if (ok && json?.success && json.data) {
-          setExtractedRequirements(json.data);
-          maybeAutoFillRole(json.data.roleTitle);
-          await fetchMatches(json.data, controller.signal);
+          const corrected = withCorrections(json.data);
+          setExtractedRequirements(corrected);
+          maybeAutoFillRole(corrected.roleTitle);
+          await fetchMatches(corrected, controller.signal);
         } else {
           if (error) setErrorMessage(error);
           void ensureJobSaved({ forceUpdate: true, silent: true });
@@ -2049,14 +2125,6 @@ export function TailorWorkspace() {
           : "bg-elevated text-foreground border border-hairline"
         : "text-muted-foreground hover:text-foreground"
     }`;
-
-  const evidenceTitlesMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const [id, entry] of Object.entries(evidenceMetadata)) {
-      map[id] = entry.organization ? `${entry.title} (${entry.organization})` : entry.title;
-    }
-    return map;
-  }, [evidenceMetadata]);
 
   const preflightById = useMemo(() => {
     const baseTypstSource =
@@ -2158,46 +2226,15 @@ export function TailorWorkspace() {
 
   const hasJobRequirements = extractedRequirements !== null;
   const hasJobDescription = Boolean(rawDescription.trim());
-  const isBlankJob = activeTab === "job-info" && !hasJobDescription;
+  const hasPartialDraft = !hasJobDescription && Boolean(company.trim() || roleTitle.trim());
   const isSampleResume = isDemo && masterTypstSource?.trim() === DEMO_RESUME_SOURCE.trim();
   const hasVerifiedEvidence = Boolean(verifiedEvidenceCount);
-  const readiness = [
-    {
-      label: isDemo ? "Resume draft" : "Master resume",
-      ready: resumeReady === true,
-      detail: resumeReady ? (isDemo ? (isSampleResume ? "Sample résumé in this browser" : "Saved in this browser") : "Frozen in Editor")
-        : resumeReady === null ? "Status unavailable" : "Save required",
-    },
-    {
-      label: "Evidence Bank",
-      ready: hasVerifiedEvidence,
-      detail: verifiedEvidenceCount === undefined ? "Checking…"
-        : verifiedEvidenceCount === null ? "Status unavailable"
-        : hasVerifiedEvidence ? (isDemo && sampleEvidenceCount > 0
-            ? sampleEvidenceCount === verifiedEvidenceCount ? "Sample evidence" : "Includes sample evidence"
-            : `${verifiedEvidenceCount} verified ${verifiedEvidenceCount === 1 ? "item" : "items"}`)
-        : "Verified evidence needed",
-    },
-    {
-      label: "Job requirements",
-      ready: hasJobRequirements,
-      detail: hasJobRequirements ? "Extracted" : isExtracting || isAutoScanning ? "Extracting…"
-        : hasJobDescription ? "Extraction needed" : "Job description needed",
-    },
-    {
-      label: "AI provider",
-      ready: providerConfigStatus.ready,
-      detail: providerConfigStatus.ready
-        ? "Configured"
-        : !providerConfigStatus.checked
-          ? "Checking…"
-          : providerConfigStatus.hasSavedConfig
-            ? "Test needed"
-            : "Setup needed",
-    },
-  ];
   const nextStep = !hasJobRequirements ? "job" : !resumeReady ? "resume"
     : !hasVerifiedEvidence ? "evidence" : !providerConfigStatus.ready ? "provider" : null;
+
+  const needsSetup = showEditSetup && nextStep !== null;
+  const jobAction = isExtracting ? "Extracting…" : hasJobDescription ? "Extract requirements" : "Paste job description";
+  const providerAction = providerConfigStatus.hasSavedConfig ? "Verify in Settings" : "Configure in Settings";
 
   const handleJobSetup = () => {
     if (activeTab !== "job-info") selectTab("job-info", { preserveReturnRoute: true });
@@ -2221,7 +2258,9 @@ export function TailorWorkspace() {
     lastFailedNavTargetRef.current = { target, buildHref: buildTargetHref };
 
     const currentJobId = savedJobIdRef.current || jobIdParam;
-    const hasPendingSave = userEditedRef.current && Boolean(rawDescription.trim());
+    const preservePartialDraft = !currentJobId && hasPartialDraft;
+    const hasPendingSave = preservePartialDraft ||
+      (userEditedRef.current && Boolean(currentJobId || hasJobDescription));
     const hasPendingReviewChoices = Object.values(patchDecisions).some((d) => d !== "pending");
 
     const outcome = await navControllerRef.current.execute<string | null>({
@@ -2243,6 +2282,28 @@ export function TailorWorkspace() {
         );
       },
       save: async () => {
+        if (preservePartialDraft) {
+          const scopeKey = resolveApplicationScopeKey(accountScopeRef.current);
+          try {
+            if (!scopeKey) return { ok: false };
+            workspaceSession.setItem(TAILOR_DRAFT_STORAGE_KEY, JSON.stringify({
+              scopeKey,
+              job: { company, roleTitle, updatedAt: Date.now() },
+            }));
+            return { ok: true, context: null };
+          } catch {
+            return {
+              ok: false,
+              error: "Could not save your draft in this browser. Your edits are still here.",
+            };
+          }
+        }
+        if (!hasJobDescription) {
+          return {
+            ok: false,
+            error: "Add a job description before leaving Tailor. Your edits are still here.",
+          };
+        }
         const savedId = await ensureJobSaved({ forceUpdate: true, requireSuccess: true });
         if (!savedId) {
           return {
@@ -2270,45 +2331,31 @@ export function TailorWorkspace() {
     }
   };
 
-  const handleOpenSettings = async () => {
-    await navigateWithSave("settings", (activeJobId) =>
-      buildSettingsHref({
-        from: "tailor",
-        tab: activeTab,
-        jobId: activeJobId,
-        variantId: activeVariantId,
-        resumeId: masterResumeId && masterResumeId !== "demo-local" ? masterResumeId : null,
-        mode: editorMode,
-      })
-    );
-  };
+  const returnContext = (jobId: string | null) => ({
+    from: "tailor" as const,
+    tab: activeTab,
+    jobId,
+    sample: currentSampleKind,
+    newJob: !jobId && !currentSampleKind &&
+      (hasPartialDraft ? "draft" as const : isExplicitNewEntry || !hasJobDescription),
+    variantId: activeVariantId,
+    resumeId: isValidContextId(resumeIdParam)
+      ? resumeIdParam
+      : masterResumeId && masterResumeId !== "demo-local" ? masterResumeId : null,
+    mode: editorMode,
+  });
 
-  const handleOpenEditor = async (overrideVariantId?: string | null) => {
-    await navigateWithSave("editor", (activeJobId) =>
-      buildEditorHref({
-        variantId: overrideVariantId ?? activeVariantId,
-        resumeId: masterResumeId && masterResumeId !== "demo-local" ? masterResumeId : null,
-        mode: editorMode,
-        from: "tailor",
-        tab: activeTab,
-        jobId: activeJobId,
-      })
-    );
-  };
+  const handleOpenSettings = () =>
+    navigateWithSave("settings", (id) => buildSettingsHref(returnContext(id)));
 
-  const handleOpenLibrary = async (skill?: string) => {
-    await navigateWithSave("library", (activeJobId) =>
-      buildLibraryHref({
-        from: "tailor",
-        tab: activeTab,
-        jobId: activeJobId,
-        variantId: activeVariantId,
-        resumeId: masterResumeId && masterResumeId !== "demo-local" ? masterResumeId : null,
-        mode: editorMode,
-        skill: skill ?? null,
-      })
-    );
-  };
+  const handleOpenEditor = (overrideVariantId?: string | null) =>
+    navigateWithSave("editor", (id) => buildEditorHref({
+      ...returnContext(id),
+      variantId: overrideVariantId ?? activeVariantId,
+    }));
+
+  const handleOpenLibrary = (skill?: string) =>
+    navigateWithSave("library", (id) => buildLibraryHref({ ...returnContext(id), skill }));
 
   const updateJobDescription = (description: string) => {
     userEditedRef.current = true;
@@ -2339,10 +2386,10 @@ export function TailorWorkspace() {
     setRawDescription("");
     setExtractedRequirements(null);
     setMatches([]);
-    setCustomUserReqs([]);
+    corrections.current = [];
     setRestoredJobId(null);
     try {
-      sessionStorage.removeItem("resumeforge_active_tailor_job");
+      workspaceSession.removeItem(TAILOR_DRAFT_STORAGE_KEY);
     } catch {
       // ignore
     }
@@ -2356,10 +2403,18 @@ export function TailorWorkspace() {
   }
 
   return (
-    <AppShell variant="tailor">
-      <div className="relative z-10 flex-1 pt-3 md:pt-8 pb-12 scroll-pb-20 px-4 md:px-8 max-w-[1600px] mx-auto w-full font-body-regular motion-reduce:[&_*]:transition-none motion-reduce:[&_.animate-spin]:animate-none motion-reduce:[&_.animate-pulse]:animate-none">
+    <AppShell variant="tailor" leaveGuard={hasUnsavedWork ? {
+      message: "You have unsaved work in Tailor. Cancel to review your changes before leaving.",
+    } : undefined}>
+      {privacy.dialog}
+      <div className={`${art.desk} relative z-10 flex-1 pt-3 md:pt-6 pb-12 scroll-pb-20 px-4 md:px-8 max-w-[1600px] mx-auto w-full font-body-regular motion-reduce:[&_*]:transition-none motion-reduce:[&_.animate-spin]:animate-none motion-reduce:[&_.animate-pulse]:animate-none`}>
         <PageHeader
-          title="Tailor"
+          title={
+            <span className="flex items-center gap-2">
+              <DraftIllustration scanning={isExtracting || isMatching} />
+              Tailor
+            </span>
+          }
           className="mb-3 sm:mb-4 gap-3 md:flex-col md:items-stretch md:[&>div:last-child]:max-w-none md:[&>div:last-child]:justify-start 2xl:flex-row 2xl:items-center 2xl:[&>div:last-child]:justify-end 2xl:[&>div:last-child]:max-w-[75%]"
           statusBadge={
             isAutoScanning ? (
@@ -2372,104 +2427,90 @@ export function TailorWorkspace() {
             ) : undefined
           }
           actions={
-            <div className="grid w-full min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center xl:gap-5">
-              <ul
-                id="tailor-readiness"
-                data-testid="tailor-readiness"
-                aria-label="Resume edit prerequisites"
-                tabIndex={-1}
-                className={`grid scroll-mt-20 grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 xl:gap-x-5 ${isBlankJob ? "max-sm:hidden" : ""}`}
-              >
-                {readiness.map(({ label, ready, detail }) => (
-                  <li key={label} className="min-w-0 text-xs leading-snug">
-                    <p className="font-semibold text-foreground">{label}</p>
-                    <div className={`mt-0.5 flex items-start gap-1.5 ${ready ? "text-status-success-soft" : "text-muted-foreground"}`}>
-                      {ready ? <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
-                        : <AlertTriangle className="size-3.5 shrink-0" aria-hidden />}
-                      {label === "AI provider" && nextStep !== "provider" && !ready && providerConfigStatus.checked ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenSettings()}
-                          disabled={isNavigatingAway}
-                          className="text-left font-medium underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-60"
-                        >
-                          {isOpeningSettings
-                            ? "Saving…"
-                            : providerConfigStatus.hasSavedConfig
-                              ? "Verify in Settings"
-                              : "Configure in Settings"}
-                        </button>
-                      ) : (label === "Master resume" || label === "Resume draft") && nextStep !== "resume" && ready === false ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenEditor()}
-                          disabled={isNavigatingAway}
-                          className="text-left font-medium underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-60"
-                        >
-                          {pendingNavTarget === "editor"
-                            ? "Saving…"
-                            : isDemo
-                              ? "Open resume draft"
-                              : "Save in Editor"}
-                        </button>
-                      ) : label === "Evidence Bank" && nextStep !== "evidence" && verifiedEvidenceCount === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleOpenLibrary()}
-                          disabled={isNavigatingAway}
-                          className="text-left font-medium underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 disabled:opacity-60"
-                        >
-                          {pendingNavTarget === "library" ? "Saving…" : "Open Evidence Bank"}
-                        </button>
-                      ) : <span>{detail}</span>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-sm:[&>*]:h-11 max-sm:[&>*]:px-2.5 md:justify-end">
-                {nextStep === "job" && (
-                  <Button onClick={handleJobSetup} disabled={isExtracting}>
-                    {isExtracting ? "Extracting…" : hasJobDescription ? "Extract requirements" : "Paste job description"}
-                  </Button>
+            <div className="grid w-full min-w-0 gap-3">
+              <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                {!needsSetup && !hasJobRequirements && (
+                  <Button onClick={handleJobSetup} disabled={isExtracting}>{jobAction}</Button>
                 )}
-                {nextStep === "resume" && (
-                  <Button onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>
-                    {pendingNavTarget === "editor"
-                      ? "Saving…"
-                      : isDemo
-                        ? "Open resume draft"
-                        : "Save a master résumé"}
-                  </Button>
-                )}
-                {nextStep === "evidence" && (
-                  <Button onClick={() => void handleOpenLibrary()} disabled={isNavigatingAway}>
-                    {pendingNavTarget === "library"
-                      ? "Saving…"
-                      : verifiedEvidenceCount === 0
-                        ? "Verify evidence"
-                        : "Open Evidence Bank"}
-                  </Button>
-                )}
-                {nextStep === "provider" && (
-                  <Button onClick={() => void handleOpenSettings()} disabled={isNavigatingAway || !providerConfigStatus.checked}>
-                    {isOpeningSettings
-                      ? "Saving…"
-                      : providerConfigStatus.hasSavedConfig
-                        ? "Verify in Settings"
-                        : "Configure in Settings"}
-                  </Button>
+                {!needsSetup && hasJobRequirements && (!savedJobId || isJdDirty) && (
+                  <Button onClick={handleSaveJob}>Save posting</Button>
                 )}
                 <Button
                   onClick={handleGeneratePatches}
                   disabled={isGeneratingPatches}
-                  variant={nextStep ? "ghost" : "default"}
-                  aria-describedby="tailor-readiness"
+                  variant={nextStep || !savedJobId ? "ghost" : "default"}
+                  aria-describedby={needsSetup ? "tailor-readiness" : undefined}
                   data-testid="generate-patches-btn"
                 >
                   {isGeneratingPatches ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
                   Suggest resume edits
                 </Button>
+                <Button
+                  variant="outline"
+                  data-testid="tailor-guide-toggle"
+                  aria-expanded={guideOpen}
+                  aria-controls="tailor-guide"
+                  onClick={() => {
+                    setShowEditSetup(false);
+                    setGuideOpen(!guideOpen);
+                  }}
+                >
+                  Tailoring guide <ChevronDown aria-hidden className={guideOpen ? "rotate-180" : ""} />
+                </Button>
+              </div>
+              {needsSetup && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+                  <p role="status" id="tailor-readiness" data-testid="tailor-readiness" className="text-sm text-text-secondary">
+                    {getEditSetupMessage(nextStep, isDemo, providerConfigStatus.hasSavedConfig)}
+                  </p>
+                  {nextStep === "job" && <Button onClick={handleJobSetup} disabled={isExtracting}>{jobAction}</Button>}
+                  {nextStep === "resume" && (
+                    <Button onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>Open Editor</Button>
+                  )}
+                  {nextStep === "evidence" && (
+                    <Button onClick={() => void handleOpenLibrary()} disabled={isNavigatingAway}>Add evidence</Button>
+                  )}
+                  {nextStep === "provider" && (
+                    <Button onClick={() => void handleOpenSettings()} disabled={isNavigatingAway || !providerConfigStatus.checked}>
+                      {isOpeningSettings ? "Saving…" : providerAction}
+                    </Button>
+                  )}
+                  <Button variant="ghost" onClick={() => {
+                    setShowEditSetup(false);
+                    selectTab("job-info");
+                    setJobInfoSubTab("original");
+                  }}>Continue without AI</Button>
+                </div>
+              )}
+              <div id="tailor-guide" hidden={!guideOpen}>
+                <ol className="grid gap-2 border-y border-hairline py-3 text-xs text-text-secondary sm:grid-cols-5">
+                  <li>
+                    <Button variant="ghost" data-testid="tailor-guide-resume" onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>1. Resume</Button>
+                    <p className="px-3">{isSampleResume ? "Sample résumé" : resumeReady ? isDemo ? "Saved in this browser" : "Frozen in Editor" : "Open Editor"}</p>
+                  </li>
+                  <li>
+                    <Button variant="ghost" data-testid="tailor-add-evidence" onClick={() => void handleOpenLibrary()} disabled={isNavigatingAway}>2. Add evidence</Button>
+                    <p className="px-3">{sampleEvidenceCount ? "Includes sample evidence" : hasVerifiedEvidence ? `${verifiedEvidenceCount} verified ${verifiedEvidenceCount === 1 ? "item" : "items"}` : "Evidence Bank"}</p>
+                  </li>
+                  <li>
+                    <Button variant="ghost" onClick={() => selectTab("job-info")}>3. Job</Button>
+                    <p className="px-3">{hasJobRequirements ? "Extracted" : hasJobDescription ? "Extraction needed" : "Paste a posting"}</p>
+                  </li>
+                  <li>
+                    <Button variant="ghost" onClick={() => selectTab("3-pane")}>4. Review</Button>
+                    <p className="px-3">Check edits</p>
+                  </li>
+                  <li>
+                    <Button variant="ghost" onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>5. Export</Button>
+                    <p className="px-3">PDF in Editor</p>
+                  </li>
+                </ol>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
+                  Optional AI edits
+                  <Button variant="ghost" onClick={() => void handleOpenSettings()} disabled={isNavigatingAway}>
+                    {isOpeningSettings ? "Saving…" : providerConfigStatus.ready ? "Configured" : providerAction}
+                  </Button>
+                </div>
               </div>
               {navigationError && (
                 <div
@@ -2508,7 +2549,7 @@ export function TailorWorkspace() {
               <p className="text-foreground break-words">{jobLoadError.message}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Link
+              <Link prefetch={false}
                 href="/tracker"
                 data-testid="job-load-error-back-to-jobs"
                 className={buttonVariants({ variant: "default", size: "sm" })}
@@ -2528,18 +2569,18 @@ export function TailorWorkspace() {
 
         <div
           data-testid="active-job-header-banner"
-          className="mb-3 sm:mb-4 rounded-xl surface-raised edge-glow px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 sm:px-5 sm:py-3"
+          className="mb-3 sm:mb-4 py-2 flex flex-wrap items-center justify-between gap-2"
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-medium text-muted-foreground">
+              <p className="text-sm font-medium text-text-secondary">
                 {company || "Untitled company"}
-                <span className="sm:hidden"> · {savedJobId ? "Saved" : isSampleJob ? "Sample" : "Draft"}</span>
+                <span className="sm:hidden"> · {savedJobId ? "Saved" : "Draft"}</span>
               </p>
               {isSampleJob && (
                 <span
                   data-testid="sample-job-badge"
-                  className="hidden sm:inline-flex items-center rounded-full border border-status-warning/40 bg-status-warning/15 px-2 py-0.5 text-xs font-semibold text-status-warning"
+                  className="inline-flex items-center rounded-full border border-status-warning/40 bg-status-warning/15 px-2 py-0.5 text-xs font-semibold text-status-warning"
                 >
                   Sample job
                 </span>
@@ -2558,20 +2599,25 @@ export function TailorWorkspace() {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
-            {isSampleJob && (
+            {isSampleJob && !savedJobId && (
               <button
                 type="button"
                 data-testid="clear-sample-job-btn"
                 onClick={handleClearSampleJob}
-                className="min-h-8 inline-flex items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground hover:bg-elevated transition-colors"
+                className="inline-flex min-h-11 items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground transition-colors hover:bg-elevated sm:min-h-9"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                Clear sample &amp; paste job
+                <span>Clear sample<span className="max-sm:sr-only"> &amp; paste job</span></span>
               </button>
             )}
-            <span className="hidden sm:inline-flex rounded-md border border-hairline bg-elevated px-2.5 py-1 text-on-surface-variant">
-              {savedJobId ? "Saved posting" : isSampleJob ? "Sample preset" : "Working draft"}
-            </span>
+            {(!isSampleJob || savedJobId) && (
+              <span className="hidden sm:inline-flex text-text-secondary">
+                {savedJobId ? "Saved posting" : "Working draft"}
+              </span>
+            )}
+            {(isSampleResume || sampleEvidenceCount > 0) && (
+              <span className="text-status-warning">{[isSampleResume && "Sample résumé", sampleEvidenceCount > 0 && "Sample evidence"].filter(Boolean).join(" · ")}</span>
+            )}
             {atsResult && (
               <span className="rounded-md border border-hairline bg-inset px-2.5 py-1 text-foreground">
                 ATS {atsResult.overallScore}%
@@ -2580,7 +2626,7 @@ export function TailorWorkspace() {
             <div className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-2 font-sans">
               <label
                 htmlFor="tailor-role-profile-select"
-                className="shrink-0 whitespace-nowrap text-xs font-medium leading-none text-muted-foreground"
+                className="shrink-0 whitespace-nowrap text-sm font-medium leading-none text-text-secondary"
               >
                 ATS profile
               </label>
@@ -2589,7 +2635,7 @@ export function TailorWorkspace() {
                 name="roleProfile"
                 value={selectedRoleProfile}
                 onChange={(e) => setSelectedRoleProfile(e.target.value as RoleProfile)}
-                className="h-9 min-w-0 max-w-full cursor-pointer rounded-md border border-hairline bg-inset px-2.5 py-0 text-sm font-medium leading-normal text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                className="h-11 min-w-0 max-w-full cursor-pointer rounded-md border border-hairline bg-inset px-2.5 py-0 text-sm font-medium leading-normal text-foreground focus-visible:outline-2 focus-visible:outline-primary sm:h-9"
                 data-testid="tailor-role-profile-select"
               >
                 {ROLE_PROFILES.map((profile) => (
@@ -2737,7 +2783,7 @@ export function TailorWorkspace() {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <div
             ref={tabListRef}
-            className="relative inline-flex max-w-full items-center gap-1 rounded-xl border p-1 glass-bar [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-primary [&>button:focus-visible]:outline-offset-2"
+            className="relative inline-flex max-w-full items-center gap-1 border-b border-hairline pb-1 [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-primary [&>button:focus-visible]:outline-offset-2"
             role="tablist"
             aria-label="Tailor views"
           >
@@ -2846,7 +2892,7 @@ export function TailorWorkspace() {
         {isMoreToolTab(activeTab) && (
           <div
             data-testid="tailor-secondary-tool-banner"
-            className="mb-4 rounded-xl surface-raised px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+            className="mb-4 border-b border-hairline py-2.5 flex flex-wrap items-center justify-between gap-3"
           >
             <h2
               id={`tailor-tool-heading-${activeTab}`}
@@ -2880,7 +2926,7 @@ export function TailorWorkspace() {
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6 items-start">
               {/* Primary Review Pane (~60% desktop, full-width below xl) */}
               <section
-                className="min-w-0 rounded-xl surface-raised p-4 sm:p-5 flex flex-col gap-4"
+                className="min-w-0 flex flex-col gap-4"
                 data-testid="tailor-pane-center"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-hairline">
@@ -2935,6 +2981,7 @@ export function TailorWorkspace() {
                 (savedJobId || masterResumeId === "demo-local") ? (
                   <PatchDiffReview
                     key={`${patchReviewGeneration}-${patchBatch?.batchId || "local"}`}
+                    reviewRef={patchReviewRef}
                     verified={patchVerified}
                     rejected={patchRejected}
                     gaps={patchGaps}
@@ -2969,7 +3016,7 @@ export function TailorWorkspace() {
                       clearPendingReviewChoices();
                       if (masterResumeId === "demo-local") {
                         setMasterTypstSource(mergedContent);
-                        localStorage.setItem("resumeforge_typst_source", mergedContent);
+                        workspaceStorage.setItem("resumeforge_typst_source", mergedContent);
                         setSaveStatus("Job-specific variant applied to your working draft — ATS will re-score against updated content.");
                       } else {
                         setActiveVariantId(variantId);
@@ -2981,7 +3028,10 @@ export function TailorWorkspace() {
                 ) : (
                   <p className="text-sm leading-relaxed text-muted-foreground">
                     {nextStep ? (
-                      <><a href="#tailor-readiness" className="font-medium text-primary underline underline-offset-2">Complete setup</a> to see suggested edits here.</>
+                      <><button type="button" onClick={() => {
+                        void handleGeneratePatches();
+                        document.querySelector<HTMLElement>('[data-testid="generate-patches-btn"]')?.focus();
+                      }} className="font-medium text-primary underline underline-offset-2">Check setup</button> to see suggested edits here.</>
                     ) : "Use Suggest resume edits to compare proposed changes and check citations here."}
                   </p>
                 )}
@@ -3012,7 +3062,7 @@ export function TailorWorkspace() {
 
               {/* Secondary Pane (~40% desktop): Live Paper Preview + ATS + On-Demand Job Context */}
               <aside
-                className="min-w-0 xl:sticky xl:top-6 rounded-xl surface-raised p-4 sm:p-5 flex flex-col gap-4"
+                className="min-w-0 xl:sticky xl:top-6 flex flex-col gap-4"
                 data-testid="tailor-pane-right"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
@@ -3089,14 +3139,7 @@ export function TailorWorkspace() {
                       externalExcludedCount={Math.max(0, patchVerified.length - actionablePreviewPatches.length)}
                       decisions={patchDecisions}
                       selected={selectedPatchId}
-                      onSelect={setSelectedPatchId}
-                      onDecision={(id, decision) =>
-                        setPatchDecisions((prev) => ({
-                          ...prev,
-                          [id]: decision,
-                        }))
-                      }
-                      evidenceTitles={evidenceTitlesMap}
+                      onSelect={(id) => patchReviewRef.current?.focusPatch(id)}
                     />
                   </div>
                 )}
@@ -3105,6 +3148,7 @@ export function TailorWorkspace() {
                   {extractedRequirements && (activeVariantContent || masterTypstSource) ? (
                     <div className="overflow-y-auto max-h-[720px] pr-1">
                       <AtsScorePanel
+                        reviewScope={JSON.stringify([accountScope.userId, accountScope.demoMode, savedJobId, activeVariantId])}
                         appearance="tailor"
                         typstContent={atsTypstSource}
                         measuredPages={
@@ -3125,7 +3169,8 @@ export function TailorWorkspace() {
                         initialProfile={selectedRoleProfile}
                         onProfileChange={setSelectedRoleProfile}
                         onEvaluationComplete={setAtsResult}
-                        includeEvidenceBank
+                        includeEvidenceBank={!isDemo}
+                        verifiedBrowserSkills={isDemo ? coveredSkills : undefined}
                         className="!bg-transparent !border-0 !shadow-none !p-0"
                       />
                     </div>
@@ -3168,7 +3213,7 @@ export function TailorWorkspace() {
             </div>
           </div>
         ) : activeTab === "overview" ? (
-          <section className="rounded-xl surface-raised p-5 space-y-6" data-testid="tailor-overview-panel">
+          <section className="space-y-6" data-testid="tailor-overview-panel">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-hairline">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden />
@@ -3277,7 +3322,7 @@ export function TailorWorkspace() {
           <section
             id="cover-letter-section"
             data-testid="tailor-cover-letter-section"
-            className="rounded-xl surface-raised p-5 flex flex-col"
+            className="flex flex-col"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-hairline">
               <div className="flex items-center gap-2 min-w-0">
@@ -3290,6 +3335,8 @@ export function TailorWorkspace() {
             {savedJobId ? (
               <CoverLetterPanel
                 jobId={savedJobId}
+                masterTypstSource={masterTypstSource}
+                evidence={hasVerifiedEvidence ? Object.values(evidenceMetadata) : []}
                 company={company}
                 roleTitle={roleTitle}
                 rawDescription={rawDescription}
@@ -3334,15 +3381,15 @@ export function TailorWorkspace() {
             }}
           />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] gap-6">
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(340px,1fr)] xl:gap-10">
           <div className="flex flex-col gap-6 min-w-0">
               <>
                 {/* Job Info & Requirements View */}
-                <section className="rounded-xl surface-raised p-4 sm:p-5" data-testid="tailor-job-info-panel">
+                <section className="min-w-0" data-testid="tailor-job-info-panel">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-hairline sm:mb-4">
                     <div className="flex items-center gap-2 min-w-0">
                       <Briefcase className="h-4 w-4 text-primary shrink-0" aria-hidden />
-                      <h2 className="text-lg text-foreground font-semibold">Target Job Posting</h2>
+                      <h2 className="text-2xl font-bold tracking-tight text-foreground">Target Job Posting</h2>
                     </div>
                     {previousTab !== null && (
                       <button
@@ -3372,17 +3419,17 @@ export function TailorWorkspace() {
                   <div
                     role="group"
                     aria-label="Job input views"
-                    className="inline-flex flex-wrap items-center gap-0.5 rounded-[6px] border border-control/70 bg-inset p-0.5 mb-3 sm:mb-5"
+                    className="mb-3 flex flex-wrap items-center gap-5"
                   >
                     <button
                       type="button"
                       aria-pressed={jobInfoSubTab === "original"}
                       onClick={() => setJobInfoSubTab("original")}
                       data-testid="job-subtab-original"
-                      className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
+                      className={`min-h-11 border-b-2 text-sm transition-colors ${
                         jobInfoSubTab === "original"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "border-primary text-primary font-semibold"
+                          : "border-transparent text-text-secondary hover:text-foreground"
                       }`}
                     >
                       Job input
@@ -3392,10 +3439,10 @@ export function TailorWorkspace() {
                       aria-pressed={jobInfoSubTab === "structured"}
                       onClick={() => setJobInfoSubTab("structured")}
                       data-testid="job-subtab-structured"
-                      className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
+                      className={`min-h-11 border-b-2 text-sm transition-colors ${
                         jobInfoSubTab === "structured"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "border-primary text-primary font-semibold"
+                          : "border-transparent text-text-secondary hover:text-foreground"
                       }`}
                     >
                       Breakdown
@@ -3448,16 +3495,7 @@ export function TailorWorkspace() {
                             type="button"
                             onClick={() => {
                               if (!newUserReqText.trim()) return;
-                              const newReq = createUserRequirement(newUserReqText.trim());
-                              setCustomUserReqs((prev) => [...prev, newReq]);
-                              if (extractedRequirements) {
-                                setExtractedRequirements({
-                                  ...extractedRequirements,
-                                  requiredSkills: Array.from(
-                                    new Set([...extractedRequirements.requiredSkills, newReq.label])
-                                  ),
-                                });
-                              }
+                              correctRequirement(newUserReqText, "required");
                               setNewUserReqText("");
                             }}
                             data-testid="add-user-requirement-btn"
@@ -3466,24 +3504,6 @@ export function TailorWorkspace() {
                             Add Requirement
                           </button>
                         </div>
-                        {customUserReqs.length > 0 && (
-                          <div className="pt-2 space-y-1">
-                            <span className="text-xs text-muted-foreground">Custom User Requirements:</span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {customUserReqs.map((req) => (
-                                <span
-                                  key={req.id}
-                                  className="px-2 py-0.5 rounded bg-status-warning/10 border border-status-warning/35 text-xs text-status-warning flex items-center gap-1"
-                                >
-                                  <span>{req.label}</span>
-                                  <span className="text-xs px-1.5 py-0.5 rounded bg-status-warning/20 text-status-warning font-semibold">
-                                    {formatRequirementSourceLabel(req.confidence)}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     </div>
                   )}
@@ -3493,7 +3513,7 @@ export function TailorWorkspace() {
                     <div className="space-y-4">
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-x-2">
-                          <label htmlFor="tailor-job-description" className="text-xs font-medium text-muted-foreground">
+                          <label htmlFor="tailor-job-description" className="text-sm font-medium text-text-secondary">
                             Job description
                           </label>
                           <button
@@ -3515,7 +3535,7 @@ export function TailorWorkspace() {
                           rows={8}
                           data-testid="jd-textarea"
                           placeholder={JD_PASTE_TEMPLATE}
-                          className="w-full scroll-mt-20 bg-inset text-foreground text-base sm:text-sm p-4 rounded-lg border border-hairline resize-y leading-relaxed"
+                          className="paper-editor w-full scroll-mt-20 resize-y rounded-sm border-0 p-5 text-base leading-relaxed placeholder:text-paper-ink/70 focus-visible:outline-primary sm:p-6"
                         />
                         {tier2Status?.type === "error" ? (
                           <pre className="mt-2 whitespace-pre-wrap rounded border border-hairline bg-inset p-3 font-mono text-xs leading-relaxed text-muted-foreground">
@@ -3525,7 +3545,7 @@ export function TailorWorkspace() {
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                          <label htmlFor="tailor-company" className="block text-xs font-medium text-muted-foreground mb-2">Company</label>
+                          <label htmlFor="tailor-company" className="mb-2 block text-sm font-medium text-text-secondary">Company</label>
                           <input
                             id="tailor-company"
                             name="company"
@@ -3542,7 +3562,7 @@ export function TailorWorkspace() {
                           />
                         </div>
                         <div>
-                          <label htmlFor="tailor-role" className="block text-xs font-medium text-muted-foreground mb-2">Role</label>
+                          <label htmlFor="tailor-role" className="mb-2 block text-sm font-medium text-text-secondary">Role</label>
                           <input
                             id="tailor-role"
                             ref={roleInputRef}
@@ -3568,28 +3588,36 @@ export function TailorWorkspace() {
                         <button
                           type="button"
                           data-testid="sample-backend-btn"
+                          disabled={Boolean(savedJobId) || hasUnsavedWork}
                           onClick={() => {
                             userEditedRoleRef.current = false;
                             setCompany("Nova Labs");
                             setRoleTitle("Senior Backend Engineer");
                             setSelectedRoleProfile("Backend");
-                            updateJobDescription(SAMPLE_BACKEND_JD);
+                            const parsed = parseJobDescription(SAMPLE_BACKEND_JD);
+                            setRawDescription(SAMPLE_BACKEND_JD);
+                            setExtractedRequirements(parsed);
+                            setMatches(matchSampleEvidenceLocally(parsed));
                           }}
-                          className="min-h-11 text-sm px-3 rounded-lg border border-hairline text-text-secondary hover:bg-elevated hover:text-foreground"
+                          className="min-h-11 text-sm px-3 rounded-lg border border-hairline text-text-secondary hover:bg-elevated hover:text-foreground disabled:opacity-50"
                         >
                           Sample Backend JD
                         </button>
                         <button
                           type="button"
                           data-testid="sample-frontend-btn"
+                          disabled={Boolean(savedJobId) || hasUnsavedWork}
                           onClick={() => {
                             userEditedRoleRef.current = false;
                             setCompany("WebCraft Systems");
                             setRoleTitle("Frontend Engineer");
                             setSelectedRoleProfile("Frontend");
-                            updateJobDescription(SAMPLE_FRONTEND_JD);
+                            const parsed = parseJobDescription(SAMPLE_FRONTEND_JD);
+                            setRawDescription(SAMPLE_FRONTEND_JD);
+                            setExtractedRequirements(parsed);
+                            setMatches(matchSampleEvidenceLocally(parsed));
                           }}
-                          className="min-h-11 text-sm px-3 rounded-lg border border-hairline text-text-secondary hover:bg-elevated hover:text-foreground"
+                          className="min-h-11 text-sm px-3 rounded-lg border border-hairline text-text-secondary hover:bg-elevated hover:text-foreground disabled:opacity-50"
                         >
                           Sample Frontend JD
                         </button>
@@ -3682,7 +3710,7 @@ export function TailorWorkspace() {
                   </details>
                 </section>
 
-                <section className="rounded-xl surface-raised p-5">
+                <section className="min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-hairline">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <ClipboardCheck className="h-4 w-4 text-primary shrink-0" aria-hidden />
@@ -3704,6 +3732,33 @@ export function TailorWorkspace() {
 
                   {extractedRequirements && (
                     <>
+                      {!!extractedRequirements.terms?.length && (
+                        <details className="mb-4 border-b border-hairline pb-3 text-sm">
+                          <summary className="cursor-pointer py-2 font-semibold text-primary">Review sources and corrections</summary>
+                          <ul className="divide-y divide-hairline">
+                            {extractedRequirements.terms.map(item => (
+                              <li key={item.term} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                                <div className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
+                                  <strong>{item.term}</strong>
+                                  {item.source === "manual" && <span className="ml-2 text-xs text-primary">Manual correction</span>}
+                                  {item.phrase && <p className="text-xs text-text-secondary">“{item.phrase}”</p>}
+                                </div>
+                                <select id={"classification-" + encodeURIComponent(item.term)} name={"classification-" + encodeURIComponent(item.term)}
+                                  aria-label={"Classification for " + item.term}
+                                  className="min-h-11 rounded border border-hairline bg-panel px-2 text-foreground"
+                                  value={item.classification}
+                                  onChange={event => correctRequirement(item.term, event.target.value as RequirementTerm["classification"])}
+                                >
+                                  {item.classification === "inferred" && <option value="inferred">Inferred</option>}
+                                  <option value="required">Required</option>
+                                  <option value="preferred">Preferred</option>
+                                  <option value="excluded">Excluded</option>
+                                </select>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
                       <div className="mb-4">
                         <h3 className="font-mono text-xs text-muted-foreground mb-2">Required Skills</h3>
                         <div className="flex flex-wrap gap-2">
@@ -3718,7 +3773,7 @@ export function TailorWorkspace() {
                               >
                                 <button
                                   type="button"
-                                  onClick={() => handleRemoveRequirement("required", skill)}
+                                  onClick={() => correctRequirement(skill, "excluded")}
                                   aria-label={`Remove required skill ${skill}`}
                                   title="Click to remove"
                                   data-testid={`req-skill-${skill}`}
@@ -3733,6 +3788,9 @@ export function TailorWorkspace() {
                                     <BrandIcon name={skill} className="h-3.5 w-3.5 shrink-0" />
                                   )}
                                   {skill}
+                                  <span className="sr-only">
+                                    {covered ? "Backed by verified evidence" : "No verified evidence"}
+                                  </span>
                                   <span data-testid={`remove-term-${skill}`} className="inline-flex">
                                     <X className="h-3 w-3 opacity-50" aria-hidden="true" />
                                   </span>
@@ -3766,7 +3824,7 @@ export function TailorWorkspace() {
                             <button
                               type="button"
                               key={skill}
-                              onClick={() => handleRemoveRequirement("preferred", skill)}
+                              onClick={() => correctRequirement(skill, "excluded")}
                               aria-label={`Remove preferred skill ${skill}`}
                               className="px-2.5 py-1 bg-inset rounded text-xs font-mono border border-hairline text-muted-foreground flex items-center gap-1.5"
                             >
@@ -3786,36 +3844,52 @@ export function TailorWorkspace() {
           </div>
 
           <div className="flex flex-col gap-6 min-w-0">
-            <section className="rounded-xl surface-raised p-5">
+            <section className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-hairline">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <Database className="h-4 w-4 text-primary shrink-0" aria-hidden />
-                  <h2 className="text-lg text-foreground font-semibold">Evidence Matches</h2>
-                  {extractedRequirements && (
-                    <span
-                      data-testid="evidence-matches-coverage"
-                      className="rounded-md border border-hairline bg-inset px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground"
-                    >
-                      {verifiedRequiredSkills.length}/{extractedRequirements.requiredSkills.length} required skills covered
-                    </span>
-                  )}
+                  <h2 className="text-2xl font-bold tracking-tight text-foreground">Evidence Matches</h2>
                 </div>
-                <span className="rounded-md border border-hairline bg-inset px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground">
+                <span className="text-sm tabular-nums text-text-secondary">
                   {matches.length} matched
                 </span>
               </div>
+              {extractedRequirements && extractedRequirements.requiredSkills.length > 0 && (
+                <div className="mb-5 flex min-h-11 items-center gap-4">
+                  <span data-testid="evidence-matches-coverage" className="text-sm text-text-secondary">
+                    <strong className="tabular-nums text-foreground">{verifiedRequiredSkills.length}/{extractedRequirements.requiredSkills.length}</strong> required skills covered
+                  </span>
+                  <div aria-hidden="true" className="flex min-w-16 flex-1 gap-1 overflow-hidden rounded-sm">
+                    {extractedRequirements.requiredSkills.length <= 16 ? (
+                      extractedRequirements.requiredSkills.map((skill, index) => (
+                        <span
+                          key={skill}
+                          className={`h-1.5 flex-1 rounded-sm motion-safe:transition-colors ${index < verifiedRequiredSkills.length ? "bg-signal" : "bg-hairline"}`}
+                        />
+                      ))
+                    ) : (
+                      <div className="h-1.5 w-full bg-hairline">
+                        <div
+                          className="h-full origin-left bg-signal motion-safe:transition-transform"
+                          style={{ transform: `scaleX(${verifiedRequiredSkills.length / extractedRequirements.requiredSkills.length})` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="space-y-3">
                 {isMatching && (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" /> Matching Evidence Bank...
                   </div>
                 )}
-                {!isMatching && matches.length === 0 && (
-                  <div className="space-y-2 text-sm text-muted-foreground" data-testid="evidence-matches-empty">
+                {hasJobRequirements && !isMatching && matches.length === 0 && (
+                  <div className="space-y-3 text-sm leading-relaxed text-text-secondary" data-testid="evidence-matches-empty">
                     {verifiedEvidenceCount === 0 ? (
                       <>
                         <p>
-                          Your Evidence Bank has no verified items yet. Add or verify experience in the Evidence Bank to match against this job&apos;s requirements.
+                          Add experience to compare your verified skills with this job.
                         </p>
                         <button
                           type="button"
@@ -3836,15 +3910,15 @@ export function TailorWorkspace() {
                 {matches.map((m) => (
                   <div
                     key={m.id}
-                    className="p-3 bg-inset border border-hairline rounded hover:border-primary/50 transition-colors"
+                    className="border-b border-hairline pb-5 pt-1"
                   >
                     <div className="flex flex-wrap justify-between items-start mb-1 gap-2">
-                      <h3 className="font-bold text-sm text-foreground min-w-0">{m.title}</h3>
+                      <h3 className="min-w-0 break-words text-lg font-bold tracking-tight text-foreground">{m.title}</h3>
                       <span
-                        className={`shrink-0 text-xs font-mono tabular-nums px-2 py-0.5 rounded border ${
+                        className={`shrink-0 text-sm font-semibold tabular-nums ${
                           m.matchedRequirements.length > 0
-                            ? "bg-status-success/15 border-status-success/40 text-status-success-soft"
-                            : "bg-elevated text-muted-foreground border-hairline"
+                            ? "text-status-success-soft"
+                            : "text-muted-foreground"
                         }`}
                       >
                         Supports {m.matchedRequirements.length}{" "}
@@ -3856,14 +3930,14 @@ export function TailorWorkspace() {
                       {m.dates ? ` • ${m.dates}` : ""}
                       {m.isDraft ? " · draft" : ""}
                     </p>
-                    <p className="text-sm leading-relaxed text-on-surface-variant line-clamp-2">{m.verifiedSummary}</p>
+                    <p className="line-clamp-2 text-base leading-relaxed text-text-secondary">{m.verifiedSummary}</p>
                     {m.matchedRequirements.length > 0 ? (
                       <div className="mt-2 flex flex-wrap gap-1">
                         {m.matchedRequirements.map((req) => (
                           <span
                             key={req}
                             data-testid="matched-req-badge"
-                            className="text-xs font-mono px-1.5 py-0.5 rounded bg-elevated text-on-surface-variant border border-hairline"
+                            className="mr-2 font-mono text-xs text-status-success-soft"
                           >
                             {req}
                           </span>
@@ -3919,7 +3993,7 @@ export function TailorWorkspace() {
         onClose={() => setGapSkillToResolve(null)}
         initialSkill={gapSkillToResolve || ""}
         onEvidenceCreated={async () => {
-          void loadEvidenceMetadata(isDemo);
+          void loadEvidenceMetadata(isDemo || !accountScopeRef.current.userId);
           if (extractedRequirements) {
             await fetchMatches(extractedRequirements);
           }

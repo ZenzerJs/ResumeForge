@@ -1,13 +1,16 @@
 .tailor {
-  border-color: rgb(var(--border-hairline));
-  border-radius: 10px;
-  background: rgb(var(--surface-panel));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
   font-family: var(--font-hanken), sans-serif;
 }
 
 .tailor h2 {
-  font-size: 1.125rem;
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.5;
 }
 
@@ -19,9 +22,11 @@
 }
 
 .tailor .engineBadge {
-  border-color: rgb(var(--border-hairline));
-  background: rgb(var(--surface-canvas));
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
   color: rgb(var(--text-muted));
+  letter-spacing: normal;
   font-family: inherit;
   font-size: 0.75rem;
   font-weight: 400;
@@ -34,21 +39,16 @@
 }
 
 .tailor .scoreBadge {
-  padding: 1.25rem;
-  border-color: rgb(var(--border-hairline));
-  background: rgb(var(--surface-canvas));
-  color: rgb(var(--text-primary));
-  gap: 0.25rem;
-}
-
-.tailor .scoreBadge > span {
-  font-size: 0.75rem;
-  color: rgb(var(--text-muted));
+  width: 100%;
+  padding: 0.5rem 0;
+  border: 0;
+  background: transparent;
+  gap: 1rem;
 }
 
 .tailor .scoreValue {
   font-family: inherit;
-  font-size: 1.75rem;
+  font-size: 2.25rem;
   font-weight: 700;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
@@ -76,9 +76,14 @@
 }
 
 .tailor .categories > div {
-  background: rgb(var(--surface-inset));
-  border-color: rgb(var(--border-hairline));
-  border-radius: 10px;
+  padding: 1rem 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.tailor .categories > div + div {
+  border-top: 1px solid rgb(var(--border-hairline));
 }
 
 @media (prefers-reduced-motion: reduce) {

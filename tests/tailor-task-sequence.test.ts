@@ -7,6 +7,7 @@ import {
   normalizeTailorTabParam,
   isPrimaryTailorTab,
   isMoreToolTab,
+  getEditSetupMessage,
   getTailorToolLabel,
   getTailorPanelLabelledBy,
   getTailorBackLabel,
@@ -233,7 +234,7 @@ describe("Tailor task-sequence navigation & state helpers", () => {
     expect(tailorSrc).toContain("ensureJobSaved({ forceUpdate: false, silent: true })");
     expect(tailorSrc).toContain("if (ok && json?.success && json.guest)");
     expect(tailorSrc).toContain("isProviderAuthFailure(json?.providerStatus)");
-    expect(tailorSrc).toContain('if (event.type !== "focus") providerConfigRevision.current++');
+    expect(tailorSrc).toMatch(/if \(kind === "provider"\) \{\s+providerConfigRevision\.current\+\+/);
     expect(tailorSrc).toMatch(/await resolveClientProviderConfig\(\);\s+if \(controller\.signal\.aborted\) return;\s+if \(\s+providerConfigRevision\.current === attemptedConfigRevision &&/);
     expect(tailorSrc).toContain("markProviderConnectionStatus(aiSettings.provider, false)");
     expect(tailorSrc).toContain("patches={actionablePreviewPatches}");
@@ -287,12 +288,16 @@ describe("Tailor task-sequence navigation & state helpers", () => {
     );
 
     const fnStart = tailorSrc.indexOf("const handleGeneratePatches = async () => {");
-    const fetchIdx = tailorSrc.indexOf('fetch(isDemo ? "/api/demo/generate-patches"', fnStart);
+    const reviewIdx = tailorSrc.indexOf('await privacy.review("patches", url', fnStart);
+    const fetchIdx = tailorSrc.indexOf("await fetchWithUsage(decision.usage, url,", reviewIdx);
     const successGuardIdx = tailorSrc.indexOf("if (!patchOk || !json?.success || !json.data)", fnStart);
     const preFetchBlock = tailorSrc.slice(fnStart, fetchIdx);
 
     expect(fnStart).toBeGreaterThan(-1);
-    expect(fetchIdx).toBeGreaterThan(fnStart);
+    expect(reviewIdx).toBeGreaterThan(fnStart);
+    expect(fetchIdx).toBeGreaterThan(reviewIdx);
+    expect(tailorSrc.slice(reviewIdx, fetchIdx)).toContain("if (!decision)");
+    expect(tailorSrc.slice(fetchIdx, successGuardIdx)).toContain("body: decision.body");
     expect(successGuardIdx).toBeGreaterThan(fetchIdx);
 
     for (const setter of [
@@ -340,27 +345,15 @@ describe("Tailor task-sequence navigation & state helpers", () => {
 
     expect(tailorSrc).toContain("getActiveConfig()");
     expect(tailorSrc).toContain("activeConfig.verified");
-    expect(tailorSrc).toContain('"Test needed"');
     expect(tailorSrc).toContain('"Verify in Settings"');
+    expect(tailorSrc).toContain('"Configure in Settings"');
     expect(tailorSrc).toContain('data-testid="patch-error-open-settings"');
-
-    const handleGenStart = tailorSrc.indexOf("const handleGeneratePatches = async () => {");
-    const handleGenGuardEnd = tailorSrc.indexOf("const [aiSettings, activeConfig, demoConfig]", handleGenStart);
-    const nextStepGuardBlock = tailorSrc.slice(handleGenStart, handleGenGuardEnd);
-    expect(nextStepGuardBlock).toContain("providerConfigStatus.hasSavedConfig");
-    expect(nextStepGuardBlock).toContain(
-      "AI provider is saved but not verified. Test your connection in Settings before generating edits."
-    );
-    expect(nextStepGuardBlock).toContain(
-      "No AI provider configured. Please configure your API key in Settings."
-    );
-
-    const readinessStart = tailorSrc.indexOf('data-testid="tailor-readiness"');
-    const readinessEnd = tailorSrc.indexOf("</ul>", readinessStart);
-    const readinessBlock = tailorSrc.slice(readinessStart, readinessEnd);
-    expect(readinessBlock).toContain("providerConfigStatus.hasSavedConfig");
-    expect(readinessBlock).toContain('"Verify in Settings"');
-    expect(readinessBlock).toContain('"Configure in Settings"');
+    expect(getEditSetupMessage("provider", false, true)).toContain("Test your saved AI provider");
+    expect(getEditSetupMessage("provider", false, false)).toContain("No AI provider configured");
+    expect(getEditSetupMessage("resume", true, false)).toContain("resume draft");
+    expect(getEditSetupMessage("resume", false, false)).toContain("master resume");
+    expect(getEditSetupMessage("job", false, false)).not.toMatch(/provider|resume|evidence/i);
+    expect(getEditSetupMessage("evidence", false, false)).toContain("Evidence Bank");
 
     expect(headerSrc).not.toContain("xl:shrink-0");
     expect(tailorSrc).toContain("md:flex-col md:items-stretch");

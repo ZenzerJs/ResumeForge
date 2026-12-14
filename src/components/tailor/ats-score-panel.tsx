@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchWithUsage, UsageLimitError } from "@/lib/ai/usage";
+
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   CheckCircle2,
@@ -26,6 +28,10 @@ export { getAtsDisplayState, type AtsDisplayState };
 import { QualitativeReviewPanel } from "./qualitative-review-panel";
 import { AtsQualitativeReviewResult } from "@/lib/ai/qualitative-schema";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
+import { useRequestPreview } from "@/components/ai/request-preview";
+import { reviewScores } from "@/lib/ai/request-preview";
+import { evidenceRevision, subscribeAiChanges } from "@/lib/ai/client-changes";
+import { workspaceInvalidated } from "@/lib/workspace-storage";
 import styles from "./ats-score-panel.module.css";
 
 export type EvaluatedResumeSourceKind =
@@ -44,7 +50,8 @@ export interface SkillBackingDetail {
   inEvaluatedResume: boolean;
   evidenceBankOnly: boolean;
   badgeLabel: string;
-  sourceNote: string;
+  sourceNote: string | null;
+  verifiedBrowserEvidence?: boolean;
 }
 
 function splitResumeBodyAndSkills(typstContent: string): {
@@ -97,8 +104,30 @@ export function classifySkillBacking(
   evaluatedTypstContent: string,
   includeEvidenceBank: boolean,
   sourceLabel: EvaluatedResumeSourceKind = "working draft",
-  precomputedSplit?: { bodyLower: string; skillsLower: string }
+  precomputedSplit?: { bodyLower: string; skillsLower: string },
+  verifiedBrowserEvidence?: boolean
 ): SkillBackingDetail {
+  if (verifiedBrowserEvidence !== undefined) {
+    // The guest score already reports wording in the evaluated résumé alone.
+    const inEvaluatedResume = skillEval.status !== "UNSUPPORTED_GAP";
+    return {
+      backing: skillEval.status === "DEMONSTRATED_IN_EXPERIENCE"
+        ? "in-resume-experience"
+        : skillEval.status === "LISTED_IN_SKILLS_ONLY"
+          ? "in-resume-skills"
+          : verifiedBrowserEvidence ? "evidence-bank-only" : "unsupported",
+      inEvaluatedResume,
+      evidenceBankOnly: !inEvaluatedResume && verifiedBrowserEvidence,
+      badgeLabel: skillEval.status === "DEMONSTRATED_IN_EXPERIENCE"
+        ? "In résumé experience"
+        : skillEval.status === "LISTED_IN_SKILLS_ONLY"
+          ? "In résumé skills only"
+          : "Missing from this résumé",
+      sourceNote: null,
+      verifiedBrowserEvidence,
+    };
+  }
+
   if (skillEval.status === "UNSUPPORTED_GAP") {
     return {
       backing: "unsupported",
@@ -152,6 +181,7 @@ export function classifySkillBacking(
 }
 
 interface AtsScorePanelProps {
+  reviewScope?: string;
   typstContent: string;
   extractedRequirements: {
     requiredSkills: string[];
@@ -164,6 +194,8 @@ interface AtsScorePanelProps {
   useMasterResume?: boolean;
   /** Merge latest Evidence Bank into the scored document. */
   includeEvidenceBank?: boolean;
+  /** Verified local coverage for display only. */
+  verifiedBrowserSkills?: ReadonlySet<string>;
   /** Actual object currently evaluated for display clarity. */
   evaluatedSourceLabel?: EvaluatedResumeSourceKind;
   measuredPages?: number;
@@ -202,12 +234,14 @@ const STATUS_BADGES: Record<
 };
 
 export function AtsScorePanel({
+  reviewScope,
   typstContent,
   extractedRequirements,
   roleTitle,
   rawDescription,
   useMasterResume = false,
   includeEvidenceBank = true,
+  verifiedBrowserSkills,
   evaluatedSourceLabel,
   measuredPages,
   initialProfile = "Backend",
@@ -230,14 +264,10 @@ export function AtsScorePanel({
 
   const onEvaluationCompleteRef = useRef(onEvaluationComplete);
   onEvaluationCompleteRef.current = onEvaluationComplete;
-  const qualitativeContextRef = useRef<{ typstContent: string; useMasterResume: boolean } | null>(null);
   const qualitativeAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    return () => {
-      qualitativeAbortRef.current?.abort();
-    };
-  }, []);
+  const privacy = useRequestPreview();
+  const [evidenceGeneration, setEvidenceGeneration] = useState(0);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
 
   const evaluationRequestBody =
     !useMasterResume && !typstContent.trim()
@@ -256,8 +286,31 @@ export function AtsScorePanel({
           measuredPages,
         });
 
+  const invalidateFeedback = React.useCallback(() => {
+    qualitativeAbortRef.current?.abort();
+    qualitativeAbortRef.current = null;
+    setQualitativeResult(null);
+    setQualitativeError(null);
+    setIsLoadingQualitative(false);
+  }, []);
+
+  useEffect(() => subscribeAiChanges(kind => {
+    invalidateFeedback();
+    if (kind === "evidence") setEvidenceGeneration(previous => previous + 1);
+  }), [invalidateFeedback]);
+
+  // A job rewrite can preserve every extracted skill while changing the advice.
+  React.useLayoutEffect(() => {
+    invalidateFeedback();
+    return () => {
+      qualitativeAbortRef.current?.abort();
+      qualitativeAbortRef.current = null;
+    };
+  }, [evaluationRequestBody, rawDescription, reviewScope, invalidateFeedback]);
+
   useEffect(() => {
-    if (!evaluationRequestBody) {
+    setResult(null);
+    if (!evaluationRequestBody || workspaceInvalidated()) {
       setIsEvaluating(false);
       return;
     }
@@ -267,15 +320,6 @@ export function AtsScorePanel({
 
     setIsEvaluating(true);
     setEvalError(null);
-    const prevQual = qualitativeContextRef.current;
-    if (
-      prevQual &&
-      (prevQual.typstContent !== typstContent || prevQual.useMasterResume !== useMasterResume)
-    ) {
-      setQualitativeResult(null);
-      setQualitativeError(null);
-      qualitativeContextRef.current = null;
-    }
 
     (async () => {
       try {
@@ -318,19 +362,15 @@ export function AtsScorePanel({
       active = false;
       controller.abort();
     };
-  }, [evaluationRequestBody, typstContent, useMasterResume]);
+  }, [evaluationRequestBody, evidenceGeneration, reviewScope]);
 
   const handleFetchQualitativeReview = async () => {
-    if (!result) return;
-
-    const aiSettings = await resolveClientProviderConfig();
-
-    if (!aiSettings) {
-      setQualitativeError("No AI provider configured. Please configure your API key in Settings.");
+    if (!result || isEvaluating || qualitativeAbortRef.current || workspaceInvalidated()) return;
+    if (qualitativeResult) {
+      feedbackRef.current?.focus();
       return;
     }
 
-    qualitativeAbortRef.current?.abort();
     const controller = new AbortController();
     qualitativeAbortRef.current = controller;
 
@@ -338,45 +378,57 @@ export function AtsScorePanel({
     setQualitativeError(null);
 
     try {
-      const res = await fetch("/api/ai/qualitative-review", {
+      const revision = evidenceRevision();
+      const aiSettings = await resolveClientProviderConfig();
+      if (controller.signal.aborted) return;
+      if (!aiSettings) {
+        setQualitativeError("No AI provider configured. The ATS grade and skill breakdown are available without AI.");
+        return;
+      }
+      const decision = await privacy.review({
+        typstContent,
+        jobRequirements: {
+          requiredSkills: extractedRequirements.requiredSkills,
+          preferredSkills: extractedRequirements.preferredSkills,
+          domainTerms: extractedRequirements.domainTerms,
+          roleTitle: roleTitle || undefined,
+        },
+        rawDescription: rawDescription || undefined,
+        deterministicResult: reviewScores(result),
+      }, aiSettings, () => qualitativeAbortRef.current === controller && revision === evidenceRevision(), controller.signal);
+      if (!decision || controller.signal.aborted) return;
+      if ("error" in decision) {
+        setQualitativeError(decision.error);
+        return;
+      }
+      const res = await fetchWithUsage(decision.usage, "/api/ai/qualitative-review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({
-          providerConfig: {
-            provider: aiSettings.provider,
-            apiKey: aiSettings.apiKey,
-            baseUrl: aiSettings.baseUrl || undefined,
-            model: aiSettings.model || undefined,
-          },
-          typstContent,
-          jobRequirements: {
-            requiredSkills: extractedRequirements.requiredSkills,
-            preferredSkills: extractedRequirements.preferredSkills,
-            domainTerms: extractedRequirements.domainTerms,
-            roleTitle: roleTitle || undefined,
-          },
-          rawDescription: rawDescription || undefined,
-          deterministicResult: result,
-        }),
+        body: JSON.stringify({ ...JSON.parse(decision.body), evidenceRevision: revision }),
       });
 
       const json = await res.json();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || workspaceInvalidated() || revision !== evidenceRevision()) return;
 
       if (!res.ok || !json.success) {
-        setQualitativeError(json.error || "Failed to generate qualitative review.");
-        setQualitativeResult(null);
+        const status = json.providerStatus ?? res.status;
+        setQualitativeError(status === 429
+          ? "Your AI provider reached its rate limit. You can still review the ATS breakdown."
+          : status === 408 || status === 504
+          ? "AI feedback timed out. Your ATS score and skill breakdown are still available."
+          : json.failureKind === "validation"
+          ? "The provider returned unreadable feedback. Use the ATS breakdown or choose another model."
+          : "Could not generate feedback. Check your AI settings and try again.");
       } else {
-        qualitativeContextRef.current = { typstContent, useMasterResume };
         setQualitativeResult(json.data);
       }
     } catch (err) {
       if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
-      setQualitativeError(`Error generating review: ${err instanceof Error ? err.message : String(err)}`);
-      setQualitativeResult(null);
+      setQualitativeError(err instanceof UsageLimitError ? err.message : "Could not load AI feedback. Check your connection. Your ATS breakdown is still available.");
     } finally {
       if (!controller.signal.aborted) {
+        qualitativeAbortRef.current = null;
         setIsLoadingQualitative(false);
       }
     }
@@ -396,9 +448,16 @@ export function AtsScorePanel({
     () =>
       (result?.skillEvaluations ?? []).map((se) => ({
         eval: se,
-        backing: classifySkillBacking(se, typstContent, includeEvidenceBank, sourceLabel, splitResume),
+        backing: classifySkillBacking(
+          se,
+          typstContent,
+          includeEvidenceBank,
+          sourceLabel,
+          splitResume,
+          verifiedBrowserSkills?.has(se.skill)
+        ),
       })),
-    [result?.skillEvaluations, typstContent, includeEvidenceBank, sourceLabel, splitResume]
+    [result?.skillEvaluations, typstContent, includeEvidenceBank, sourceLabel, splitResume, verifiedBrowserSkills]
   );
 
   if (!useMasterResume && !typstContent.trim()) {
@@ -409,12 +468,17 @@ export function AtsScorePanel({
   const evidenceBankOnlyCount = skillBackingDetails.filter(
     (item) => item.backing.evidenceBankOnly
   ).length;
+  const describeMatchFinding = (finding: string) => verifiedBrowserSkills
+    ? finding.replace("verified in experience/project bullets", "found in résumé bullets")
+        .replace("unsupported gap", "missing from this résumé")
+    : finding;
 
   return (
     <div
       className={`@container bg-panel border border-hairline rounded-[10px] p-6 shadow-lg space-y-6 min-w-0 ${appearance === "tailor" ? styles.tailor : ""} ${className}`}
       data-testid="ats-score-panel"
     >
+      {privacy.dialog}
       {/* Header & Overall Match Meter — Ember Ink ATS Grade ring + summary */}
       <div className="flex flex-col gap-4 border-b border-hairline pb-6">
         <div className="min-w-0">
@@ -443,6 +507,11 @@ export function AtsScorePanel({
             Evaluated source: <span className="font-semibold text-foreground">{sourceLabel}</span>
             {includeEvidenceBank ? " + Evidence Bank backing" : ""}
           </p>
+          {verifiedBrowserSkills && Boolean(result?.skillEvaluations.length) && (
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              The grade uses this résumé. Verified evidence from this browser is shown separately below.
+            </p>
+          )}
           {evidenceBankOnlyCount > 0 && (
             <p
               role="alert"
@@ -511,7 +580,7 @@ export function AtsScorePanel({
             <button
               type="button"
               onClick={handleFetchQualitativeReview}
-              disabled={isLoadingQualitative || !result}
+              disabled={isLoadingQualitative || isEvaluating || !result}
               data-testid="get-ai-feedback-btn"
               className={`px-4 py-3 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground btn-glow font-semibold text-xs rounded-[8px] flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background @md:shrink-0 ${styles.feedback}`}
             >
@@ -523,7 +592,7 @@ export function AtsScorePanel({
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  Get AI Feedback
+                  {qualitativeResult ? "View AI Feedback" : "Get AI Feedback"}
                 </>
               )}
             </button>
@@ -625,7 +694,7 @@ export function AtsScorePanel({
             </div>
             <ul className="text-xs space-y-1.5 text-on-surface-variant leading-relaxed break-words">
               {result.requiredMatch.findings.slice(0, 5).map((f, idx) => (
-                <li key={`req-${idx}`}>{f}</li>
+              <li key={`req-${idx}`}>{describeMatchFinding(f)}</li>
               ))}
             </ul>
           </div>
@@ -649,7 +718,7 @@ export function AtsScorePanel({
             </div>
             <ul className="text-xs space-y-1.5 text-on-surface-variant leading-relaxed break-words">
               {result.preferredMatch.findings.slice(0, 5).map((f, idx) => (
-                <li key={`pref-${idx}`}>{f}</li>
+              <li key={`pref-${idx}`}>{describeMatchFinding(f)}</li>
               ))}
             </ul>
           </div>
@@ -713,28 +782,39 @@ export function AtsScorePanel({
                         {itemPct}% skill match
                       </span>
                     </div>
-                    <p className="text-sm text-muted-foreground mt-1 leading-relaxed break-words">
-                      {backing.sourceNote}
-                    </p>
+                    {backing.sourceNote && (
+                      <p className="text-sm text-muted-foreground mt-1 leading-relaxed break-words">
+                        {backing.sourceNote}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
                       data-testid={`status-badge-${se.skill}`}
                       className={`w-fit max-w-full px-2 py-0.5 rounded text-xs font-semibold border inline-flex items-center gap-1 whitespace-normal ${badge.bg} ${badge.text} ${badge.border}`}
                     >
-                      <span>{badge.icon}</span> {badge.label}
+                      <span aria-hidden="true">{badge.icon}</span>{" "}
+                      {backing.verifiedBrowserEvidence === undefined ? badge.label : backing.badgeLabel}
                     </span>
                     <span
                       data-testid={`backing-badge-${se.skill}`}
                       className={`w-fit max-w-full px-2 py-0.5 rounded text-xs font-medium border whitespace-normal ${
-                        backing.evidenceBankOnly
+                        backing.verifiedBrowserEvidence !== undefined
+                          ? backing.verifiedBrowserEvidence
+                            ? "border-signal/35 bg-signal/10 text-status-success-soft"
+                            : "border-hairline bg-panel text-muted-foreground"
+                          : backing.evidenceBankOnly
                           ? "border-primary/40 bg-primary/10 text-primary"
                           : backing.inEvaluatedResume
                             ? "border-signal/35 bg-signal/10 text-status-success-soft"
                             : "border-hairline bg-panel text-muted-foreground"
                       }`}
                     >
-                      {backing.badgeLabel}
+                      {backing.verifiedBrowserEvidence === undefined
+                        ? backing.badgeLabel
+                        : backing.verifiedBrowserEvidence
+                          ? "Backed by verified evidence"
+                          : "No verified evidence"}
                     </span>
                   </div>
                 </div>
@@ -752,7 +832,9 @@ export function AtsScorePanel({
             Actionable Gaps Guidance (Truthful Recommendations)
           </h3>
           <p className="text-sm text-muted-foreground">
-            Recommendations point to real, verifiable evidence additions or formatting improvements. No keyword stuffing or hidden text.
+            {verifiedBrowserSkills
+              ? "These gaps are in this résumé. The skill breakdown shows verified evidence you can add."
+              : "Recommendations point to real, verifiable evidence additions or formatting improvements. No keyword stuffing or hidden text."}
           </p>
           <ul className="space-y-2 text-xs text-on-surface-variant leading-relaxed">
             {result.gaps.map((gap, idx) => {
@@ -772,7 +854,9 @@ export function AtsScorePanel({
                   >
                     {isUrgent ? "Urgent" : "Non-urgent"}
                   </span>
-                  <span className="min-w-0 break-words text-text-secondary">{gap}</span>
+                  <span className="min-w-0 break-words text-text-secondary">
+                    {verifiedBrowserSkills ? gap.replace(" (no verified evidence or mention found)", "") : gap}
+                  </span>
                 </li>
               );
             })}
@@ -788,7 +872,7 @@ export function AtsScorePanel({
       )}
 
       {qualitativeResult && result && (
-        <div className="border-t border-border pt-6">
+        <div ref={feedbackRef} tabIndex={-1} className="border-t border-border pt-6 scroll-mt-20">
           <QualitativeReviewPanel
             result={qualitativeResult}
             deterministicScore={result.overallScore}
