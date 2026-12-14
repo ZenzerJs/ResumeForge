@@ -3,6 +3,7 @@
 import { fetchWithUsage } from "@/lib/ai/usage";
 
 import { workspaceStorage, workspaceInvalidated } from "@/lib/workspace-storage";
+import { ApplicationSchedule } from "./application-schedule";
 import { RecentItems } from "./recent-items";
 
 import React, { useEffect, useState, useRef } from "react";
@@ -1061,6 +1062,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
           </div>
         </section>
 
+        {sessionUser !== undefined && <ApplicationSchedule key={sessionUser?.id ?? "guest"} guest={!sessionUser || demoMode} />}
         {sessionUser !== undefined && <RecentItems key={sessionUser?.id ?? "local"} />}
         <div className="relative overflow-hidden" data-paused={motionPaused} data-testid="landing-lower-atmosphere-stage">
           <div className="ombre-divider absolute inset-x-0 top-0 z-10 h-px" aria-hidden />

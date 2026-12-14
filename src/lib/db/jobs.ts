@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { isBoardEligible, jobMaxAgeDays } from "@/lib/jobs/expiry";
+import { matchesDue, scheduleCounts } from "@/lib/jobs/application-dates";
 import { prisma } from "@/lib/prisma";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import {
@@ -189,7 +190,7 @@ export async function updateJob(
   };
 }
 
-const outcomeSelect = { status: true, appliedAt: true, variantId: true, updatedAt: true } as const;
+const outcomeSelect = { status: true, appliedAt: true, variantId: true, updatedAt: true, deadline: true, followUp: true } as const;
 
 function applicationInclude(viewerUserId?: string | null) {
   return {
@@ -198,7 +199,7 @@ function applicationInclude(viewerUserId?: string | null) {
   };
 }
 
-function withViewerOutcome<T extends { applications?: { status: string; appliedAt: Date | null; variantId: string | null; updatedAt: Date }[] }>(
+function withViewerOutcome<T extends { applications?: Prisma.JobApplicationGetPayload<{ select: typeof outcomeSelect }>[] }>(
   job: T,
   viewerUserId?: string | null
 ) {
@@ -210,6 +211,8 @@ function withViewerOutcome<T extends { applications?: { status: string; appliedA
     appliedAt: app?.appliedAt ?? null,
     appliedVariantId: app?.variantId ?? null,
     applicationUpdatedAt: app?.updatedAt ?? null,
+    deadline: app?.deadline ?? null,
+    followUp: app?.followUp ?? null,
   };
 }
 
@@ -261,6 +264,9 @@ export interface JobListQuery {
   status?: JobStatus | JobStatus[] | "ALL";
   postedWithin?: PostedWithin;
   scope?: JobListScope;
+  scheduleDay?: string;
+  due?: string;
+  today?: string;
   /** Viewer id — scopes nested variants/cover letters, not the job catalog. */
   userId?: string | null;
 }
@@ -445,6 +451,7 @@ export async function getJobsList(query: JobListQuery = {}) {
       if (!hasPersonalHistory && !isBoardEligible(cleanedPosted, job.createdAt, now)) continue;
 
       const item = withViewerOutcome(job, query.userId);
+      if (query.due && query.today && !matchesDue(item, query.due, query.today)) continue;
       const statuses = (Array.isArray(rawStatus) ? rawStatus : [rawStatus]).filter(
         (status) => (status as string) !== "ALL"
       );
@@ -468,6 +475,13 @@ export async function getJobsList(query: JobListQuery = {}) {
     cursor = jobs[jobs.length - 1].id;
   }
 
+  if (query.scheduleDay) {
+    return {
+      data: [],
+      meta: { page, limit, total: 0, totalPages: 1, counts: { applied: 0, interviewing: 0 },
+        schedule: scheduleCounts(eligible, query.scheduleDay) },
+    };
+  }
   const deduped = collapseDuplicateTrackerJobs(eligible);
   const total = deduped.length;
   let applied = 0;
@@ -486,6 +500,8 @@ export async function getJobsList(query: JobListQuery = {}) {
     appliedAt: Date | null;
     appliedVariantId: string | null;
     applicationUpdatedAt: Date | null;
+    deadline: string | null;
+    followUp: string | null;
     extractedRequirements: JobRequirements;
     requirementsStatus: RequirementsExtractionStatus;
     requirementsSource: JobRequirementsSource;
