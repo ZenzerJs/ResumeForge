@@ -507,9 +507,9 @@ export async function measureAndRenderTypstPages(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const renderedPages: Record<number, string> = {};
   try {
     const document = await task.promise;
-    const renderedPages: Record<number, string> = {};
     for (const pageNumber of uniquePages) {
       if (pageNumber > document.numPages) continue;
       const page = await document.getPage(pageNumber);
@@ -523,6 +523,9 @@ export async function measureAndRenderTypstPages(
       renderedPages[pageNumber] = await canvasToImageUrl(canvas);
     }
     return { source, pageCount: document.numPages, pdf, renderedPages };
+  } catch (err) {
+    revokePdfPageUrls(Object.values(renderedPages));
+    throw err;
   } finally {
     await task.destroy();
   }
@@ -540,9 +543,9 @@ export async function renderPdfPages(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const rendered: Record<number, string> = {};
   try {
     const document = await task.promise;
-    const rendered: Record<number, string> = {};
     for (const pageNumber of uniquePages) {
       if (pageNumber > document.numPages) continue;
       const page = await document.getPage(pageNumber);
@@ -556,6 +559,9 @@ export async function renderPdfPages(
       rendered[pageNumber] = await canvasToImageUrl(canvas);
     }
     return rendered;
+  } catch (err) {
+    revokePdfPageUrls(Object.values(rendered));
+    throw err;
   } finally {
     await task.destroy();
   }
@@ -580,9 +586,9 @@ export async function measureTypstDocument(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const pageImages: string[] = [];
   try {
     const document = await task.promise;
-    const pageImages: string[] = [];
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
       const page = await document.getPage(pageNumber);
       const viewport = page.getViewport({ scale: 1.5 });
@@ -600,6 +606,9 @@ export async function measureTypstDocument(
       pdf,
       pageImages,
     };
+  } catch (err) {
+    revokePdfPageUrls(pageImages);
+    throw err;
   } finally {
     await task.destroy();
   }
@@ -615,9 +624,9 @@ export async function renderTypstReview(
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const pages: string[] = [];
   try {
     const document = await task.promise;
-    const pages: string[] = [];
     const items: import("@/lib/typst/preview-mapping").PreviewTextItem[] = [];
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index);
@@ -640,5 +649,8 @@ export async function renderTypstReview(
       }
     }
     return { pages, items };
+  } catch (err) {
+    revokePdfPageUrls(pages);
+    throw err;
   } finally { await task.destroy(); }
 }

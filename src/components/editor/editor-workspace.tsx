@@ -766,6 +766,7 @@ export function EditorWorkspace() {
   useEffect(() => {
     if (!source) return;
     if (isResumeLayoutV2Enabled() && source.includes("// ResumeForge layout v2")) {
+      compileGeneration.current += 1;
       hasCompiledInitialRef.current = true;
       setIsCompiling(false);
       setSvg(null);
@@ -1955,6 +1956,7 @@ export function EditorWorkspace() {
             svg={svg}
             error={error}
             source={deferredSource}
+            liveSourceRef={sourceRef}
             isCompiling={isCompiling}
             masterFacts={masterFacts}
             extractedRequirements={activeJobContext?.extractedRequirements}

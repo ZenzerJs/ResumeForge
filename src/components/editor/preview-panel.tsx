@@ -103,6 +103,7 @@ interface PreviewPanelProps {
   svg: string | null;
   error: { message: string; line?: number; column?: number } | null;
   source: string;
+  liveSourceRef?: React.RefObject<string>;
   isCompiling: boolean;
   onResetTemplate: () => void;
   onApplyLayout?: (source: string, expectedBaseSource?: string) => void;
@@ -126,6 +127,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   svg,
   error,
   source,
+  liveSourceRef,
   isCompiling,
   onResetTemplate,
   onApplyLayout,
@@ -139,6 +141,10 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   const [exportError, setExportError] = useState<string | null>(null);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const getLiveSource = useCallback(
+    () => liveSourceRef?.current ?? sourceRef.current,
+    [liveSourceRef],
+  );
   const v2 = isResumeLayoutV2Enabled() && source.includes("// ResumeForge layout v2");
   const [measurement, setMeasurement] = useState<{ source: string; pages: number; pdf: Uint8Array } | null>(null);
   const [pageImages, setPageImages] = useState<{ source: string; pages: Record<number, string> } | null>(null);
@@ -463,10 +469,10 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     };
   }, [v2, measurement, source, visiblePages, pageImages, mergePageImages]);
 
-  const resolveMeasuredExport = async () => {
-    if (!v2) return undefined;
-    const activeSource = source;
-    if (sourceRef.current !== activeSource) throw new Error("The document changed. Try again.");
+  const resolveMeasuredExport = async (activeSource: string) => {
+    const activeV2 = isResumeLayoutV2Enabled() && activeSource.includes("// ResumeForge layout v2");
+    if (!activeV2) return undefined;
+    if (getLiveSource() !== activeSource) throw new Error("The document changed. Try again.");
 
     let currentMeasurement =
       measurement?.source === activeSource
@@ -480,12 +486,12 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         import("@/lib/typst/compiler"),
         approvalHash(activeSource),
       ]);
-      if (sourceRef.current !== activeSource) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const measured = await measureTypstPageCount(activeSource, {
         callerId: "editor-preview-measure",
         mode: "export",
       });
-      if (sourceRef.current !== activeSource) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       currentMeasurement = { source: measured.source, pages: measured.pageCount, pdf: measured.pdf };
       cacheSettledMeasurement(currentMeasurement);
       setMeasurement(currentMeasurement);
@@ -510,14 +516,15 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const approve = async (kind: "two-pages" | "review") => {
     if (!onApplyLayout) return;
+    const baseSource = getLiveSource();
     try {
-      let approvedSource = source;
+      let approvedSource = baseSource;
       let approvedMeasurement: { source: string; pages: number; pdf: Uint8Array } | null = null;
-      if (kind === "two-pages" && parseManagedResume(source)) {
+      if (kind === "two-pages" && parseManagedResume(baseSource)) {
         const [{ fitManagedLayout }, { measureTypstPageCount }] = await Promise.all([
           import("@/lib/typst/layout-fit"), import("@/lib/typst/compiler"),
         ]);
-        const result = await fitManagedLayout(source, 2, async (candidate) => {
+        const result = await fitManagedLayout(baseSource, 2, async (candidate) => {
           const existing = settledCacheRef.current.get(candidate);
           if (existing) {
             approvedMeasurement = existing;
@@ -533,38 +540,39 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         approvedSource = result.source;
       }
       const hash = await approvalHash(approvedSource);
-      if (sourceRef.current !== source) throw new Error("The document changed. Review it again.");
+      if (getLiveSource() !== baseSource) throw new Error("The document changed. Review it again.");
       const existing = kind === "two-pages" ? /^\/\/ @layout-two-pages-approved: [a-f0-9]{64}\r?\n/gm : /^\/\/ @layout-review-approved: [a-f0-9]{64}\r?\n/gm;
       const finalSource = `// @layout-${kind}-approved: ${hash}\n${approvedSource.replace(existing, "")}`;
       if (approvedMeasurement) {
         const currentMeasurement = approvedMeasurement as { source: string; pages: number; pdf: Uint8Array };
         cacheSettledMeasurement({ source: finalSource, pages: currentMeasurement.pages, pdf: currentMeasurement.pdf });
       }
-      onApplyLayout(finalSource);
+      onApplyLayout(finalSource, baseSource);
     } catch (err) { setExportError(err instanceof Error ? err.message : "Could not record approval."); }
   };
 
   const fitToOnePage = async () => {
     if (!onApplyLayout) return;
+    const baseSource = getLiveSource();
     setIsFitting(true);
     setExportError(null);
     try {
       const { fitManagedLayout } = await import("@/lib/typst/layout-fit");
       const { measureTypstPageCount } = await import("@/lib/typst/compiler");
-      const result = await fitManagedLayout(source, 1, async (candidate) => {
+      const result = await fitManagedLayout(baseSource, 1, async (candidate) => {
         const existing = settledCacheRef.current.get(candidate);
         if (existing) return existing.pages;
         const measured = await measureTypstPageCount(candidate, { callerId: "editor-preview-fit", mode: "live" });
         cacheSettledMeasurement({ source: measured.source, pages: measured.pageCount, pdf: measured.pdf });
         return measured.pageCount;
       });
-      if (sourceRef.current !== source) throw new Error("The document changed while fitting. Try again.");
+      if (getLiveSource() !== baseSource) throw new Error("The document changed while fitting. Try again.");
       if (result.status === "fit") {
         const cleanedSource = result.source.replace(
           /^\/\/ @layout-two-pages-approved: [a-f0-9]{64}\r?\n/gm,
           ""
         );
-        onApplyLayout(cleanedSource);
+        onApplyLayout(cleanedSource, baseSource);
       }
       else if (result.status === "no-fit") throw new Error("This resume does not fit on one page with the readable profiles. Review content or use two pages.");
       else if (result.status === "unmanaged") throw new Error("This source has custom settings and cannot be fitted automatically.");
@@ -701,26 +709,27 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const evaluateCanDirectExport = useCallback(() => {
     try {
-      assertCanExport(sourceRef.current, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(getLiveSource(), masterFacts, { allowUnfrozenMasterSelfExport });
       setCanDirectExport(true);
     } catch {
       setCanDirectExport(false);
     }
-  }, [masterFacts, allowUnfrozenMasterSelfExport]);
+  }, [getLiveSource, masterFacts, allowUnfrozenMasterSelfExport]);
 
   const handleExportPdf = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
     try {
       setIsExporting(true);
       setExportError(null);
 
       // Phase 11.2 Mechanical Guardrail Gate
-      assertCanExport(source, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(activeSource, masterFacts, { allowUnfrozenMasterSelfExport });
 
-      const resolvedExport = await resolveMeasuredExport();
+      const resolvedExport = await resolveMeasuredExport(activeSource);
       const { compileTypstToPdf } = await import("@/lib/typst/compiler");
-      const pdfBytes = resolvedExport?.pdf || await compileTypstToPdf(source, { mode: "export" });
-      if (sourceRef.current !== source) throw new Error("The document changed during export. Try again.");
+      const pdfBytes = resolvedExport?.pdf || await compileTypstToPdf(activeSource, { mode: "export" });
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
       downloadBlob(blob, "resume.pdf");
     } catch (err) {
@@ -733,15 +742,16 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const handleExportDocx = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
     try {
       setIsExporting(true);
       setExportError(null);
 
       // Phase 11.2 Mechanical Guardrail Gate
-      assertCanExport(source, masterFacts, { allowUnfrozenMasterSelfExport });
+      assertCanExport(activeSource, masterFacts, { allowUnfrozenMasterSelfExport });
 
       const { generateAtsDocx } = await import("@/lib/export/docx");
-      const docxBytes = await generateAtsDocx(source, { facts: masterFacts || undefined });
+      const docxBytes = await generateAtsDocx(activeSource, { facts: masterFacts || undefined });
       const blob = new Blob([docxBytes.buffer as ArrayBuffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       });
@@ -756,7 +766,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const handleExportTypst = () => {
     try {
-      const blob = new Blob([source], { type: "text/plain;charset=utf-8" });
+      const blob = new Blob([getLiveSource()], { type: "text/plain;charset=utf-8" });
       downloadBlob(blob, "resume.typ");
     } catch (err) {
       setExportError(err instanceof Error ? err.message : "Failed to export Typst source");
@@ -765,7 +775,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const handleExportTxt = () => {
     try {
-      const cleanTxt = cleanTypstToText(source);
+      const cleanTxt = cleanTypstToText(getLiveSource());
 
       const blob = new Blob([cleanTxt], { type: "text/plain;charset=utf-8" });
       downloadBlob(blob, "resume.txt");
@@ -802,16 +812,18 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 
   const handleExportZip = async () => {
     evaluateCanDirectExport();
+    const activeSource = getLiveSource();
+    const activeV2 = isResumeLayoutV2Enabled() && activeSource.includes("// ResumeForge layout v2");
     try {
       setIsExporting(true);
       setExportError(null);
 
-      const resolvedExport = await resolveMeasuredExport();
+      const resolvedExport = await resolveMeasuredExport(activeSource);
       const { generateApplicationPackageZip } = await import("@/lib/export/zip");
       const zipBytes = await generateApplicationPackageZip({
-        typstSource: source,
+        typstSource: activeSource,
         compiledPdf: resolvedExport?.pdf,
-        layoutMeasurement: v2 ? (resolvedExport?.measurement ?? measurement) : undefined,
+        layoutMeasurement: activeV2 ? (resolvedExport?.measurement ?? measurement) : undefined,
         twoPageApproval: resolvedExport ? resolvedExport.twoPageApproval : twoPageApproval,
         reviewApproval: resolvedExport ? resolvedExport.reviewApproval : reviewApproval,
         masterFacts: masterFacts || undefined,
