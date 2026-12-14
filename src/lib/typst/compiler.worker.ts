@@ -60,9 +60,10 @@ export const EXTENDED_FONT_PATHS = [
   "/fonts/typst/DejaVuSansMono-BoldOblique.ttf",
 ] as const;
 
-const EXTENDED_FONT_FAMILY_PATTERN = /\b(?:New Computer Modern|NewCM10|NewCMMath|NewCM)\b/i;
+const EXTENDED_FONT_FAMILY_PATTERN =
+  /\b(?:New Computer Modern|NewComputerModern(?:10|Math)?|NewCM10|NewCMMath|NewCM)\b/i;
 const SEMIBOLD_WEIGHT_PATTERN = /weight\s*:\s*(?:"semibold"|600\b)/i;
-const UNESCAPED_MATH_PATTERN = /\$[^$\n]+\$/;
+const UNESCAPED_MATH_PATTERN = /\$[^$]+\$/;
 
 /**
  * Returns true when Typst source references NewCM/math/extra font weights that

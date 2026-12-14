@@ -221,9 +221,12 @@ describe("PERF-02b compiler measurement deduplication and selective page renderi
 
     // Standard Libertinus resume and escaped currency signs should stay on core fonts.
     expect(needsExtendedFonts('= Jane Doe\nSaved \\$50k annually and \\$120k total.')).toBe(false);
-    // Math mode, New Computer Modern, and semibold weight trigger extended fonts.
+    // Math mode (inline + multiline), New Computer Modern variants, and semibold weight trigger extended fonts.
     expect(needsExtendedFonts('Solved $O(n log n)$ optimization.')).toBe(true);
+    expect(needsExtendedFonts('$\n  x = y + 1\n$')).toBe(true);
     expect(needsExtendedFonts('#set text(font: "New Computer Modern")')).toBe(true);
+    expect(needsExtendedFonts('#set text(font: "NewComputerModern10")')).toBe(true);
+    expect(needsExtendedFonts('#show math.equation: set text(font: "NewComputerModernMath")')).toBe(true);
     expect(needsExtendedFonts('#text(weight: "semibold")[Summary]')).toBe(true);
   });
 
