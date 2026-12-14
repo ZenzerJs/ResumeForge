@@ -120,8 +120,7 @@ export interface WorkspaceAtmosphereProps {
 }
 
 /**
- * Layered fixed background for non-landing, non-editor workspaces:
- * lit ground ramp, 7 pure CSS roaming color orbs, and ombre top rule.
+ * Keep the center of the desk matte. TopNav owns the ombre-divider.
  */
 export function WorkspaceAtmosphere({ variant }: WorkspaceAtmosphereProps) {
   if (variant === "landing" || variant === "editor") {
@@ -136,19 +135,8 @@ export function WorkspaceAtmosphere({ variant }: WorkspaceAtmosphereProps) {
       data-variant={variant}
       data-atmosphere-variant={variant}
     >
-      {/* Lit ground: steps from canvas at top to deep floor at bottom */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "linear-gradient(180deg, rgb(var(--surface-canvas)) 0%, rgb(var(--surface-deep)) 100%)",
-        }}
-      />
-
-      {/* 7 pure CSS roaming Ember Ink & Electric Blue orbs */}
-      <AmbientColorBlobs testId="ambient-floating-blobs" variant={variant} />
-
-      {/* Ombre divider: TopNav provides the primary ombre-divider at its boundary; unconditional top-16 divider removed */}
+      <div className="workspace-ground absolute inset-0" />
+      <AmbientColorBlobs testId="ambient-floating-blobs" variant={variant} className="workspace-edges" />
     </div>
   );
 }

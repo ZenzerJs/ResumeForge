@@ -67,13 +67,13 @@ export function CompetitiveMatrixSection({ demoMode }: { demoMode: boolean }) {
   return (
     <section
       data-testid="competitive-matrix-section"
-      className="w-full px-2 pb-8 pt-4 md:px-4"
+      className="w-full pb-8 pt-4"
     >
       <div
         tabIndex={0}
         role="region"
         aria-label="ResumeForge architecture table"
-        className="overflow-x-auto rounded-[10px] border border-hairline bg-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <table className="w-full text-left border-collapse min-w-[560px]">
           <thead>

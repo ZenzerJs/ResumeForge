@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceStorage } from "@/lib/workspace-storage";
+
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -7,6 +9,7 @@ import { Briefcase, Sparkles } from "lucide-react";
 import { ALL_QUESTIONS, COMPANY_LOGOS } from "@/lib/interview/questionDatabase";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
+import { PracticeCards } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
@@ -160,21 +163,13 @@ export function PracticeWorkspace() {
   const paramJobId = searchParams.get("jobId");
   const paramCompany = searchParams.get("company");
   const paramRole = searchParams.get("role");
-  const initialTab = searchParams.get("tab") === "runner" || searchParams.get("problem") || searchParams.get("slug")
-    ? "runner"
-    : "questions";
-  const [mainTab, setMainTab] = useState<"questions" | "runner">(initialTab);
+  const tab = searchParams.get("tab");
+  const problem = searchParams.get("problem") || searchParams.get("slug");
+  const mainTab = tab === "runner" || (tab !== "questions" && problem) ? "runner" : "questions";
   const [trackedJobs, setTrackedJobs] = useState<TrackedJobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
 
   const handleFilteredCountChange = useCallback((_filteredCount: number) => {}, []);
-
-  useEffect(() => {
-    const tab = searchParams.get("tab");
-    const slug = searchParams.get("problem") || searchParams.get("slug");
-    if (tab === "runner" || slug) setMainTab("runner");
-    else if (tab === "questions") setMainTab("questions");
-  }, [searchParams]);
 
   useEffect(() => {
     let cancelled = false;
@@ -197,7 +192,7 @@ export function PracticeWorkspace() {
         // Fallback to localStorage
       }
       try {
-        const guestJobsRaw = localStorage.getItem("resumeforge_guest_jobs");
+        const guestJobsRaw = workspaceStorage.getItem("resumeforge_guest_jobs");
         if (guestJobsRaw) {
           const parsed = JSON.parse(guestJobsRaw);
           if (Array.isArray(parsed)) {
@@ -260,13 +255,8 @@ export function PracticeWorkspace() {
   };
 
   const openTab = (tab: "questions" | "runner") => {
-    setMainTab(tab);
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", tab);
-    if (tab === "questions") {
-      params.delete("problem");
-      params.delete("slug");
-    }
     router.push(`/practice?${params.toString()}`);
   };
 
@@ -276,12 +266,13 @@ export function PracticeWorkspace() {
         {mainTab === "questions" ? (
           <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-8 space-y-4">
             <PageHeader
-              title="Interview Prep"
+              title={<>Interview <em className="title-emphasis">Prep</em></>}
               description="Core algorithmic patterns, system design, and online assessments. Open a problem in the code runner when you want to write it."
+              illustration={<PracticeCards targeted={Boolean(selectedJob)} />}
             />
 
             {/* Contextual Tracked Job Selector */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl surface-raised px-4 py-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-hairline px-1 pb-4 pt-1">
               <div className="flex items-center gap-2.5">
                 <Briefcase className="h-4 w-4 text-primary shrink-0" />
                 <div>
@@ -289,10 +280,10 @@ export function PracticeWorkspace() {
                     htmlFor="practice-job-context-select"
                     className="block text-xs font-semibold text-foreground"
                   >
-                    Target Role Context
+                    Target role
                   </label>
                   <p className="text-sm text-text-secondary">
-                    Select a tracked job to focus interview questions and behavioral rubrics on your target role.
+                    Choose a saved job to practice questions for that role.
                   </p>
                 </div>
               </div>
@@ -437,7 +428,7 @@ export function PracticeWorkspace() {
                 const params = new URLSearchParams(searchParams.toString());
                 params.set("tab", "runner");
                 params.set("problem", slug);
-                setMainTab("runner");
+                params.delete("slug");
                 router.push(`/practice?${params.toString()}`);
               }}
             />

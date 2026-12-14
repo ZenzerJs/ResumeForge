@@ -180,7 +180,7 @@ export function InterviewHub({
   return (
     <div className="w-full space-y-6">
       {/* Filter Controls */}
-      <div className="space-y-3 p-4 bg-card border border-border rounded-[10px]">
+      <div className="space-y-3 py-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Track Filters - collapsed on <sm */}
           <div className="hidden sm:flex flex-wrap gap-1.5">
@@ -339,27 +339,27 @@ export function InterviewHub({
         </div>
       </div>
 
-      {/* Questions Grid */}
+      {/* Questions */}
       <h2 className="text-lg font-bold text-foreground">Practice Problems</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="divide-y divide-hairline border-y border-hairline">
         {filteredQuestions.map(q => (
           <button
             key={q.id}
             type="button"
             aria-pressed={selectedQuestion?.id === q.id}
-            className="group flex w-full flex-col justify-between rounded-[10px] surface-raised card-lift p-4 text-left text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [content-visibility:auto] [contain-intrinsic-size:auto_132px]"
+            className="group grid w-full items-center gap-3 px-1 py-4 sm:grid-cols-[1fr_45%] sm:gap-8 sm:px-3 hover:bg-elevated/60 text-left text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [content-visibility:auto] [contain-intrinsic-size:auto_88px]"
             onClick={() => setSelectedQuestion(q)}
           >
             <div>
               <div className="flex justify-between items-start gap-2 mb-2">
-                <h3 className="font-semibold text-base text-foreground transition-colors line-clamp-1">
+                <h3 className="font-semibold text-base text-foreground transition-colors group-hover:text-primary">
                   {q.title}
                 </h3>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${getDifficultyBadgeColor(q.difficulty)}`}>
                   {q.difficulty}
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-on-surface-variant">
                   {hasBrandIcon(q.category) && <BrandIcon name={q.category} className="h-3.5 w-3.5 shrink-0" />}
                   {q.category}
@@ -369,7 +369,7 @@ export function InterviewHub({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-2 mt-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {q.companyTags.slice(0, 3).map(tag => {
                   const comp = logoMap.get(tag);
@@ -377,7 +377,7 @@ export function InterviewHub({
                   return (
                     <span 
                       key={tag} 
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-xs text-on-surface-variant"
+                      className="inline-flex items-center gap-1 pr-2 text-xs text-on-surface-variant"
                     >
                       {logo ?? (hasBrandIcon(tag) ? <BrandIcon name={tag} className="h-3 w-3 shrink-0" /> : null)}
                       <span>{comp?.name || tag}</span>
@@ -391,7 +391,7 @@ export function InterviewHub({
                 )}
               </div>
               {q.timeComplexity && (
-                <span className="text-xs font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded">
+                <span className="text-xs font-mono text-muted-foreground">
                   {q.timeComplexity}
                 </span>
               )}

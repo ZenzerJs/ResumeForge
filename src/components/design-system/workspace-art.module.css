@@ -1,0 +1,101 @@
+.draft,
+.cards,
+.key,
+.compass {
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.draft {
+  width: 4.75rem;
+  margin-inline: -0.5rem -0.25rem;
+}
+
+.ink {
+  transform-origin: 23px 57px;
+  transform: scaleX(0.54);
+}
+
+.cards {
+  width: 10rem;
+  margin-right: 1rem;
+}
+
+.backCard,
+.middleCard {
+  transform-origin: 78px 80px;
+}
+
+.backCard {
+  transform: rotate(-15deg);
+}
+
+.middleCard {
+  transform: rotate(-4deg);
+}
+
+.key {
+  width: 7rem;
+}
+
+.blade {
+  transform-origin: 62px 34px;
+  transform: rotate(22deg);
+}
+
+.compass {
+  width: 3.25rem;
+}
+
+.needle {
+  transform-origin: 32px 32px;
+  transform: rotate(34deg);
+}
+
+@media (max-width: 767px) {
+  .draft {
+    width: 3.5rem;
+  }
+
+  .compass {
+    width: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ink,
+  .pencil,
+  .blade,
+  .needle,
+  .middleCard,
+  .backCard {
+    transition: transform 250ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  /* Keep the pencil tip on the end of the line as the job editor takes focus. */
+  .desk:has(:global(#tailor-job-description):focus) .pencil,
+  .draft[data-scanning="true"] .pencil {
+    transform: translate(15.5px, -2px);
+  }
+
+  .desk:has(:global(#tailor-job-description):focus) .ink,
+  .draft[data-scanning="true"] .ink {
+    transform: scaleX(1);
+  }
+
+  .cards[data-targeted="true"] .backCard {
+    transform: translateX(-7px) rotate(-21deg);
+  }
+
+  .cards[data-targeted="true"] .middleCard {
+    transform: translateY(-5px) rotate(-7deg);
+  }
+
+  .key[data-testing="true"] .blade {
+    transform: rotate(0deg);
+  }
+
+  .compass[data-loading="true"] .needle {
+    transform: rotate(-28deg);
+  }
+}

@@ -1,5 +1,10 @@
 "use client";
 
+import { fetchWithUsage } from "@/lib/ai/usage";
+
+import { workspaceStorage, workspaceInvalidated } from "@/lib/workspace-storage";
+import { RecentItems } from "./recent-items";
+
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -9,39 +14,23 @@ import {
   AlertCircle,
   Loader2,
   KeyRound,
+  Pause,
+  Play,
   ArrowRight,
-  ChevronRight,
+  ArrowUpRight,
+  Plus,
   Upload,
   X,
 } from "lucide-react";
 import { TopNav } from "@/components/navigation/top-nav";
+import { CopperCurrent } from "@/components/landing/copper-current";
 import { LandingAtmosphere } from "@/components/landing/landing-atmosphere";
 import { AmbientColorBlobs } from "@/components/design-system/workspace-atmosphere";
 import { ProductProofCard } from "@/components/landing/product-proof-card";
 import { LandingFooter } from "@/components/landing/landing-footer";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import type { DashboardStats } from "@/lib/db/stats";
-import { fetchSessionUser, type SessionUser } from "@/components/auth/session-user";
-
-const AtsSandboxSection = dynamic(
-  () => import("@/components/landing/ats-sandbox-section").then((m) => m.AtsSandboxSection),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="py-6 text-xs font-mono text-muted-foreground">Loading ATS match sandbox…</div>
-    ),
-  }
-);
-
-const CompetitiveMatrixSection = dynamic(
-  () => import("@/components/landing/competitive-matrix-section").then((m) => m.CompetitiveMatrixSection),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="py-6 text-xs font-mono text-muted-foreground">Loading architecture overview…</div>
-    ),
-  }
-);
+import { fetchSessionPayload, fetchSessionUser, type SessionUser } from "@/components/auth/session-user";
 import {
   buildTailorHref,
   buildTailorNewJobHref,
@@ -51,6 +40,15 @@ import {
   type ApplicationAccountScope,
   type StorageLike,
 } from "@/lib/tailor/application-context";
+
+const AtsSandboxSection = dynamic(
+  () => import("./ats-sandbox-section").then(m => m.AtsSandboxSection),
+  { loading: () => <p role="status" className="min-h-96 py-8">Loading match score…</p> },
+);
+const CompetitiveMatrixSection = dynamic(
+  () => import("./competitive-matrix-section").then(m => m.CompetitiveMatrixSection),
+  { loading: () => <p role="status" className="min-h-64 py-8">Loading comparison…</p> },
+);
 
 export interface GuestEvidenceSummary {
   personalVerifiedCount: number;
@@ -218,7 +216,7 @@ export interface SavedRoleEntry {
   roleLabel: string;
 }
 
-function findLatestGuestPersonalJob(raw: string | null): { id: string; label: string } | null {
+function findLatestGuestPersonalJob(raw: string | null, preferredId?: string): { id: string; label: string } | null {
   if (!raw) return null;
   let parsed: unknown;
   try {
@@ -228,19 +226,21 @@ function findLatestGuestPersonalJob(raw: string | null): { id: string; label: st
   }
   if (!Array.isArray(parsed)) return null;
 
+  let fallback = null;
   for (const item of parsed) {
     if (!isPlainRecord(item)) continue;
     if (!isValidContextId(typeof item.id === "string" ? item.id.trim() : null)) continue;
     const id = (item.id as string).trim();
-    if (id.startsWith(DEMO_SAMPLE_ID_PREFIX)) continue;
+    if (id.startsWith(DEMO_SAMPLE_ID_PREFIX) || item.status === "ARCHIVED") continue;
     const role = isNonEmptyString(item.roleTitle) ? item.roleTitle.trim() : null;
     const company = isNonEmptyString(item.company) ? item.company.trim() : null;
     const label = role && company ? `${role} (${company})` : role ?? company;
     if (label) {
-      return { id, label };
+      if (!preferredId || preferredId === id) return { id, label };
+      fallback ??= { id, label };
     }
   }
-  return null;
+  return fallback;
 }
 
 export function resolveHomeSavedRole(
@@ -251,7 +251,7 @@ export function resolveHomeSavedRole(
   if (scope.scopeResolved === false) return null;
 
   const { href, activeContext } = resolveGlobalTailorContext(scope, storage);
-  if (activeContext) {
+  if (activeContext && scope.userId) {
     const activeRole = activeContext.roleTitle?.trim();
     const activeCompany = activeContext.company?.trim();
     const label = activeRole ?? activeCompany ?? "saved role";
@@ -259,10 +259,10 @@ export function resolveHomeSavedRole(
   }
 
   if (!scope.userId) {
-    const guestJob = findLatestGuestPersonalJob(guestJobsRaw);
+    const guestJob = findLatestGuestPersonalJob(guestJobsRaw, activeContext?.jobId);
     if (guestJob) {
       return {
-        href: buildTailorHref({ jobId: guestJob.id, tab: "job-info" }),
+        href: guestJob.id === activeContext?.jobId ? href : buildTailorHref({ jobId: guestJob.id, tab: "job-info" }),
         roleLabel: guestJob.label,
       };
     }
@@ -421,7 +421,7 @@ export function SetupChecklist({
             >
               Upload PDF
             </button>
-            <Link
+            <Link prefetch={false}
               href="/editor?mode=visual"
               data-testid="onboarding-open-visual-editor"
               className="text-xs font-mono font-semibold text-primary hover:underline flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
@@ -467,7 +467,7 @@ export function SetupChecklist({
               </p>
             ) : null}
           </div>
-          <Link
+          <Link prefetch={false}
             href="/library"
             className="text-xs font-mono font-semibold text-primary hover:underline flex items-center gap-1 pt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
           >
@@ -508,7 +508,7 @@ export function SetupChecklist({
                   : "Add a provider key in Settings or use the provider configured by your host."}
             </p>
           </div>
-          <Link
+          <Link prefetch={false}
             href="/settings"
             className="text-xs font-mono font-semibold text-primary hover:underline flex items-center gap-1 pt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
           >
@@ -554,7 +554,7 @@ export function SetupChecklist({
             ) : null}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Link
+            <Link prefetch={false}
               href={step4Done ? (savedRole?.href ?? "/tailor") : newJobHref}
               data-testid="onboarding-step-4-action"
               className="text-xs font-mono font-semibold text-primary hover:underline flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
@@ -567,7 +567,7 @@ export function SetupChecklist({
               <ArrowRight className="h-3 w-3" aria-hidden="true" />
             </Link>
             {!step4Done ? (
-              <Link
+              <Link prefetch={false}
                 href={sampleHref}
                 data-testid="onboarding-step-4-sample-link"
                 className="text-xs font-mono text-muted-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
@@ -590,6 +590,10 @@ interface HomeLandingProps {
 export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats>(initialStats);
+  // Mount each tool on first use and preserve edits when it's folded away.
+  const [sandboxOpened, setSandboxOpened] = useState(false);
+  const [matrixOpened, setMatrixOpened] = useState(false);
+  const [motionPaused, setMotionPaused] = useState(false);
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [notification, setNotification] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [sessionUser, setSessionUser] = useState<SessionUser | null | undefined>(undefined);
@@ -600,8 +604,6 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   const [hasAiKey, setHasAiKey] = useState(false);
   const [aiKeyless, setAiKeyless] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
-  const [sandboxOpen, setSandboxOpen] = useState(false);
-  const [matrixOpen, setMatrixOpen] = useState(false);
 
   const pdfInputRef = useRef<HTMLInputElement>(null);
 
@@ -622,24 +624,44 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    let pending: AbortController | undefined;
+    const resetRole = () => {
+      pending?.abort();
+      setSavedRole(null);
+    };
     const refreshLocalState = () => {
-      const rawGuestJobs = localStorage.getItem("resumeforge_guest_jobs");
-      setSavedRole(
-        resolveHomeSavedRole(
-          {
-            userId: sessionUser?.id ?? null,
-            demoMode,
-            scopeResolved: sessionUser !== undefined,
-          },
-          rawGuestJobs
-        )
-      );
+      if (workspaceInvalidated()) return resetRole();
+      const rawGuestJobs = workspaceStorage.getItem("resumeforge_guest_jobs");
+      const candidate = resolveHomeSavedRole({
+        userId: sessionUser?.id ?? null,
+        demoMode,
+        scopeResolved: sessionUser !== undefined,
+      }, rawGuestJobs);
+      pending?.abort();
+      if (sessionUser?.id && candidate) {
+        // An active tab can outlive its job or the viewer's access to it.
+        const id = new URL(candidate.href, window.location.origin).searchParams.get("jobId");
+        setSavedRole(previous => previous?.href === candidate.href ? previous : null);
+        pending = new AbortController();
+        const { signal } = pending;
+        void fetch("/api/recent?job=" + encodeURIComponent(id ?? ""), { signal, cache: "no-store" })
+          .then(response => response.ok ? response.json() : null)
+          .then(data => {
+            if (signal.aborted || workspaceInvalidated()) return;
+            const job = data?.items?.[0];
+            setSavedRole(job?.kind === "job" && job.id === id && typeof job.title === "string"
+              ? { href: candidate.href, roleLabel: job.title } : null);
+          })
+          .catch(() => { if (!signal.aborted) setSavedRole(null); });
+      } else {
+        setSavedRole(candidate);
+      }
 
-      const typstSource = localStorage.getItem("resumeforge_typst_source");
+      const typstSource = workspaceStorage.getItem("resumeforge_typst_source");
       setHasLocalResume(hasLocalPersonalResume(typstSource));
-      setGuestEvidence(parseGuestEvidenceSummary(localStorage.getItem("resumeforge_guest_evidence")));
+      setGuestEvidence(parseGuestEvidenceSummary(workspaceStorage.getItem("resumeforge_guest_evidence")));
       setGuestJobs(parseGuestJobsSummary(rawGuestJobs));
-      setChecklistDismissed(localStorage.getItem("resumeforge_checklist_dismissed") === "true");
+      setChecklistDismissed(workspaceStorage.getItem("resumeforge_checklist_dismissed") === "true");
 
       const provider = localStorage.getItem("resumeforge_ai_provider");
       const key = localStorage.getItem("resumeforge_api_key");
@@ -650,12 +672,15 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
     };
 
     refreshLocalState();
+    window.addEventListener("resumeforge:leaving-workspace", resetRole);
     window.addEventListener("focus", refreshLocalState);
     window.addEventListener("storage", refreshLocalState);
     window.addEventListener("resumeforge:evidence-changed", refreshLocalState);
     window.addEventListener("resumeforge:application-context-changed", refreshLocalState);
 
     return () => {
+      pending?.abort();
+      window.removeEventListener("resumeforge:leaving-workspace", resetRole);
       window.removeEventListener("focus", refreshLocalState);
       window.removeEventListener("storage", refreshLocalState);
       window.removeEventListener("resumeforge:evidence-changed", refreshLocalState);
@@ -769,19 +794,24 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
 
     try {
       setIsUploadingPdf(true);
+      const session = await fetchSessionPayload();
+      if (session.error) {
+        setNotification({ type: "error", message: "Check your connection and try uploading again." });
+        return;
+      }
       setNotification(null);
 
       const formData = new FormData();
       formData.append("file", file);
 
-      try {
-        const providerConfig = await resolveClientProviderConfig();
-        if (providerConfig) {
-          formData.append("providerConfig", JSON.stringify(providerConfig));
-        }
-      } catch {}
+      const providerConfig = session.guest && !demoMode
+        ? null
+        : await resolveClientProviderConfig().catch(() => null);
+      if (providerConfig) {
+        formData.append("providerConfig", JSON.stringify(providerConfig));
+      }
 
-      const res = await fetch("/api/resumes/upload-pdf", {
+      const res = await fetchWithUsage(providerConfig, "/api/resumes/upload-pdf", {
         method: "POST",
         body: formData,
       });
@@ -790,10 +820,10 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
         const localTypstSource = await convertGuestPdfLocally(file);
         const { clearDemoSamplesForPersonalResume } = await import("@/lib/demo-client");
         clearDemoSamplesForPersonalResume(localTypstSource);
-        localStorage.setItem("resumeforge_typst_source", localTypstSource);
-        localStorage.setItem("resumeforge_has_guest_draft", "true");
-        localStorage.removeItem("resumeforge_draft_migrated");
-        localStorage.removeItem("resumeforge_migration_dismissed");
+        workspaceStorage.setItem("resumeforge_typst_source", localTypstSource);
+        workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
+        workspaceStorage.removeItem("resumeforge_draft_migrated");
+        workspaceStorage.removeItem("resumeforge_migration_dismissed");
         router.push("/editor");
         return;
       }
@@ -817,8 +847,8 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
       if (res.ok && json.success && json.data?.typstSource && !json.data?.id) {
         const { clearDemoSamplesForPersonalResume } = await import("@/lib/demo-client");
         clearDemoSamplesForPersonalResume(json.data.typstSource);
-        localStorage.setItem("resumeforge_typst_source", json.data.typstSource);
-        localStorage.setItem("resumeforge_has_guest_draft", "true");
+        workspaceStorage.setItem("resumeforge_typst_source", json.data.typstSource);
+        workspaceStorage.setItem("resumeforge_has_guest_draft", "true");
         router.push("/editor");
       } else if (res.ok && json.success && json.data?.id) {
         router.push(`/editor?resumeId=${json.data.id}`);
@@ -869,11 +899,19 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
 
   return (
     <div className="bg-canvas text-foreground font-body-regular min-h-dvh min-w-0 flex flex-col overflow-x-hidden antialiased selection:bg-primary/25 selection:text-primary leading-[1.6] relative">
-      <LandingAtmosphere />
-
       <TopNav />
 
-      <main id="main-content" tabIndex={-1} className="flex-grow min-w-0 scroll-mt-16 outline-none pt-[calc(6rem+env(safe-area-inset-top))] pb-16 flex flex-col relative z-10 overflow-visible">
+      <main id="main-content" tabIndex={-1} className="flex-grow min-w-0 scroll-mt-16 outline-none pt-[calc(6rem+env(safe-area-inset-top))] flex flex-col relative z-10 overflow-visible">
+        <button
+          type="button"
+          data-testid="ascii-waves-pause-btn"
+          aria-label={motionPaused ? "Play background animation" : "Pause background animation"}
+          title={motionPaused ? "Play background animation" : "Pause background animation"}
+          onClick={() => setMotionPaused((paused) => !paused)}
+          className="absolute right-4 top-20 z-20 flex size-11 items-center justify-center rounded-full border border-hairline bg-inset/90 text-text-secondary hover:bg-elevated hover:text-foreground motion-reduce:hidden sm:right-8"
+        >
+          {motionPaused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
+        </button>
         {/* Notification Toast */}
         {notification ? (
           <div
@@ -919,7 +957,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
               onDismiss={() => {
                 setChecklistDismissed(true);
                 try {
-                  localStorage.setItem("resumeforge_checklist_dismissed", "true");
+                  workspaceStorage.setItem("resumeforge_checklist_dismissed", "true");
                 } catch {}
               }}
             />
@@ -927,33 +965,26 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
         ) : null}
 
         {/* Hero Section with Staggered Reveal */}
-        <section className="relative min-h-[680px] flex items-center px-6 md:px-12 max-w-7xl mx-auto w-full z-10 py-12">
-          <div className="grid md:grid-cols-2 gap-12 items-center relative z-10 w-full">
+        <section className="forge-hero relative flex items-center px-5 sm:px-12 max-w-7xl mx-auto w-full z-10 py-14 lg:min-h-[clamp(690px,calc(100svh-6rem),890px)] lg:pb-20">
+          <CopperCurrent paused={motionPaused} />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center relative z-10 w-full enter-once">
             {/* Hero Text Left Column with clear-window glass backing plane */}
             <div
               data-testid="landing-hero-copy-glass"
-              className="flex flex-col gap-6 rounded-[14px] glass-pane p-6 sm:p-8"
+              className="glass-pane mx-auto flex w-full max-w-xl flex-col gap-4 sm:gap-6"
             >
-              {!isSignedInViewer && (
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-hairline bg-inset/80 w-fit">
-                  <span className="h-2 w-2 rounded-full bg-signal shadow-[0_0_0_3px_rgb(var(--accent-contrast)/0.2)]" aria-hidden />
-                  <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden />
-                  <span className="font-mono text-xs text-text-secondary">Guest drafts stay in your browser · Use your own AI key</span>
-                </div>
-              )}
-
-              <h1 className="text-4xl md:text-5xl lg:text-6xl text-foreground leading-tight font-bold tracking-[-0.04em] text-pretty">
-                Tailor your resume. <span className="text-ember-gradient">Keep every claim true.</span>
+              <h1 className="text-[clamp(2.25rem,10.5vw,5rem)] lg:text-[clamp(3.5rem,5.55vw,5rem)] text-foreground leading-[0.99] font-bold tracking-[-0.04em] text-balance">
+                Tailor your resume. <span className="block font-serif font-normal italic text-primary">Keep every claim true.</span>
               </h1>
 
-              <p className="text-on-surface-variant text-base md:text-lg max-w-xl leading-relaxed">
-                Built first for SWE and technical internship applicants. Tailor a protected master resume to each role, review every proposed edit before it applies, and use your own AI key.
+              <p className="text-text-secondary text-base md:text-lg max-w-md leading-relaxed">
+                Paste a job posting to see which parts of your experience fit. Review each suggested edit alongside its source. <strong className="font-semibold text-foreground">Your master resume stays untouched.</strong>
               </p>
 
-              <div className="flex items-center gap-4 pt-2 flex-wrap">
+              <div className="flex items-center gap-3 pt-2 flex-wrap max-sm:[&>a]:w-full max-sm:[&>button]:w-full max-sm:[&>*]:justify-center">
                 {savedRole ? (
                   <>
-                    <Link
+                    <Link prefetch={false}
                       href={savedRole.href}
                       data-testid="hero-resume-role-btn"
                       className="bg-primary text-primary-foreground btn-glow font-bold px-6 py-3 rounded-[6px] inline-flex items-center gap-2 hover:opacity-95 transition-opacity min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
@@ -961,7 +992,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                       <ArrowRight className="h-4 w-4" aria-hidden />
                       Resume {savedRole.roleLabel}
                     </Link>
-                    <Link
+                    <Link prefetch={false}
                       href={newJobHref}
                       data-testid="hero-start-tailoring-btn"
                       className="bg-panel border border-outline/70 text-foreground font-semibold px-5 py-3 rounded-[6px] inline-flex items-center gap-2 hover:bg-elevated transition-colors min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
@@ -970,7 +1001,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                     </Link>
                   </>
                 ) : (
-                  <Link
+                  <Link prefetch={false}
                     href={newJobHref}
                     data-testid="hero-start-tailoring-btn"
                     className="bg-primary text-primary-foreground btn-glow font-bold px-6 py-3 rounded-[6px] inline-flex items-center gap-2 hover:opacity-95 transition-opacity min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
@@ -1008,75 +1039,76 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                   {isUploadingPdf ? "Converting PDF…" : "Upload PDF Resume"}
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <Link
+              <div className="-mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <Link prefetch={false}
                   href={sampleHref}
                   data-testid="hero-sample-job-link"
-                  className="inline-flex min-h-11 items-center gap-1.5 font-mono-data text-mono-data text-muted-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
+                  className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-text-secondary hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
                 >
                   <span>Try sample job posting</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                 </Link>
               </div>
+              {!isSignedInViewer && (
+                <div className="flex items-center gap-2 text-text-secondary sm:-mt-4">
+                  <KeyRound className="size-4 shrink-0" aria-hidden />
+                  <span className="text-sm text-text-secondary">Guest drafts stay in this browser. <span className="inline-block">Use your own AI key.</span></span>
+                </div>
+              )}
             </div>
 
             <ProductProofCard />
           </div>
         </section>
 
-        <div className="relative overflow-hidden" data-testid="landing-lower-atmosphere-stage">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px ombre-divider" />
-          <AmbientColorBlobs testId="landing-lower-blobs" variant="landing-lower" />
-          <div className="relative z-10 mx-auto w-full max-w-7xl px-6 md:px-12">
-            <section className="py-10 md:py-12" data-testid="capability-grid-section" aria-labelledby="workspace-tools-heading">
-              <h2 id="workspace-tools-heading" className="mb-4 text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-                Workspace tools
-              </h2>
-              <ul className="grid gap-x-10 sm:grid-cols-2">
+        {sessionUser !== undefined && <RecentItems key={sessionUser?.id ?? "local"} />}
+        <div className="relative overflow-hidden" data-paused={motionPaused} data-testid="landing-lower-atmosphere-stage">
+          <div className="ombre-divider absolute inset-x-0 top-0 z-10 h-px" aria-hidden />
+          <section className="tool-index relative" data-testid="capability-grid-section" aria-labelledby="workspace-tools-heading">
+            <AmbientColorBlobs testId="landing-lower-blobs" variant="landing-lower" className="opacity-25" />
+            <div className="relative mx-auto grid max-w-7xl gap-8 px-5 py-14 sm:px-12 lg:grid-cols-[2fr_3fr] lg:gap-20 lg:py-24">
+              <div className="flex items-center justify-between gap-4 lg:block">
+                <h2 id="workspace-tools-heading" tabIndex={-1} className="text-[clamp(2.25rem,5vw,4.75rem)] font-bold leading-none tracking-[-0.04em]">
+                  Workspace <span className="block font-serif font-normal italic">tools</span>
+                </h2>
+                <div aria-hidden="true" className="aspect-[11/7] w-1/3 max-w-xs shrink-0 bg-[url('/application-folder.svg')] bg-contain bg-left bg-no-repeat lg:mt-14 lg:w-full" />
+              </div>
+              <ul>
                 {WORKSPACE_LINKS.map(({ href, label, description }) => (
-                  <li key={href} className="min-w-0 border-t border-hairline">
-                    <Link
-                      href={href}
-                      className="group flex items-center justify-between gap-4 rounded-[6px] px-2 py-3 hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
+                  <li key={href} className="border-t border-black/25 last:border-b">
+                    <Link prefetch={false} href={href} className="group flex items-center justify-between gap-4 py-5 focus-visible:outline-offset-4">
                       <span>
-                        <span className="block font-semibold text-foreground group-hover:text-primary">{label}</span>
-                        <span className="block text-sm text-on-surface-variant">{description}</span>
+                        <span className="block text-xl font-semibold tracking-tight group-hover:underline underline-offset-4 sm:text-2xl">{label}</span>
+                        <span className="mt-1 block text-sm sm:text-base">{description}</span>
                       </span>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                      <ArrowUpRight className="size-6 shrink-0 motion-safe:transition-transform motion-safe:group-hover:rotate-45" aria-hidden />
                     </Link>
                   </li>
                 ))}
               </ul>
-            </section>
-
-            <section className="border-y border-hairline" aria-label="Scoring and architecture">
-              <details
-                className="group"
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setSandboxOpen(true);
-                }}
-              >
-                <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
-                  Try the resume match score
-                </summary>
-                {sandboxOpen ? <AtsSandboxSection /> : null}
-              </details>
-              <details
-                className="group border-t border-hairline"
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setMatrixOpen(true);
-                }}
-              >
-                <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[6px] px-2 py-3 font-semibold text-foreground hover:bg-panel/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <ChevronRight className="h-4 w-4 text-primary group-open:rotate-90" aria-hidden />
-                  How ResumeForge is built
-                </summary>
-                {matrixOpen ? <CompetitiveMatrixSection demoMode={demoMode} /> : null}
-              </details>
-            </section>
-          </div>
+            </div>
+          </section>
+          <section className="landing-explain" aria-label="Scoring and architecture">
+            <details className="match-disclosure" onToggle={e => { if (e.currentTarget.open) setSandboxOpened(true); }}>
+              <summary>
+                <LandingAtmosphere paused={motionPaused} />
+                Try the resume match score
+                <Plus aria-hidden />
+              </summary>
+              <div className="relative mx-auto max-w-7xl px-5 pb-6 text-foreground sm:px-12">
+                {sandboxOpened && <AtsSandboxSection />}
+              </div>
+            </details>
+            <details onToggle={e => { if (e.currentTarget.open) setMatrixOpened(true); }}>
+              <summary>
+                How ResumeForge is built
+                <Plus aria-hidden />
+              </summary>
+              <div className="bg-canvas text-foreground">
+                <div className="mx-auto max-w-7xl px-5 py-6 sm:px-12">{matrixOpened && <CompetitiveMatrixSection demoMode={demoMode} />}</div>
+              </div>
+            </details>
+          </section>
         </div>
       </main>
 

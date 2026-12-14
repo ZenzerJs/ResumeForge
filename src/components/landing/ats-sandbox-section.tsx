@@ -320,15 +320,15 @@ export function AtsSandboxSection() {
   return (
     <section
       data-testid="instant-ats-sandbox-section"
-      className="w-full px-2 pb-8 pt-4 md:px-4"
+      className="w-full pb-8"
     >
-      <p className="mb-6 max-w-prose text-sm leading-relaxed text-on-surface-variant">
+      <p className="mb-7 max-w-2xl text-base leading-relaxed text-text-secondary">
         Compare a synthetic sample resume with example roles to see how skills, experience, and evidence affect the score.
         The score and Typst preview run in your browser.
       </p>
 
       {/* Preset Role Selectors */}
-      <div className="flex flex-wrap items-center justify-center gap-3 mb-10">
+      <div className="flex flex-wrap items-center gap-3 mb-10">
         <span className="text-xs md:text-sm font-mono text-muted-foreground uppercase tracking-wider mr-1 hidden sm:inline">
           Sample Roles:
         </span>
@@ -338,7 +338,7 @@ export function AtsSandboxSection() {
             type="button"
             data-testid={`sandbox-preset-${preset.id}`}
             onClick={() => handleSelectPreset(preset)}
-            className={`px-4 py-2.5 rounded-[8px] text-xs md:text-sm font-mono font-semibold transition flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`px-4 py-2.5 rounded-[8px] text-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               selectedPresetId === preset.id
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "border border-outline/70 bg-panel text-on-surface-variant hover:text-foreground hover:border-outline"
@@ -355,7 +355,7 @@ export function AtsSandboxSection() {
         {/* Left Column: JD Input & Live ATS Mathematical Breakdown (lg:col-span-6) */}
         <div className="lg:col-span-6 flex flex-col gap-6">
           {/* JD Input Panel */}
-          <div className="rounded-[10px] p-6 surface-raised edge-glow">
+          <div className="min-w-0">
             <div className="flex items-center justify-between pb-3.5 mb-3.5 border-b border-outline/70">
               <div className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-primary" />
@@ -392,7 +392,7 @@ export function AtsSandboxSection() {
           {/* Mathematical ATS Score Panel */}
           <div
             data-testid="sandbox-score-panel"
-            className="rounded-[10px] p-6 surface-raised edge-glow space-y-6"
+            className="min-w-0 space-y-6"
           >
             {/* Header with Composite Score */}
             <div className="flex items-center justify-between pb-3.5 border-b border-outline/70">
@@ -566,7 +566,7 @@ export function AtsSandboxSection() {
 
         {/* Right Column: Live In-Browser Typst Compilation Preview (lg:col-span-6) */}
         <div className="lg:col-span-6 flex flex-col gap-4">
-          <div className="rounded-[10px] p-6 surface-raised edge-glow flex-1 flex flex-col min-h-[520px]">
+          <div className="min-w-0 flex-1 flex flex-col min-h-[520px]">
             {/* Tab Controls & Compile Status */}
             <div className="flex items-center justify-between pb-3.5 mb-3.5 border-b border-outline/70">
               <div className="flex items-center gap-2">

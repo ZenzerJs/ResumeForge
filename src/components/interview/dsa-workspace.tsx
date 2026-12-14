@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useTransition } from "react";
+import { workspaceStorage } from "@/lib/workspace-storage";
+
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   recommendProblemsForJob,
@@ -35,8 +37,47 @@ import {
   Award,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 const SANDBOX_PROBLEMS = listSandboxProblems();
+const fallbackDrafts = new Map<string, string | null>();
+
+const RUNNER_SECTIONS = [
+  { id: "dsa-problem", label: "Problem" },
+  { id: "dsa-code", label: "Code" },
+  { id: "dsa-results", label: "Results" },
+] as const;
+
+const sectionHeadingClass = "scroll-mt-16 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
+function draftKey(problem: DsaProblem, language: DsaLanguage) {
+  return `resumeforge_dsa_draft_v1:${problem.slug}:${language}`;
+}
+
+function readDraft(problem: DsaProblem, language: DsaLanguage) {
+  const key = draftKey(problem, language);
+  const starter = problem.starterCode[language];
+  if (fallbackDrafts.has(key)) return fallbackDrafts.get(key) ?? starter;
+
+  try {
+    return workspaceStorage.getItem(key) ?? starter;
+  } catch {
+    return starter;
+  }
+}
+
+function saveDraft(problem: DsaProblem, language: DsaLanguage, code: string | null) {
+  const key = draftKey(problem, language);
+  try {
+    if (code === null) workspaceStorage.removeItem(key);
+    else workspaceStorage.setItem(key, code);
+    fallbackDrafts.delete(key);
+  } catch {
+    // A null entry also shadows a persisted draft when Reset cannot remove it.
+    fallbackDrafts.set(key, code);
+  }
+}
 
 const FILE_EXT: Record<DsaLanguage, string> = {
   javascript: "js",
@@ -49,240 +90,35 @@ const selectClass =
 
 export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const searchParams = useSearchParams();
-  const queryProblem = searchParams.get("problem");
+  const queryProblem = searchParams.get("problem") || searchParams.get("slug");
   const queryJd = searchParams.get("jd");
-
-  const [selectedProblem, setSelectedProblem] = useState<DsaProblem>(() => {
-    if (queryProblem) {
-      const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
-      if (match) return match;
-    }
-    return SANDBOX_PROBLEMS[0];
-  });
-  const [missingProblemSlug, setMissingProblemSlug] = useState<string | null>(() => {
-    if (!queryProblem) return null;
-    const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
-    return match ? null : queryProblem;
-  });
+  const selectedProblem =
+    SANDBOX_PROBLEMS.find((problem) => problem.slug === queryProblem || problem.id === queryProblem) ??
+    SANDBOX_PROBLEMS[0];
 
   const [selectedLanguage, setSelectedLanguage] = useState<DsaLanguage>("javascript");
-  const [code, setCode] = useState<string>(() => selectedProblem.starterCode.javascript);
-  const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
   const [jdInput, setJdInput] = useState<string>(() => queryJd || "");
   const [recommendations, setRecommendations] = useState<DsaRecommendation[]>([]);
   const [isRecommenderOpen, setIsRecommenderOpen] = useState<boolean>(() => Boolean(queryJd));
-  const [executionSummary, setExecutionSummary] = useState<DsaExecutionSummary | null>(null);
-  const [activeTestCaseIndex, setActiveTestCaseIndex] = useState<number>(0);
-  const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [coachStage, setCoachStage] = useState<DsaInterviewStage>("CLARIFICATION");
-  const [coachMessages, setCoachMessages] = useState<DsaChatMessage[]>([]);
-  const [coachInput, setCoachInput] = useState<string>("");
-  const [isAskingCoach, setIsAskingCoach] = useState<boolean>(false);
-  const [coachError, setCoachError] = useState<string | null>(null);
-  const [scorecard, setScorecard] = useState<DsaScorecard | null>(null);
-  const [isAuditing, setIsAuditing] = useState<boolean>(false);
-  const [auditError, setAuditError] = useState<string | null>(null);
-  const [, startTransition] = useTransition();
-  const gutterRef = useRef<HTMLDivElement>(null);
-  const runAbortRef = useRef<AbortController | null>(null);
-  const [tabIndentMode, setTabIndentMode] = useState<boolean>(true);
 
   useEffect(() => {
-    return () => {
-      runAbortRef.current?.abort();
-    };
-  }, []);
-
-  // If query parameters arrive after initial mount
-  useEffect(() => {
-    if (queryProblem) {
-      const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
-      if (match) {
-        setMissingProblemSlug(null);
-        if (match.slug !== selectedProblem.slug) {
-          setSelectedProblem(match);
-          setCode(match.starterCode[selectedLanguage]);
-          setRevealedHints({});
-          setExecutionSummary(null);
-          setActiveTestCaseIndex(0);
-          setCoachStage("CLARIFICATION");
-          setCoachMessages([]);
-          setCoachError(null);
-          setScorecard(null);
-          setAuditError(null);
-        }
-      } else {
-        setMissingProblemSlug(queryProblem);
-      }
-    }
     if (queryJd && !jdInput) {
       setJdInput(queryJd);
-      const recs = recommendProblemsForJob(queryJd, 5);
-      setRecommendations(recs);
+      setRecommendations(recommendProblemsForJob(queryJd, 5));
     }
-  }, [queryProblem, queryJd, selectedLanguage, selectedProblem.slug, jdInput]);
+  }, [queryJd, jdInput]);
 
   const handleSelectProblem = (slug: string) => {
-    const next = SANDBOX_PROBLEMS.find((p) => p.slug === slug);
-    if (!next) return;
-    runAbortRef.current?.abort();
-    runAbortRef.current = null;
-    setIsRunning(false);
-    setMissingProblemSlug(null);
-    setSelectedProblem(next);
-    setCode(next.starterCode[selectedLanguage]);
-    setRevealedHints({});
-    setExecutionSummary(null);
-    setActiveTestCaseIndex(0);
-    setCoachStage("CLARIFICATION");
-    setCoachMessages([]);
-    setCoachError(null);
-    setScorecard(null);
-    setAuditError(null);
-  };
-
-  const handleLanguageChange = (lang: DsaLanguage) => {
-    runAbortRef.current?.abort();
-    runAbortRef.current = null;
-    setIsRunning(false);
-    setSelectedLanguage(lang);
-    setCode(selectedProblem.starterCode[lang]);
-    setExecutionSummary(null);
-    setCoachError(null);
-    setScorecard(null);
-    setAuditError(null);
-  };
-
-  const handleReset = () => {
-    runAbortRef.current?.abort();
-    runAbortRef.current = null;
-    setIsRunning(false);
-    setCode(selectedProblem.starterCode[selectedLanguage]);
-    setExecutionSummary(null);
-    setCoachError(null);
-    setScorecard(null);
-    setAuditError(null);
+    if (slug === selectedProblem.slug) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("problem", slug);
+    url.searchParams.delete("slug");
+    window.history.replaceState(null, "", url);
   };
 
   const handleRecommend = () => {
     if (!jdInput.trim()) return;
-    const recs = recommendProblemsForJob(jdInput, 5);
-    setRecommendations(recs);
-  };
-
-  const toggleHint = (index: number) => {
-    setRevealedHints((prev) => ({
-      ...prev,
-      [index]: !prev[index],
-    }));
-  };
-
-  const handleAskCoach = async () => {
-    const trimmed = coachInput.trim();
-    if (!trimmed || isAskingCoach) return;
-    setIsAskingCoach(true);
-    setCoachError(null);
-    const userMsg: DsaChatMessage = {
-      role: "user",
-      content: trimmed,
-      stage: coachStage,
-      timestamp: new Date().toISOString(),
-    };
-    const nextHistory = [...coachMessages, userMsg];
-    setCoachMessages(nextHistory);
-    setCoachInput("");
-
-    try {
-      const turn = await askSocraticCoach({
-        problem: selectedProblem,
-        stage: coachStage,
-        language: selectedLanguage,
-        code,
-        execution: executionSummary || undefined,
-        messages: nextHistory,
-        userMessage: trimmed,
-      });
-      const assistantMsg: DsaChatMessage = {
-        role: "assistant",
-        content: turn.reply,
-        stage: turn.suggestedNextStage,
-        timestamp: new Date().toISOString(),
-      };
-      setCoachMessages((prev) => [...prev, assistantMsg]);
-      setCoachStage(turn.suggestedNextStage);
-    } catch (err) {
-      setCoachError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Unable to reach the Socratic Coach. Check your AI provider settings and try again."
-      );
-    } finally {
-      setIsAskingCoach(false);
-    }
-  };
-
-  const handleAuditScorecard = async () => {
-    if (!executionSummary || isAuditing) return;
-    setIsAuditing(true);
-    setAuditError(null);
-    try {
-      const hintsUsed = Object.values(revealedHints).filter(Boolean).length;
-      const result = await auditDsaSubmission({
-        problem: selectedProblem,
-        language: selectedLanguage,
-        code,
-        execution: executionSummary,
-        hintsUsed,
-      });
-      setScorecard(result);
-      setCoachStage("SCORECARD");
-    } catch (err) {
-      setAuditError(
-        err instanceof Error && err.message
-          ? err.message
-          : "Unable to audit submission complexity. Check your AI provider settings and try again."
-      );
-    } finally {
-      setIsAuditing(false);
-    }
-  };
-
-  const handleRun = async () => {
-    if (isRunning) return;
-    runAbortRef.current?.abort();
-    const controller = new AbortController();
-    runAbortRef.current = controller;
-    setIsRunning(true);
-    try {
-      const summary = await executeDsaCode({
-        problem: selectedProblem,
-        language: selectedLanguage,
-        code,
-        timeoutMs: 2500,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      startTransition(() => {
-        setExecutionSummary(summary);
-      });
-    } catch (err: unknown) {
-      if (controller.signal.aborted) return;
-      setExecutionSummary({
-        status: "Runtime Error",
-        passedCount: 0,
-        totalCount: selectedProblem.testCases.length,
-        totalTimeMs: 0,
-        results: [],
-        errorMessage: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      if (runAbortRef.current === controller) {
-        runAbortRef.current = null;
-      }
-      if (!controller.signal.aborted) {
-        setIsRunning(false);
-      }
-    }
+    setRecommendations(recommendProblemsForJob(jdInput, 5));
   };
 
   const difficultyBadgeStyle = (difficulty: DsaProblem["difficulty"]) => {
@@ -296,24 +132,6 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  const statusBadgeStyle = (status: DsaExecutionSummary["status"]) => {
-    switch (status) {
-      case "Accepted":
-        return "bg-status-success/15 text-status-success-soft border-status-success/35";
-      case "Wrong Answer":
-        return "bg-status-danger/10 text-status-danger border-status-danger/30";
-      case "Time Limit Exceeded":
-        return "bg-status-warning/15 text-status-warning border-status-warning/40";
-      case "Runtime Error":
-      case "Syntax Error":
-        return "bg-status-danger/10 text-status-danger border-status-danger/30";
-    }
-  };
-
-  const activeTestCase = selectedProblem.testCases[activeTestCaseIndex] || selectedProblem.testCases[0];
-  const activeResult = executionSummary?.results[activeTestCaseIndex];
-  const lineCount = Math.max(code.split("\n").length, 1);
-
   return (
     <div
       className={cn(
@@ -321,6 +139,14 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
         embedded ? "min-h-0 flex-1 overflow-y-auto overflow-x-hidden lg:overflow-hidden" : "min-h-screen overflow-x-hidden"
       )}
     >
+      <nav aria-label="Runner sections" className="sticky top-0 z-20 grid shrink-0 grid-cols-3 gap-2 border-b border-hairline bg-rf-bg px-4 py-2 lg:hidden">
+        {RUNNER_SECTIONS.map(({ id, label }) => (
+          <a key={id} href={`#${id}`} className={buttonVariants({ variant: "outline", size: "sm", className: "min-h-11" })}>
+            {label}
+          </a>
+        ))}
+      </nav>
+
       {/* Toolbar */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline px-4 py-2.5 md:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -451,16 +277,234 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
           </div>
         </section>
       )}
+      <DsaProblemWorkspace
+        key={selectedProblem.slug}
+        selectedProblem={selectedProblem}
+        selectedLanguage={selectedLanguage}
+        onLanguageChange={setSelectedLanguage}
+      />
+    </div>
+  );
+}
 
-      {/* Split body */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 p-3 lg:grid-cols-12 lg:overflow-hidden">
+function DsaProblemWorkspace({
+  selectedProblem,
+  selectedLanguage,
+  onLanguageChange,
+}: {
+  selectedProblem: DsaProblem;
+  selectedLanguage: DsaLanguage;
+  onLanguageChange: (language: DsaLanguage) => void;
+}) {
+  const searchParams = useSearchParams();
+  const queryProblem = searchParams.get("problem") || searchParams.get("slug");
+  const [dismissedProblem, setDismissedProblem] = useState<string | null>(null);
+  const missingProblemSlug = queryProblem && queryProblem !== dismissedProblem &&
+    queryProblem !== selectedProblem.slug && queryProblem !== selectedProblem.id ? queryProblem : null;
+  const [tabIndentMode, setTabIndentMode] = useState(true);
+  const [code, setCode] = useState(() => readDraft(selectedProblem, selectedLanguage));
+  const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
+  const [isResetOpen, setIsResetOpen] = useState(false);
+  const [executionSummary, setExecutionSummary] = useState<DsaExecutionSummary | null>(null);
+  const [activeTestCaseIndex, setActiveTestCaseIndex] = useState<number>(0);
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [coachStage, setCoachStage] = useState<DsaInterviewStage>("CLARIFICATION");
+  const [coachMessages, setCoachMessages] = useState<DsaChatMessage[]>([]);
+  const [coachInput, setCoachInput] = useState<string>("");
+  const [isAskingCoach, setIsAskingCoach] = useState<boolean>(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [scorecard, setScorecard] = useState<DsaScorecard | null>(null);
+  const [isAuditing, setIsAuditing] = useState<boolean>(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
+  const auditRequestRef = useRef<symbol | null>(null);
+
+  useEffect(() => {
+    return () => {
+      runAbortRef.current?.abort();
+    };
+  }, []);
+
+  const clearExecution = () => {
+    runAbortRef.current?.abort();
+    runAbortRef.current = null;
+    setIsRunning(false);
+    setExecutionSummary(null);
+    auditRequestRef.current = null;
+    setIsAuditing(false);
+    setScorecard(null);
+    setAuditError(null);
+  };
+
+  const handleCodeChange = (nextCode: string) => {
+    saveDraft(selectedProblem, selectedLanguage, nextCode);
+    setCode(nextCode);
+    clearExecution();
+  };
+
+  const handleLanguageChange = (lang: DsaLanguage) => {
+    if (lang === selectedLanguage) return;
+    clearExecution();
+    onLanguageChange(lang);
+    setCode(readDraft(selectedProblem, lang));
+    setCoachError(null);
+  };
+
+  const handleReset = () => {
+    saveDraft(selectedProblem, selectedLanguage, null);
+    setCode(selectedProblem.starterCode[selectedLanguage]);
+    clearExecution();
+    setCoachError(null);
+    setIsResetOpen(false);
+  };
+
+  const toggleHint = (index: number) => {
+    setRevealedHints((prev) => ({
+      ...prev,
+      [index]: !prev[index],
+    }));
+  };
+
+  const handleAskCoach = async () => {
+    const trimmed = coachInput.trim();
+    if (!trimmed || isAskingCoach) return;
+    setIsAskingCoach(true);
+    setCoachError(null);
+    const userMsg: DsaChatMessage = {
+      role: "user",
+      content: trimmed,
+      stage: coachStage,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...coachMessages, userMsg];
+    setCoachMessages(nextHistory);
+    setCoachInput("");
+
+    try {
+      const turn = await askSocraticCoach({
+        problem: selectedProblem,
+        stage: coachStage,
+        language: selectedLanguage,
+        code,
+        execution: executionSummary || undefined,
+        messages: nextHistory,
+        userMessage: trimmed,
+      });
+      const assistantMsg: DsaChatMessage = {
+        role: "assistant",
+        content: turn.reply,
+        stage: turn.suggestedNextStage,
+        timestamp: new Date().toISOString(),
+      };
+      setCoachMessages((prev) => [...prev, assistantMsg]);
+      setCoachStage(turn.suggestedNextStage);
+    } catch (err) {
+      setCoachError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Unable to reach the Socratic Coach. Check your AI provider settings and try again."
+      );
+    } finally {
+      setIsAskingCoach(false);
+    }
+  };
+
+  const handleAuditScorecard = async () => {
+    if (!executionSummary || auditRequestRef.current) return;
+    const request = Symbol();
+    auditRequestRef.current = request;
+    setIsAuditing(true);
+    setAuditError(null);
+    try {
+      const hintsUsed = Object.values(revealedHints).filter(Boolean).length;
+      const result = await auditDsaSubmission({
+        problem: selectedProblem,
+        language: selectedLanguage,
+        code,
+        execution: executionSummary,
+        hintsUsed,
+      });
+      if (auditRequestRef.current !== request) return;
+      setScorecard(result);
+      setCoachStage("SCORECARD");
+    } catch (err) {
+      if (auditRequestRef.current !== request) return;
+      setAuditError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Unable to audit submission complexity. Check your AI provider settings and try again."
+      );
+    } finally {
+      if (auditRequestRef.current === request) {
+        auditRequestRef.current = null;
+        setIsAuditing(false);
+      }
+    }
+  };
+
+  const handleRun = async () => {
+    if (runAbortRef.current) return;
+    clearExecution();
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+    setIsRunning(true);
+    try {
+      const summary = await executeDsaCode({
+        problem: selectedProblem,
+        language: selectedLanguage,
+        code,
+        timeoutMs: 2500,
+        signal: controller.signal,
+      });
+      if (runAbortRef.current !== controller) return;
+      setExecutionSummary(summary);
+    } catch (err: unknown) {
+      if (runAbortRef.current !== controller) return;
+      setExecutionSummary({
+        status: "Runtime Error",
+        passedCount: 0,
+        totalCount: selectedProblem.testCases.length,
+        totalTimeMs: 0,
+        results: [],
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      if (runAbortRef.current === controller) {
+        runAbortRef.current = null;
+        setIsRunning(false);
+      }
+    }
+  };
+
+  const statusBadgeStyle = (status: DsaExecutionSummary["status"]) => {
+    switch (status) {
+      case "Accepted":
+        return "bg-status-success/15 text-status-success-soft border-status-success/35";
+      case "Wrong Answer":
+        return "bg-status-danger/10 text-status-danger border-status-danger/30";
+      case "Time Limit Exceeded":
+        return "bg-status-warning/15 text-status-warning border-status-warning/40";
+      case "Runtime Error":
+      case "Syntax Error":
+        return "bg-status-danger/10 text-status-danger border-status-danger/30";
+    }
+  };
+
+  const activeTestCase = selectedProblem.testCases[activeTestCaseIndex] || selectedProblem.testCases[0];
+  const activeResult = executionSummary?.results[activeTestCaseIndex];
+  const lineCount = Math.max(code.split("\n").length, 1);
+
+  return (
+    <>
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12 lg:overflow-hidden">
         {/* Problem pane */}
-        <section className="space-y-6 rounded-xl border border-hairline bg-panel p-5 lg:col-span-5 lg:overflow-y-auto">
+        <section className="min-w-0 space-y-6 break-words p-5 sm:p-7 lg:col-span-5 lg:border-r lg:border-hairline lg:overflow-y-auto">
           <div>
-            <p className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <p className="mb-2 font-mono text-xs uppercase tracking-wider text-primary">
               {selectedProblem.pattern}
             </p>
-            <h1 className="mb-3 text-xl font-semibold tracking-tight text-foreground text-balance">
+            <h1 id="dsa-problem" tabIndex={-1} className={cn(sectionHeadingClass, "mb-3 text-balance text-3xl font-bold tracking-tight text-foreground")}>
               {selectedProblem.title}
             </h1>
             <div className="flex flex-wrap gap-1.5">
@@ -475,27 +519,27 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
             </div>
           </div>
 
-          <div className="whitespace-pre-line text-sm leading-relaxed text-text-secondary">
+          <div className="whitespace-pre-line text-base leading-relaxed text-text-secondary">
             {selectedProblem.description}
           </div>
 
-          <div className="space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Examples</h2>
+          <div className="paper-reading rounded-sm px-5 py-4">
+            <h2 className="text-lg font-bold tracking-tight">Examples</h2>
             {selectedProblem.examples.map((example, idx) => (
               <div
                 key={idx}
-                className="space-y-1.5 rounded-lg border border-hairline bg-inset p-3 font-mono text-xs"
+                className="mt-3 space-y-1.5 border-t border-paper-ink/20 pt-3 font-mono text-[13px] [overflow-wrap:anywhere]"
               >
                 <div>
-                  <span className="font-semibold text-muted-foreground">Input: </span>
-                  <span className="text-foreground">{example.input}</span>
+                  <span className="font-semibold">Input: </span>
+                  {example.input}
                 </div>
                 <div>
-                  <span className="font-semibold text-muted-foreground">Output: </span>
-                  <span className="text-status-success-soft">{example.output}</span>
+                  <span className="font-semibold">Output: </span>
+                  <span className="font-semibold text-[rgb(var(--status-success-paper))]">{example.output}</span>
                 </div>
                 {example.explanation && (
-                  <div className="border-t border-hairline pt-1.5 font-sans text-xs leading-relaxed text-text-secondary">
+                  <div className="pt-1 font-sans text-sm leading-relaxed">
                     {example.explanation}
                   </div>
                 )}
@@ -534,7 +578,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                     : "Hint 3: Algorithm & Invariants";
 
                 return (
-                  <div key={idx} className="overflow-hidden rounded-lg border border-hairline bg-inset">
+                  <div key={idx} className="overflow-hidden border-b border-hairline">
                     <button
                       type="button"
                       data-testid={`dsa-hint-btn-${idx}`}
@@ -721,11 +765,14 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
         </section>
 
         {/* Editor + console */}
-        <section className="flex min-h-0 flex-col gap-3 lg:col-span-7">
-          <div className="flex min-h-[340px] flex-1 flex-col overflow-hidden rounded-xl border border-hairline bg-panel">
+        <section className="flex min-h-0 min-w-0 flex-col lg:col-span-7 lg:overflow-y-auto">
+          <div className="flex min-h-[340px] flex-1 flex-col lg:min-h-[260px] overflow-hidden border-t border-hairline bg-panel lg:border-t-0">
             <div className="flex flex-wrap shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-hairline px-3 py-2">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="rounded-md border border-hairline bg-inset px-2 py-1 font-mono text-xs text-text-secondary">
+                <h2 id="dsa-code" tabIndex={-1} className={cn(sectionHeadingClass, "text-xs font-semibold text-foreground")}>
+                  Code
+                </h2>
+                <span className="font-mono text-xs text-text-secondary">
                   solution.{FILE_EXT[selectedLanguage]}
                 </span>
                 <div className="relative">
@@ -755,7 +802,10 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 <button
                   type="button"
                   data-testid="dsa-reset-btn"
-                  onClick={handleReset}
+                  onClick={() => {
+                    if (code !== selectedProblem.starterCode[selectedLanguage]) setIsResetOpen(true);
+                    else handleReset();
+                  }}
                   title="Reset code to the starter template"
                   className="inline-flex min-h-11 sm:h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
@@ -769,6 +819,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                   disabled={isRunning}
                   onClick={handleRun}
                   title="Run (Ctrl or ⌘ + Enter)"
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
                   className="inline-flex min-h-11 sm:h-8 items-center gap-1.5 rounded-md bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:bg-elevated disabled:text-muted-foreground"
                 >
                   {isRunning ? (
@@ -792,7 +843,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setMissingProblemSlug(null)}
+                  onClick={() => setDismissedProblem(missingProblemSlug)}
                   className="shrink-0 underline font-medium hover:text-foreground"
                 >
                   Dismiss
@@ -815,12 +866,12 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 name="dsaSolutionCode"
                 data-testid="dsa-code-editor"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => handleCodeChange(e.target.value)}
                 onScroll={(e) => {
                   if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop;
                 }}
                 onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
                     e.preventDefault();
                     void handleRun();
                     return;
@@ -836,7 +887,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                     const start = target.selectionStart;
                     const end = target.selectionEnd;
                     const nextCode = code.substring(0, start) + "  " + code.substring(end);
-                    setCode(nextCode);
+                    handleCodeChange(nextCode);
                     setTimeout(() => {
                       target.selectionStart = target.selectionEnd = start + 2;
                     }, 0);
@@ -848,17 +899,19 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 autoComplete="off"
                 autoCorrect="off"
                 wrap="off"
-                className="min-w-0 flex-1 resize-none whitespace-pre border-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground caret-primary selection:bg-primary/20"
+                className="min-w-0 flex-1 resize-none whitespace-pre border-none bg-transparent p-4 font-mono text-[13px] leading-relaxed text-foreground caret-primary selection:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 placeholder="// Write your solution here…"
               />
             </div>
           </div>
 
           {/* Test console */}
-          <div className="flex min-h-[260px] lg:h-72 shrink-0 flex-col overflow-hidden rounded-xl border border-hairline bg-panel">
+          <div className="flex min-h-[260px] lg:h-[min(32vh,18rem)] lg:min-h-[210px] shrink-0 flex-col overflow-hidden border-t border-hairline bg-panel">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-semibold text-foreground">Test Cases</span>
+                <h2 id="dsa-results" tabIndex={-1} className={cn(sectionHeadingClass, "text-xs font-semibold text-foreground")}>
+                  Results
+                </h2>
 
                 <div data-testid="dsa-execution-status" aria-live="polite" className="flex items-center gap-2">
                   {executionSummary ? (
@@ -990,7 +1043,17 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
             </div>
           </div>
         </section>
+
       </div>
-    </div>
+      <ConfirmDialog
+        open={isResetOpen}
+        onOpenChange={setIsResetOpen}
+        title="Reset this solution?"
+        description="This will discard your edits and restore the starter code for this problem and language."
+        confirmLabel="Reset code"
+        tone="destructive"
+        onConfirm={handleReset}
+      />
+    </>
   );
 }
