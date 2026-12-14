@@ -322,7 +322,7 @@ export async function chatAnthropic(
       { id: string; name: string; inputJson: string; initialInput?: Record<string, unknown> }
     >();
 
-    await consumeSseStream(res.body, ({ data }) => {
+    await consumeSseStream(res.body, ({ event, data }) => {
       const trimmed = data.trim();
       if (!trimmed) return;
       let parsed: any;
@@ -330,6 +330,11 @@ export async function chatAnthropic(
         parsed = JSON.parse(trimmed);
       } catch {
         return;
+      }
+
+      if (event === "error" || parsed.type === "error") {
+        const msg = parsed.error?.message || parsed.message || JSON.stringify(parsed);
+        throw new Error(sanitizeError(`Anthropic stream error: ${msg}`));
       }
 
       if (parsed.type === "content_block_start" && parsed.content_block?.type === "tool_use") {
