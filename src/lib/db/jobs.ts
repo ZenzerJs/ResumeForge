@@ -410,10 +410,9 @@ export async function getJobsList(query: JobListQuery = {}) {
   const trimmedQ = query.q?.trim();
   const trimmedLoc = query.location?.trim();
 
-  const [qFtsIds, locFtsIds] = await Promise.all([
-    trimmedQ ? findFtsMatchingJobIds(trimmedQ) : Promise.resolve(null),
-    trimmedLoc ? findFtsMatchingJobIds(trimmedLoc) : Promise.resolve(null),
-  ]);
+  const qFtsIds = trimmedQ
+    ? await findFtsMatchingJobIds(trimmedQ, { userId: query.userId })
+    : null;
 
   if (trimmedQ) {
     const qOr: Prisma.JobWhereInput[] = [
@@ -432,17 +431,11 @@ export async function getJobsList(query: JobListQuery = {}) {
   }
 
   if (trimmedLoc) {
-    const locOr: Prisma.JobWhereInput[] = [
-      { notes: { contains: trimmedLoc, mode: "insensitive" } },
-    ];
-    if (locFtsIds !== null) {
-      if (locFtsIds.length > 0) {
-        locOr.push({ id: { in: locFtsIds } });
-      }
-    } else {
-      locOr.push({ rawDescription: { contains: trimmedLoc, mode: "insensitive" } });
-    }
-    andFilters.push({ OR: locOr });
+    // Location matches only notes metadata (indexed via Job_notes_trgm_idx) so city names
+    // appearing solely in company names or role titles never produce false positives.
+    andFilters.push({
+      notes: { contains: trimmedLoc, mode: "insensitive" },
+    });
   }
 
   if (postedWithin !== "all") {
@@ -460,24 +453,14 @@ export async function getJobsList(query: JobListQuery = {}) {
       andFilters.push({
         OR: [
           { workplaceType: "REMOTE" },
-          {
-            AND: [
-              { workplaceType: "UNSPECIFIED" },
-              { notes: { contains: "remote", mode: "insensitive" } },
-            ],
-          },
+          { notes: { contains: "remote", mode: "insensitive" } },
         ],
       });
     } else if (workplace === "hybrid") {
       andFilters.push({
         OR: [
           { workplaceType: "HYBRID" },
-          {
-            AND: [
-              { workplaceType: "UNSPECIFIED" },
-              { notes: { contains: "hybrid", mode: "insensitive" } },
-            ],
-          },
+          { notes: { contains: "hybrid", mode: "insensitive" } },
         ],
       });
     } else if (workplace === "onsite") {
@@ -548,64 +531,92 @@ export async function getJobsList(query: JobListQuery = {}) {
   const where: Prisma.JobWhereInput = { AND: andFilters };
   const start = (page - 1) * limit;
 
-  const [rawJobs, rawTotal, appliedCount, interviewingCount] = await Promise.all([
-    prisma.job.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: start,
-      take: limit,
-      omit: {
-        rawDescription: true,
-        normalized: true,
-        formattedJd: true,
+  // Phase 1: Fetch lightweight dedupe & ranking keys across matching rows (no rawDescription,
+  // normalized, formattedJd, or full relation payloads) so cross-page deduplication, totals,
+  // and proposal-batch history ranking stay 100% exact.
+  const lightweightRows = await prisma.job.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      userId: true,
+      company: true,
+      roleTitle: true,
+      notes: true,
+      isPlaceholder: true,
+      createdAt: true,
+      updatedAt: true,
+      extractedRequirements: true,
+      applications: {
+        where: query.userId ? { userId: query.userId } : { id: "__none__" },
+        select: { status: true, appliedAt: true, variantId: true },
       },
-      include: jobIncludeForViewer(query.userId),
-    }),
-    prisma.job.count({ where }),
-    query.userId
-      ? prisma.job.count({
-          where: {
-            AND: [
-              ...andFilters,
-              {
-                applications: {
-                  some: {
-                    userId: query.userId,
-                    status: { in: ["APPLIED", "INTERVIEWING", "OFFER"] },
-                  },
-                },
-              },
-            ],
-          },
-        })
-      : Promise.resolve(0),
-    query.userId
-      ? prisma.job.count({
-          where: {
-            AND: [
-              ...andFilters,
-              {
-                applications: {
-                  some: {
-                    userId: query.userId,
-                    status: "INTERVIEWING",
-                  },
-                },
-              },
-            ],
-          },
-        })
-      : Promise.resolve(0),
-  ]);
+      variants: {
+        where: query.userId ? { masterResume: { userId: query.userId } } : { id: "__none__" },
+        select: { id: true },
+      },
+      coverLetters: {
+        where: query.userId
+          ? {
+              OR: [
+                { userId: query.userId },
+                { variant: { masterResume: { userId: query.userId } } },
+              ],
+            }
+          : { id: "__none__" },
+        select: { id: true },
+      },
+      patchProposalBatches: {
+        where: query.userId ? { userId: query.userId } : { id: "__none__" },
+        select: { id: true },
+      },
+    },
+  });
 
-  const pageCandidates = rawJobs.map((job) => ({
+  const allCandidates = lightweightRows.map((job) => ({
     ...withViewerOutcome(job, query.userId),
     applications: job.applications ?? [],
   }));
 
-  const deduped = collapseDuplicateTrackerJobs(pageCandidates);
-  const collapsedOnPage = rawJobs.length - deduped.length;
-  const total = Math.max(deduped.length, rawTotal - collapsedOnPage);
+  const allDeduped = collapseDuplicateTrackerJobs(allCandidates);
+  const total = allDeduped.length;
+  let appliedCount = 0;
+  let interviewingCount = 0;
+  for (const job of allDeduped) {
+    if (job.status === "APPLIED" || job.status === "INTERVIEWING" || job.status === "OFFER") {
+      appliedCount += 1;
+    }
+    if (job.status === "INTERVIEWING") {
+      interviewingCount += 1;
+    }
+  }
+
+  const pageSlice = allDeduped.slice(start, start + limit);
+  const pageIds = pageSlice.map((job) => job.id);
+
+  // Phase 2: Hydrate full list-view relations ONLY for the current page (<= limit rows),
+  // still omitting rawDescription, normalized, and formattedJd.
+  const hydratedRows =
+    pageIds.length > 0
+      ? await prisma.job.findMany({
+          where: { id: { in: pageIds } },
+          omit: {
+            rawDescription: true,
+            normalized: true,
+            formattedJd: true,
+          },
+          include: jobIncludeForViewer(query.userId),
+        })
+      : [];
+
+  const hydratedById = new Map(hydratedRows.map((row) => [row.id, row]));
+  const deduped = pageIds
+    .map((id) => hydratedById.get(id))
+    .filter((row): row is (typeof hydratedRows)[number] => Boolean(row))
+    .map((job) => ({
+      ...withViewerOutcome(job, query.userId),
+      applications: job.applications ?? [],
+    }));
 
   const data: Array<
     Omit<

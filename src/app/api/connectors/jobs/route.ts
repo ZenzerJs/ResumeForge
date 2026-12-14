@@ -95,7 +95,10 @@ export async function GET(req: NextRequest) {
     }
 
     if (search) {
-      const ftsIds = await findFtsMatchingIngestedJobIds(search);
+      const ftsIds = await findFtsMatchingIngestedJobIds(search, {
+        source: validSource,
+        workplaceType: validWorkplaceType,
+      });
       const searchOr: Prisma.IngestedJobWhereInput[] = [
         { companyName: { contains: search, mode: "insensitive" } },
         { title: { contains: search, mode: "insensitive" } },
@@ -149,7 +152,7 @@ export async function GET(req: NextRequest) {
       prisma.ingestedJob.findMany({
         where,
         take: 500,
-        orderBy: [{ postedAt: "desc" }, { createdAt: "desc" }],
+        orderBy: [{ postedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
         select: {
           id: true,
           externalId: true,
