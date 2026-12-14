@@ -19,6 +19,15 @@ export interface CompatibilityResult {
 export interface PreparedCandidateCompatibilityIndex {
   expandedSkills: Set<string>;
   evidenceBySkill: Map<string, Set<number>>;
+  /** Optional 32-bit SWAR bitmask fast path when active evidence count <= 31 */
+  maskBySkill?: Map<string, number>;
+  rawMaskCache?: Map<string, number>;
+}
+
+function popcount32(x: number): number {
+  let v = x - ((x >>> 1) & 0x55555555);
+  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+  return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 
 const COMMON_SYNONYMS: Record<string, string[]> = {
@@ -163,7 +172,25 @@ export function prepareCandidateCompatibilityIndex(
     }
   }
 
-  return { expandedSkills, evidenceBySkill };
+  let maskBySkill: Map<string, number> | undefined;
+  let rawMaskCache: Map<string, number> | undefined;
+  if (activeIdx <= 31) {
+    const KNOWN_BIT = 0x80000000;
+    maskBySkill = new Map<string, number>();
+    rawMaskCache = new Map<string, number>();
+    for (const skill of expandedSkills) {
+      let mask = KNOWN_BIT;
+      const evSet = evidenceBySkill.get(skill);
+      if (evSet) {
+        for (const idx of evSet) {
+          mask |= 1 << idx;
+        }
+      }
+      maskBySkill.set(skill, mask);
+    }
+  }
+
+  return { expandedSkills, evidenceBySkill, maskBySkill, rawMaskCache };
 }
 
 /**
@@ -178,42 +205,85 @@ export function calculateJobCompatibility(
   const reqSkills = requirements?.requiredSkills || [];
   const prefSkills = requirements?.preferredSkills || [];
 
-  const { expandedSkills, evidenceBySkill } =
+  const index =
     preparedIndex ?? prepareCandidateCompatibilityIndex(candidateSkills, evidenceItems);
 
-  // Evaluate required skills
   const matchedSkills: string[] = [];
   const missingSkills: string[] = [];
-  const matchedEvidenceIndices = new Set<number>();
-
-  for (const req of reqSkills) {
-    const norm = normalizeSkill(req);
-    if (norm && expandedSkills.has(norm)) {
-      matchedSkills.push(req);
-      const indices = evidenceBySkill.get(norm);
-      if (indices) {
-        for (const idx of indices) matchedEvidenceIndices.add(idx);
-      }
-    } else {
-      missingSkills.push(req);
-    }
-  }
-
-  // Evaluate preferred skills
   const matchedPreferred: string[] = [];
   const missingPreferred: string[] = [];
+  let matchedEvidenceCount = 0;
 
-  for (const pref of prefSkills) {
-    const norm = normalizeSkill(pref);
-    if (norm && expandedSkills.has(norm)) {
-      matchedPreferred.push(pref);
-      const indices = evidenceBySkill.get(norm);
-      if (indices) {
-        for (const idx of indices) matchedEvidenceIndices.add(idx);
+  if (index.maskBySkill && index.rawMaskCache) {
+    const { maskBySkill, rawMaskCache } = index;
+    const EVIDENCE_MASK = 0x7fffffff;
+    const hasAny = maskBySkill.size > 0;
+    let matchedEvidenceMask = 0;
+
+    const lookupMask = (skill: string): number => {
+      if (!hasAny) return 0;
+      const cached = rawMaskCache.get(skill);
+      if (cached !== undefined) return cached;
+      const norm = normalizeSkill(skill);
+      const mask = norm ? (maskBySkill.get(norm) ?? 0) : 0;
+      rawMaskCache.set(skill, mask);
+      return mask;
+    };
+
+    for (let i = 0; i < reqSkills.length; i++) {
+      const req = reqSkills[i]!;
+      const mask = lookupMask(req);
+      if (mask !== 0) {
+        matchedSkills.push(req);
+        matchedEvidenceMask |= mask & EVIDENCE_MASK;
+      } else {
+        missingSkills.push(req);
       }
-    } else {
-      missingPreferred.push(pref);
     }
+
+    for (let i = 0; i < prefSkills.length; i++) {
+      const pref = prefSkills[i]!;
+      const mask = lookupMask(pref);
+      if (mask !== 0) {
+        matchedPreferred.push(pref);
+        matchedEvidenceMask |= mask & EVIDENCE_MASK;
+      } else {
+        missingPreferred.push(pref);
+      }
+    }
+
+    matchedEvidenceCount = matchedEvidenceMask === 0 ? 0 : popcount32(matchedEvidenceMask);
+  } else {
+    const { expandedSkills, evidenceBySkill } = index;
+    const matchedEvidenceIndices = new Set<number>();
+
+    for (const req of reqSkills) {
+      const norm = normalizeSkill(req);
+      if (norm && expandedSkills.has(norm)) {
+        matchedSkills.push(req);
+        const indices = evidenceBySkill.get(norm);
+        if (indices) {
+          for (const idx of indices) matchedEvidenceIndices.add(idx);
+        }
+      } else {
+        missingSkills.push(req);
+      }
+    }
+
+    for (const pref of prefSkills) {
+      const norm = normalizeSkill(pref);
+      if (norm && expandedSkills.has(norm)) {
+        matchedPreferred.push(pref);
+        const indices = evidenceBySkill.get(norm);
+        if (indices) {
+          for (const idx of indices) matchedEvidenceIndices.add(idx);
+        }
+      } else {
+        missingPreferred.push(pref);
+      }
+    }
+
+    matchedEvidenceCount = matchedEvidenceIndices.size;
   }
 
   // Calculate scores
@@ -222,8 +292,6 @@ export function calculateJobCompatibility(
 
   const preferredScore =
     prefSkills.length > 0 ? Math.round((matchedPreferred.length / prefSkills.length) * 100) : 70;
-
-  const matchedEvidenceCount = matchedEvidenceIndices.size;
 
   // Weight required skills 80%, preferred 20%
   let overallScore = 0;

@@ -56,7 +56,7 @@ export interface MatchEvidenceOptions {
 const UNVERIFIED_MARKER_RE = /\[\s*(?:UNVERIFIED|PLANNED)\b[^\]]*\]/i;
 
 export function hasUnverifiedMarker(text: string | null | undefined): boolean {
-  if (!text) return false;
+  if (!text || !text.includes("[")) return false;
   return UNVERIFIED_MARKER_RE.test(text);
 }
 
@@ -64,15 +64,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const SKILL_TOKEN_REGEX_CACHE = new Map<string, RegExp>();
-const MAX_REGEX_CACHE_SIZE = 512;
+const SKILL_REGEX_CACHE = new Map<string, RegExp>();
+const MAX_SKILL_REGEX_CACHE = 2000;
 
-function compileSkillTokenRegex(skill: string): RegExp | null {
-  const trimmed = skill.trim();
-  if (!trimmed) return null;
-
+function getSkillTokenRegex(trimmed: string): RegExp {
   const cacheKey = trimmed.toLowerCase();
-  const cached = SKILL_TOKEN_REGEX_CACHE.get(cacheKey);
+  const cached = SKILL_REGEX_CACHE.get(cacheKey);
   if (cached) return cached;
 
   const escaped = escapeRegExp(trimmed).replace(/\s+/g, "\\s+");
@@ -90,10 +87,11 @@ function compileSkillTokenRegex(skill: string): RegExp | null {
     : "(?![A-Za-z0-9_+#])";
 
   const regex = new RegExp(`${leftBoundary}${escaped}${rightBoundary}`, "i");
-  if (SKILL_TOKEN_REGEX_CACHE.size >= MAX_REGEX_CACHE_SIZE) {
-    SKILL_TOKEN_REGEX_CACHE.clear();
+  if (SKILL_REGEX_CACHE.size >= MAX_SKILL_REGEX_CACHE) {
+    const oldestKey = SKILL_REGEX_CACHE.keys().next().value;
+    if (oldestKey !== undefined) SKILL_REGEX_CACHE.delete(oldestKey);
   }
-  SKILL_TOKEN_REGEX_CACHE.set(cacheKey, regex);
+  SKILL_REGEX_CACHE.set(cacheKey, regex);
   return regex;
 }
 
@@ -107,39 +105,161 @@ export function matchSkillToken(
   skill: string
 ): boolean {
   if (!text || !skill) return false;
-  const regex = compileSkillTokenRegex(skill);
-  if (!regex) return false;
-  return regex.test(text);
+  const trimmed = skill.trim();
+  if (!trimmed) return false;
+
+  return getSkillTokenRegex(trimmed).test(text);
 }
 
-interface PreparedSkillList {
-  exactKeys: Set<string>;
-  trimmedEntries: string[];
+interface RequirementEntry {
+  label: string;
+  key: string;
+  weight: number;
+  regex: RegExp;
 }
 
-function prepareSkillList(list: string[]): PreparedSkillList {
-  const exactKeys = new Set<string>();
-  const trimmedEntries: string[] = [];
-  for (const entry of list) {
-    const trimmed = entry.trim();
+interface CombinedRequirementMatcher {
+  entries: RequirementEntry[];
+  /** Combined global regexes (at most 3 boundary classes) for single-pass text scanning */
+  combinedRegexes: Array<{ regex: RegExp; keyToEntry: Map<string, RequirementEntry> }>;
+  /** Rare requirements that are substrings of a longer requirement in the same group */
+  overlapFallback: RequirementEntry[];
+}
+
+const COMBINED_MATCHER_CACHE = new Map<string, CombinedRequirementMatcher>();
+const MAX_COMBINED_MATCHER_CACHE = 200;
+
+function buildCombinedRequirementMatcher(entries: RequirementEntry[]): CombinedRequirementMatcher {
+  if (entries.length <= 3) {
+    return { entries, combinedRegexes: [], overlapFallback: entries };
+  }
+
+  let cacheKey = "";
+  for (let i = 0; i < entries.length; i++) {
+    cacheKey += entries[i]!.key + "\0";
+  }
+  const cached = COMBINED_MATCHER_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  // Group by boundary class so combined alternation preserves exact matchSkillToken boundaries
+  const groups: Record<"dot" | "single" | "normal", RequirementEntry[]> = {
+    dot: [],
+    single: [],
+    normal: [],
+  };
+  for (const e of entries) {
+    if (e.label.startsWith(".")) groups.dot.push(e);
+    else if (e.label.length === 1) groups.single.push(e);
+    else groups.normal.push(e);
+  }
+
+  const combinedRegexes: Array<{ regex: RegExp; keyToEntry: Map<string, RequirementEntry> }> = [];
+  const overlapFallback: RequirementEntry[] = [];
+
+  const compileGroup = (
+    list: RequirementEntry[],
+    leftBoundary: string,
+    rightBoundary: string
+  ) => {
+    if (list.length === 0) return;
+    // Sort longest-first so multi-word/extended tokens match before shorter prefixes
+    const sorted = [...list].sort((a, b) => b.key.length - a.key.length);
+    const keyToEntry = new Map<string, RequirementEntry>();
+    const patterns: string[] = [];
+
+    for (let i = 0; i < sorted.length; i++) {
+      const entry = sorted[i]!;
+      // Check if this key is a substring of any longer key in the same group;
+      // if so, also keep it in overlapFallback so consuming the longer match never hides it.
+      let isSubOfLonger = false;
+      for (let j = 0; j < i; j++) {
+        if (sorted[j]!.key.includes(entry.key)) {
+          isSubOfLonger = true;
+          break;
+        }
+      }
+      if (isSubOfLonger) {
+        overlapFallback.push(entry);
+      } else {
+        keyToEntry.set(entry.key, entry);
+        patterns.push(escapeRegExp(entry.label).replace(/\s+/g, "\\s+"));
+      }
+    }
+
+    if (patterns.length > 0) {
+      const regex = new RegExp(
+        `${leftBoundary}(?:${patterns.join("|")})${rightBoundary}`,
+        "gi"
+      );
+      combinedRegexes.push({ regex, keyToEntry });
+    }
+  };
+
+  compileGroup(groups.normal, "(?<![A-Za-z0-9_.])", "(?![A-Za-z0-9_+#])");
+  compileGroup(groups.dot, "(?<![A-Za-z0-9_])", "(?![A-Za-z0-9_+#])");
+  compileGroup(groups.single, "(?<![A-Za-z0-9_.-])", "(?![A-Za-z0-9_+#&-])");
+
+  const result: CombinedRequirementMatcher = { entries, combinedRegexes, overlapFallback };
+  if (COMBINED_MATCHER_CACHE.size >= MAX_COMBINED_MATCHER_CACHE) {
+    const oldest = COMBINED_MATCHER_CACHE.keys().next().value;
+    if (oldest !== undefined) COMBINED_MATCHER_CACHE.delete(oldest);
+  }
+  COMBINED_MATCHER_CACHE.set(cacheKey, result);
+  return result;
+}
+
+const COMPOUND_TAG_RE = /[\s/,;()&|.+-]/;
+
+function scanTextForRequirements(
+  text: string | null | undefined,
+  matcher: CombinedRequirementMatcher,
+  outLabels: Set<string>,
+  alsoRecord?: Set<string>
+): void {
+  if (!text) return;
+  for (let i = 0; i < matcher.combinedRegexes.length; i++) {
+    const { regex, keyToEntry } = matcher.combinedRegexes[i]!;
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(text)) !== null) {
+      const lower = m[0].toLowerCase();
+      const entry = keyToEntry.get(lower) ?? keyToEntry.get(lower.replace(/\s+/g, " "));
+      if (entry) {
+        outLabels.add(entry.label);
+        alsoRecord?.add(entry.label);
+      }
+    }
+  }
+  for (let i = 0; i < matcher.overlapFallback.length; i++) {
+    const entry = matcher.overlapFallback[i]!;
+    if (!outLabels.has(entry.label) && entry.regex.test(text)) {
+      outLabels.add(entry.label);
+      alsoRecord?.add(entry.label);
+    }
+  }
+}
+
+function scanSkillListForRequirements(
+  list: string[],
+  entryByKey: Map<string, RequirementEntry>,
+  matcher: CombinedRequirementMatcher,
+  outLabels: Set<string>,
+  alsoRecord?: Set<string>
+): void {
+  for (let i = 0; i < list.length; i++) {
+    const trimmed = list[i]!.trim();
     if (!trimmed) continue;
-    exactKeys.add(trimmed.toLowerCase());
-    trimmedEntries.push(trimmed);
+    const exact = entryByKey.get(trimmed.toLowerCase());
+    if (exact) {
+      outLabels.add(exact.label);
+      alsoRecord?.add(exact.label);
+    }
+    // Single alphanumeric tokens (no spaces/punctuation) can only match via exact lookup above,
+    // because matchSkillToken enforces alphanumeric boundaries on both sides.
+    if (trimmed.length > 1 && COMPOUND_TAG_RE.test(trimmed)) {
+      scanTextForRequirements(trimmed, matcher, outLabels, alsoRecord);
+    }
   }
-  return { exactKeys, trimmedEntries };
-}
-
-function matchesPreparedSkillList(
-  prepared: PreparedSkillList,
-  lowerKey: string,
-  regex: RegExp | null
-): boolean {
-  if (prepared.exactKeys.has(lowerKey)) return true;
-  if (!regex || prepared.trimmedEntries.length === 0) return false;
-  for (const entry of prepared.trimmedEntries) {
-    if (regex.test(entry)) return true;
-  }
-  return false;
 }
 
 export function matchEvidenceToRequirements(
@@ -156,7 +276,7 @@ export function matchEvidenceToRequirements(
     label: string;
     key: string;
     weight: number;
-    regex: RegExp | null;
+    regex: RegExp;
   }> = [];
   const seenReqKeys = new Map<string, number>();
 
@@ -182,7 +302,7 @@ export function matchEvidenceToRequirements(
         label,
         key,
         weight,
-        regex: compileSkillTokenRegex(label),
+        regex: getSkillTokenRegex(label),
       });
     }
   };
@@ -192,6 +312,11 @@ export function matchEvidenceToRequirements(
   addReqs(domainTerms, 1);
 
   const totalPossiblePoints = requirementEntries.reduce((sum, req) => sum + req.weight, 0);
+  const combinedMatcher = buildCombinedRequirementMatcher(requirementEntries);
+  const entryByKey = new Map<string, RequirementEntry>();
+  for (const req of requirementEntries) {
+    entryByKey.set(req.key, req);
+  }
 
   const results: RankedEvidenceMatch[] = [];
 
@@ -220,38 +345,27 @@ export function matchEvidenceToRequirements(
       : item.bullets.filter((b) => b.verified && !hasUnverifiedMarker(b.text));
 
     const bulletMatchesMap = new Map<string, Set<string>>();
-    const bulletMatchedReqLabels = new Set<string>();
+    const itemMatchedReqsSet = new Set<string>();
     for (const b of eligibleBullets) {
-      const preparedTechs = prepareSkillList(b.technologies);
       const matchedReqs = new Set<string>();
-      for (const req of requirementEntries) {
-        if (
-          matchesPreparedSkillList(preparedTechs, req.key, req.regex) ||
-          (b.text && req.regex !== null && req.regex.test(b.text))
-        ) {
-          matchedReqs.add(req.label);
-          bulletMatchedReqLabels.add(req.label);
-        }
-      }
+      scanSkillListForRequirements(b.technologies, entryByKey, combinedMatcher, matchedReqs, itemMatchedReqsSet);
+      scanTextForRequirements(b.text, combinedMatcher, matchedReqs, itemMatchedReqsSet);
       if (matchedReqs.size > 0) {
         bulletMatchesMap.set(b.id, matchedReqs);
       }
     }
 
-    const preparedTags = prepareSkillList(item.tags);
-    const itemMatchedReqsSet = new Set<string>();
+    // Scan item metadata once via combined regexes instead of O(R) per-requirement regex loops
+    scanSkillListForRequirements(item.tags, entryByKey, combinedMatcher, itemMatchedReqsSet);
+    scanTextForRequirements(item.title, combinedMatcher, itemMatchedReqsSet);
+    scanTextForRequirements(item.verifiedSummary, combinedMatcher, itemMatchedReqsSet);
+
     let score = 0;
-
+    const orderedMatchedReqs: string[] = [];
     for (const req of requirementEntries) {
-      const matched =
-        bulletMatchedReqLabels.has(req.label) ||
-        matchesPreparedSkillList(preparedTags, req.key, req.regex) ||
-        (Boolean(item.title) && req.regex !== null && req.regex.test(item.title)) ||
-        (Boolean(item.verifiedSummary) && req.regex !== null && req.regex.test(item.verifiedSummary));
-
-      if (matched) {
+      if (itemMatchedReqsSet.has(req.label)) {
         score += req.weight;
-        itemMatchedReqsSet.add(req.label);
+        orderedMatchedReqs.push(req.label);
       }
     }
 
@@ -260,18 +374,22 @@ export function matchEvidenceToRequirements(
     for (const b of eligibleBullets) {
       const matchedReqs = bulletMatchesMap.get(b.id);
       if (matchedReqs && matchedReqs.size > 0) {
+        const orderedBulletReqs: string[] = [];
+        for (const req of requirementEntries) {
+          if (matchedReqs.has(req.label)) orderedBulletReqs.push(req.label);
+        }
         matchedBullets.push({
           id: b.id,
           text: b.text,
           technologies: b.technologies,
           verified: b.verified,
-          matchedRequirements: Array.from(matchedReqs),
+          matchedRequirements: orderedBulletReqs,
         });
       }
     }
 
     // Only include items that have at least one match or non-zero score
-    if (score > 0 || itemMatchedReqsSet.size > 0) {
+    if (score > 0 || orderedMatchedReqs.length > 0) {
       const matchPercentage =
         totalPossiblePoints > 0
           ? Math.min(100, Math.round((score / totalPossiblePoints) * 100))
@@ -289,7 +407,7 @@ export function matchEvidenceToRequirements(
         tags: item.tags,
         score,
         matchPercentage,
-        matchedRequirements: Array.from(itemMatchedReqsSet),
+        matchedRequirements: orderedMatchedReqs,
         matchedBullets,
       });
     }
