@@ -229,6 +229,7 @@ describe("PERF-02b compiler measurement deduplication and selective page renderi
     expect(needsExtendedFonts('Described "$x^2$" as optimal.')).toBe(true);
     expect(needsExtendedFonts('See https://example.com and $O(n)$ runtime.')).toBe(true);
     expect(needsExtendedFonts('$\n  x = y + 1\n$')).toBe(true);
+    expect(needsExtendedFonts('$ x +\n y $')).toBe(true);
     expect(needsExtendedFonts('#set text(font: "New Computer Modern")')).toBe(true);
     expect(needsExtendedFonts('#set text(font: "NewComputerModern10")')).toBe(true);
     expect(needsExtendedFonts('#show math.equation: set text(font: "NewComputerModernMath")')).toBe(true);

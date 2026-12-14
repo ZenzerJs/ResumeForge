@@ -63,8 +63,7 @@ export const EXTENDED_FONT_PATHS = [
 const EXTENDED_FONT_FAMILY_PATTERN =
   /\b(?:New Computer Modern|NewComputerModern(?:10|Math)?|NewCM10|NewCMMath|NewCM|DejaVu Sans Mono)\b/i;
 const SEMIBOLD_WEIGHT_PATTERN = /weight\s*:\s*(?:"semibold"|600\b)/i;
-const INLINE_MATH_PATTERN = /\$[^$\n]+\$/;
-const MULTILINE_MATH_PATTERN = /\$\s*\n[^$]+\$/;
+const UNESCAPED_MATH_PATTERN = /\$[^$]+\$/;
 
 /**
  * Returns true when Typst source references NewCM/math/extra font weights that
@@ -73,15 +72,15 @@ const MULTILINE_MATH_PATTERN = /\$\s*\n[^$]+\$/;
 export function needsExtendedFonts(source: string): boolean {
   if (EXTENDED_FONT_FAMILY_PATTERN.test(source)) return true;
   if (SEMIBOLD_WEIGHT_PATTERN.test(source)) return true;
-  // Strip line comments (preceded by start-of-line or whitespace, preserving URLs like https://)
-  // and escaped `\$` currency signs before checking for inline or multiline math equations.
-  const withoutCommentsAndEscapes = source
+  // Strip line comments (preceded by start-of-line or whitespace, preserving URLs like https://),
+  // Typst code-mode argument string literals (preceded by `:`, `=`, `(`, or `,` — preserving
+  // smart-quoted prose like `"$x^2$"` in markup), and escaped `\$` currency signs before
+  // checking for inline or multiline math equations.
+  const withoutNoise = source
     .replace(/(^|\s)\/\/[^\n]*/g, "$1")
+    .replace(/([:=(,]\s*)"(?:\\.|[^"\\])*"/g, '$1""')
     .replace(/\\\$/g, "");
-  return (
-    INLINE_MATH_PATTERN.test(withoutCommentsAndEscapes) ||
-    MULTILINE_MATH_PATTERN.test(withoutCommentsAndEscapes)
-  );
+  return UNESCAPED_MATH_PATTERN.test(withoutNoise);
 }
 
 interface WorkerGlobalLike {

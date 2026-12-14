@@ -518,6 +518,9 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     if (!onApplyLayout) return;
     const baseSource = getLiveSource();
     try {
+      if (sourceRef.current !== baseSource) {
+        throw new Error("The preview is still updating. Try again.");
+      }
       let approvedSource = baseSource;
       let approvedMeasurement: { source: string; pages: number; pdf: Uint8Array } | null = null;
       if (kind === "two-pages" && parseManagedResume(baseSource)) {
@@ -837,7 +840,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           : null,
       });
 
-      if (sourceRef.current !== source) throw new Error("The document changed during export. Try again.");
+      if (getLiveSource() !== activeSource) throw new Error("The document changed during export. Try again.");
       const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
         type: "application/zip",
       });
