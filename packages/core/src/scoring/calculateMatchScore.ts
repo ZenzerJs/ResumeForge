@@ -1,6 +1,5 @@
 import {
   MatchScoreResult,
-  MatchScoreResultSchema,
   SkillEvidenceLink,
 } from "@packages/schema/matchScore";
 
@@ -128,45 +127,105 @@ function extractEvidenceBankSkills(candidate: CandidateEvidenceInput): Map<
   return verifiedMap;
 }
 
+type VerifiedEvidenceRecord = {
+  evidenceId: string;
+  bulletId?: string;
+  evidenceTitle: string;
+};
+
+interface PrecomputedAliasMaps {
+  verifiedAliasMap: Map<string, { candidateSkill: string; record: VerifiedEvidenceRecord }>;
+  rawAliasMap: Map<string, string>;
+}
+
+function buildPrecomputedAliasMaps(
+  verifiedEvidenceMap: Map<string, VerifiedEvidenceRecord>,
+  candidateRawSkills: Set<string>
+): PrecomputedAliasMaps {
+  const verifiedAliasMap = new Map<
+    string,
+    { candidateSkill: string; record: VerifiedEvidenceRecord }
+  >();
+  for (const [candidateSkill, record] of verifiedEvidenceMap.entries()) {
+    const implied = FRAMEWORK_ALIAS_MAP[candidateSkill];
+    if (!implied) continue;
+    for (const target of implied) {
+      if (!verifiedAliasMap.has(target)) {
+        verifiedAliasMap.set(target, { candidateSkill, record });
+      }
+    }
+  }
+
+  const rawAliasMap = new Map<string, string>();
+  for (const rawSkill of candidateRawSkills) {
+    const implied = FRAMEWORK_ALIAS_MAP[rawSkill];
+    if (!implied) continue;
+    for (const target of implied) {
+      if (!rawAliasMap.has(target)) {
+        rawAliasMap.set(target, rawSkill);
+      }
+    }
+  }
+
+  return { verifiedAliasMap, rawAliasMap };
+}
+
 /**
  * Checks whether a candidate possesses a given target skill, either directly,
  * via framework alias implication, or as an unverified candidate claim.
  */
 export function resolveSkillMatch(
   targetSkill: string,
-  verifiedEvidenceMap: Map<string, { evidenceId: string; bulletId?: string; evidenceTitle: string }>,
-  candidateRawSkills: Set<string>
+  verifiedEvidenceMap: Map<string, VerifiedEvidenceRecord>,
+  candidateRawSkills: Set<string>,
+  precomputedAliases?: PrecomputedAliasMaps
 ): SkillEvidenceLink {
   const normTarget = normalizeSkill(targetSkill);
 
   // 1. Exact match in verified Evidence Bank
-  if (verifiedEvidenceMap.has(normTarget)) {
-    const record = verifiedEvidenceMap.get(normTarget)!;
+  const exactRecord = verifiedEvidenceMap.get(normTarget);
+  if (exactRecord) {
     return {
       skill: targetSkill,
       matchType: "exact",
-      matchedEvidenceId: record.evidenceId,
-      matchedBulletId: record.bulletId,
-      evidenceTitle: record.evidenceTitle,
+      matchedEvidenceId: exactRecord.evidenceId,
+      matchedBulletId: exactRecord.bulletId,
+      evidenceTitle: exactRecord.evidenceTitle,
       verified: true,
-      notes: `Verified in Evidence Bank (${record.evidenceTitle})`,
+      notes: `Verified in Evidence Bank (${exactRecord.evidenceTitle})`,
     };
   }
 
   // 2. Transitive alias match in verified Evidence Bank (e.g. candidate has Next.js which implies React)
-  for (const [candidateSkill, record] of verifiedEvidenceMap.entries()) {
-    const implied = FRAMEWORK_ALIAS_MAP[candidateSkill];
-    if (implied && implied.includes(normTarget)) {
+  if (precomputedAliases) {
+    const aliasHit = precomputedAliases.verifiedAliasMap.get(normTarget);
+    if (aliasHit) {
       return {
         skill: targetSkill,
         matchType: "alias",
-        matchedEvidenceId: record.evidenceId,
-        matchedBulletId: record.bulletId,
-        aliasChain: [candidateSkill, targetSkill],
-        evidenceTitle: record.evidenceTitle,
+        matchedEvidenceId: aliasHit.record.evidenceId,
+        matchedBulletId: aliasHit.record.bulletId,
+        aliasChain: [aliasHit.candidateSkill, targetSkill],
+        evidenceTitle: aliasHit.record.evidenceTitle,
         verified: true,
-        notes: `Inferred via ${candidateSkill} in Evidence Bank (${record.evidenceTitle})`,
+        notes: `Inferred via ${aliasHit.candidateSkill} in Evidence Bank (${aliasHit.record.evidenceTitle})`,
       };
+    }
+  } else {
+    for (const [candidateSkill, record] of verifiedEvidenceMap.entries()) {
+      const implied = FRAMEWORK_ALIAS_MAP[candidateSkill];
+      if (implied && implied.includes(normTarget)) {
+        return {
+          skill: targetSkill,
+          matchType: "alias",
+          matchedEvidenceId: record.evidenceId,
+          matchedBulletId: record.bulletId,
+          aliasChain: [candidateSkill, targetSkill],
+          evidenceTitle: record.evidenceTitle,
+          verified: true,
+          notes: `Inferred via ${candidateSkill} in Evidence Bank (${record.evidenceTitle})`,
+        };
+      }
     }
   }
 
@@ -181,9 +240,9 @@ export function resolveSkillMatch(
   }
 
   // 4. Also check alias in raw skills
-  for (const rawSkill of candidateRawSkills) {
-    const implied = FRAMEWORK_ALIAS_MAP[rawSkill];
-    if (implied && implied.includes(normTarget)) {
+  if (precomputedAliases) {
+    const rawSkill = precomputedAliases.rawAliasMap.get(normTarget);
+    if (rawSkill) {
       return {
         skill: targetSkill,
         matchType: "alias",
@@ -191,6 +250,19 @@ export function resolveSkillMatch(
         verified: false,
         notes: `Inferred via ${rawSkill} but unbacked by Evidence Bank citation`,
       };
+    }
+  } else {
+    for (const rawSkill of candidateRawSkills) {
+      const implied = FRAMEWORK_ALIAS_MAP[rawSkill];
+      if (implied && implied.includes(normTarget)) {
+        return {
+          skill: targetSkill,
+          matchType: "alias",
+          aliasChain: [rawSkill, targetSkill],
+          verified: false,
+          notes: `Inferred via ${rawSkill} but unbacked by Evidence Bank citation`,
+        };
+      }
     }
   }
 
@@ -214,9 +286,11 @@ export function calculateMatchScore(
 ): MatchScoreResult {
   const verifiedMap = extractEvidenceBankSkills(candidate);
   const rawSkillsSet = new Set((candidate.skills || []).map(normalizeSkill));
+  const precomputedAliases = buildPrecomputedAliasMaps(verifiedMap, rawSkillsSet);
 
   const explanationDerivation: string[] = [];
   const matchedSkills: SkillEvidenceLink[] = [];
+  const matchedSkillKeys = new Set<string>();
   const missingRequiredSkills: string[] = [];
 
   // ----------------------------------------------------
@@ -239,8 +313,9 @@ export function calculateMatchScore(
   } else {
     let earnedCore = 0;
     for (const req of requiredList) {
-      const match = resolveSkillMatch(req, verifiedMap, rawSkillsSet);
+      const match = resolveSkillMatch(req, verifiedMap, rawSkillsSet, precomputedAliases);
       matchedSkills.push(match);
+      matchedSkillKeys.add(req.toLowerCase());
 
       if (match.matchType === "exact" && match.verified) {
         earnedCore += 1.0;
@@ -289,8 +364,10 @@ export function calculateMatchScore(
   if (toolList.length > 0) {
     let earnedTools = 0;
     for (const tool of toolList) {
-      const match = resolveSkillMatch(tool, verifiedMap, rawSkillsSet);
-      if (!matchedSkills.some((m) => m.skill.toLowerCase() === tool.toLowerCase())) {
+      const match = resolveSkillMatch(tool, verifiedMap, rawSkillsSet, precomputedAliases);
+      const toolKey = tool.toLowerCase();
+      if (!matchedSkillKeys.has(toolKey)) {
+        matchedSkillKeys.add(toolKey);
         matchedSkills.push(match);
       }
 
@@ -320,14 +397,13 @@ export function calculateMatchScore(
   let evidenceCoverageScore = 100;
 
   if (totalRelevantSkills.length > 0) {
-    const verifiedCount = totalRelevantSkills.filter((s) => {
+    let verifiedCount = 0;
+    for (const s of totalRelevantSkills) {
       const norm = normalizeSkill(s);
-      if (verifiedMap.has(norm)) return true;
-      for (const [candSkill] of verifiedMap.entries()) {
-        if (FRAMEWORK_ALIAS_MAP[candSkill]?.includes(norm)) return true;
+      if (verifiedMap.has(norm) || precomputedAliases.verifiedAliasMap.has(norm)) {
+        verifiedCount++;
       }
-      return false;
-    }).length;
+    }
 
     evidenceCoverageScore = Math.round(
       (verifiedCount / totalRelevantSkills.length) * 100
@@ -420,11 +496,11 @@ export function calculateMatchScore(
     evidenceCoverageScore,
   };
 
-  return MatchScoreResultSchema.parse({
+  return {
     compositeScore,
     breakdown,
     matchedSkills,
     missingRequiredSkills,
     explanationDerivation,
-  });
+  };
 }

@@ -1,6 +1,6 @@
 import { JobRequirements } from "@/lib/jd-parser/types";
 import { EvidenceItemWithBullets } from "@/lib/matching/matcher";
-import { resolveSkillMatch } from "@packages/core/scoring/calculateMatchScore";
+import { FRAMEWORK_ALIAS_MAP } from "@packages/core/scoring/calculateMatchScore";
 
 export interface CompatibilityResult {
   overallScore: number; // 0 - 100
@@ -14,6 +14,11 @@ export interface CompatibilityResult {
   totalRequiredCount: number;
   totalPreferredCount: number;
   compatibilityTier: "HIGH" | "MEDIUM" | "LOW";
+}
+
+export interface PreparedCandidateCompatibilityIndex {
+  expandedSkills: Set<string>;
+  evidenceBySkill: Map<string, Set<number>>;
 }
 
 const COMMON_SYNONYMS: Record<string, string[]> = {
@@ -40,31 +45,125 @@ function normalizeSkill(skill: string): string {
   return skill.toLowerCase().trim().replace(/[-_]/g, " ");
 }
 
-function skillsMatch(skillA: string, skillB: string): boolean {
-  const a = normalizeSkill(skillA);
-  const b = normalizeSkill(skillB);
+/**
+ * Symmetric 1-hop equivalence map combining FRAMEWORK_ALIAS_MAP and COMMON_SYNONYMS.
+ * Preserves the exact original `skillsMatch` semantics (1-hop framework alias or synonym in
+ * either direction without transitive bridging such as React -> JavaScript -> Angular).
+ */
+const SKILL_EQUIVALENTS: Map<string, Set<string>> = (() => {
+  const map = new Map<string, Set<string>>();
+  const link = (rawA: string, rawB: string) => {
+    const a = normalizeSkill(rawA);
+    const b = normalizeSkill(rawB);
+    if (!a || !b || a === b) return;
+    let setA = map.get(a);
+    if (!setA) {
+      setA = new Set<string>();
+      map.set(a, setA);
+    }
+    setA.add(b);
+    let setB = map.get(b);
+    if (!setB) {
+      setB = new Set<string>();
+      map.set(b, setB);
+    }
+    setB.add(a);
+  };
 
-  if (!a || !b) return false;
-  if (a === b) return true;
+  for (const [key, impliedList] of Object.entries(FRAMEWORK_ALIAS_MAP)) {
+    for (const implied of impliedList) {
+      link(key, implied);
+    }
+  }
+  for (const [key, synList] of Object.entries(COMMON_SYNONYMS)) {
+    for (const syn of synList) {
+      link(key, syn);
+    }
+  }
+  return map;
+})();
 
-  const emptyEvidenceMap = new Map<string, { evidenceId: string; bulletId?: string; evidenceTitle: string }>();
-  const resolved = resolveSkillMatch(b, emptyEvidenceMap, new Set([a]));
-  if (resolved.matchType !== "missing") return true;
+function addSkillWithEquivalents(target: Set<string>, rawSkill: string): void {
+  const norm = normalizeSkill(rawSkill);
+  if (!norm) return;
+  target.add(norm);
+  const equivalents = SKILL_EQUIVALENTS.get(norm);
+  if (equivalents) {
+    for (const eq of equivalents) {
+      target.add(eq);
+    }
+  }
+}
 
-  const reverseResolved = resolveSkillMatch(a, emptyEvidenceMap, new Set([b]));
-  if (reverseResolved.matchType !== "missing") return true;
+function indexEvidenceSkill(
+  evidenceBySkill: Map<string, Set<number>>,
+  rawSkill: string,
+  evidenceIndex: number
+): void {
+  const norm = normalizeSkill(rawSkill);
+  if (!norm) return;
+  let set = evidenceBySkill.get(norm);
+  if (!set) {
+    set = new Set<number>();
+    evidenceBySkill.set(norm, set);
+  }
+  set.add(evidenceIndex);
 
-  const synonyms = COMMON_SYNONYMS[a] || [];
-  if (synonyms.some((syn) => normalizeSkill(syn) === b)) {
-    return true;
+  const equivalents = SKILL_EQUIVALENTS.get(norm);
+  if (equivalents) {
+    for (const eq of equivalents) {
+      let eqSet = evidenceBySkill.get(eq);
+      if (!eqSet) {
+        eqSet = new Set<number>();
+        evidenceBySkill.set(eq, eqSet);
+      }
+      eqSet.add(evidenceIndex);
+    }
+  }
+}
+
+/**
+ * Pre-expands candidate skills and evidence items with aliases/synonyms once per request,
+ * allowing batch scoring across hundreds of jobs in O(R + P) per job.
+ */
+export function prepareCandidateCompatibilityIndex(
+  candidateSkills: string[],
+  evidenceItems: EvidenceItemWithBullets[] = []
+): PreparedCandidateCompatibilityIndex {
+  const expandedSkills = new Set<string>();
+  const evidenceBySkill = new Map<string, Set<number>>();
+
+  for (const s of candidateSkills) {
+    if (s) addSkillWithEquivalents(expandedSkills, s);
   }
 
-  const synonymsB = COMMON_SYNONYMS[b] || [];
-  if (synonymsB.some((syn) => normalizeSkill(syn) === a)) {
-    return true;
+  let activeIdx = 0;
+  for (const item of evidenceItems) {
+    if (item.status === "archived") continue;
+    const idx = activeIdx++;
+    if (item.tags) {
+      for (const tag of item.tags) {
+        if (tag) {
+          addSkillWithEquivalents(expandedSkills, tag);
+          indexEvidenceSkill(evidenceBySkill, tag, idx);
+        }
+      }
+    }
+    if (item.bullets) {
+      for (const bullet of item.bullets) {
+        if (bullet.technologies) {
+          for (const tech of bullet.technologies) {
+            if (tech) {
+              addSkillWithEquivalents(expandedSkills, tech);
+              indexEvidenceSkill(evidenceBySkill, tech, idx);
+            }
+          }
+        }
+      }
+    }
   }
 
-  return false;
+  return { expandedSkills, evidenceBySkill };
 }
 
 /**
@@ -73,39 +172,28 @@ function skillsMatch(skillA: string, skillB: string): boolean {
 export function calculateJobCompatibility(
   requirements: JobRequirements | null | undefined,
   candidateSkills: string[],
-  evidenceItems: EvidenceItemWithBullets[] = []
+  evidenceItems: EvidenceItemWithBullets[] = [],
+  preparedIndex?: PreparedCandidateCompatibilityIndex
 ): CompatibilityResult {
   const reqSkills = requirements?.requiredSkills || [];
   const prefSkills = requirements?.preferredSkills || [];
 
-  const activeEvidence = evidenceItems.filter((e) => e.status !== "archived");
-
-  // Collect candidate skill knowledge bank
-  const allCandidateSkills = new Set<string>();
-  for (const s of candidateSkills) {
-    if (s && s.trim()) allCandidateSkills.add(normalizeSkill(s));
-  }
-  for (const item of activeEvidence) {
-    for (const tag of item.tags || []) {
-      if (tag && tag.trim()) allCandidateSkills.add(normalizeSkill(tag));
-    }
-    for (const bullet of item.bullets || []) {
-      for (const tech of bullet.technologies || []) {
-        if (tech && tech.trim()) allCandidateSkills.add(normalizeSkill(tech));
-      }
-    }
-  }
-
-  const candidateArray = Array.from(allCandidateSkills);
+  const { expandedSkills, evidenceBySkill } =
+    preparedIndex ?? prepareCandidateCompatibilityIndex(candidateSkills, evidenceItems);
 
   // Evaluate required skills
   const matchedSkills: string[] = [];
   const missingSkills: string[] = [];
+  const matchedEvidenceIndices = new Set<number>();
 
   for (const req of reqSkills) {
-    const isMatched = candidateArray.some((cand) => skillsMatch(cand, req));
-    if (isMatched) {
+    const norm = normalizeSkill(req);
+    if (norm && expandedSkills.has(norm)) {
       matchedSkills.push(req);
+      const indices = evidenceBySkill.get(norm);
+      if (indices) {
+        for (const idx of indices) matchedEvidenceIndices.add(idx);
+      }
     } else {
       missingSkills.push(req);
     }
@@ -116,9 +204,13 @@ export function calculateJobCompatibility(
   const missingPreferred: string[] = [];
 
   for (const pref of prefSkills) {
-    const isMatched = candidateArray.some((cand) => skillsMatch(cand, pref));
-    if (isMatched) {
+    const norm = normalizeSkill(pref);
+    if (norm && expandedSkills.has(norm)) {
       matchedPreferred.push(pref);
+      const indices = evidenceBySkill.get(norm);
+      if (indices) {
+        for (const idx of indices) matchedEvidenceIndices.add(idx);
+      }
     } else {
       missingPreferred.push(pref);
     }
@@ -131,20 +223,7 @@ export function calculateJobCompatibility(
   const preferredScore =
     prefSkills.length > 0 ? Math.round((matchedPreferred.length / prefSkills.length) * 100) : 70;
 
-  // Count evidence items that back at least one matched skill
-  let matchedEvidenceCount = 0;
-  for (const item of activeEvidence) {
-    const itemSkills = [
-      ...(item.tags || []),
-      ...(item.bullets?.flatMap((b) => b.technologies || []) || []),
-    ];
-    const supportsRequirement = [...matchedSkills, ...matchedPreferred].some((req) =>
-      itemSkills.some((s) => skillsMatch(s, req))
-    );
-    if (supportsRequirement) {
-      matchedEvidenceCount++;
-    }
-  }
+  const matchedEvidenceCount = matchedEvidenceIndices.size;
 
   // Weight required skills 80%, preferred 20%
   let overallScore = 0;

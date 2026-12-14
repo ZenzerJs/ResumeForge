@@ -6,12 +6,13 @@ import { isWithinRadiusKm } from "@/lib/geo/geocoding";
 import { calculateBlendedScore, type ScoreBreakdown } from "@/lib/scoring/blended-sort";
 import {
   calculateJobCompatibility,
+  prepareCandidateCompatibilityIndex,
   type CompatibilityResult,
 } from "@/lib/scoring/compatibility-engine";
 import { computeIngestedJobEnrichment } from "@/lib/connectors/enrichment";
-import {
-  ParsedIngestedRequirementsSchema,
-  type ParsedIngestedRequirements,
+import type {
+  JobRequirements,
+  ParsedIngestedRequirements,
 } from "@/lib/jd-parser/types";
 import { getRequestUserId } from "@/lib/security/auth-request";
 import { jobMaxAgeDays } from "@/lib/jobs/expiry";
@@ -44,6 +45,47 @@ export interface ScoredIngestedJob {
   scoreBreakdown: ScoreBreakdown;
   blendedScore: number;
   compatibility?: CompatibilityResult;
+}
+
+const EMPTY_PARSED_REQUIREMENTS: JobRequirements = {
+  requiredSkills: [],
+  preferredSkills: [],
+  domainTerms: [],
+};
+
+function isStringArrayFast(value: unknown): value is string[] {
+  return Array.isArray(value) && (value.length === 0 || typeof value[0] === "string");
+}
+
+/**
+ * Lightweight structural guard for already-validated parsedRequirements JSON on read.
+ * Avoids running deep Zod schema parsing 500 times per GET request.
+ */
+function readParsedIngestedRequirements(
+  raw: unknown
+): { parsed: ParsedIngestedRequirements } | { parseFailed: true; geoRemote: boolean } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.parseFailed === true) {
+    return { parseFailed: true, geoRemote: Boolean(obj.geoRemote) };
+  }
+  if (typeof obj.geoRemote !== "boolean") return null;
+  const reqs = obj.requirements;
+  if (!reqs || typeof reqs !== "object") return null;
+  const r = reqs as Record<string, unknown>;
+  if (
+    !isStringArrayFast(r.requiredSkills) ||
+    !isStringArrayFast(r.preferredSkills) ||
+    !isStringArrayFast(r.domainTerms)
+  ) {
+    return null;
+  }
+  return {
+    parsed: {
+      geoRemote: obj.geoRemote,
+      requirements: r as unknown as JobRequirements,
+    },
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -147,12 +189,22 @@ export async function GET(req: NextRequest) {
 
     const where: Prisma.IngestedJobWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
 
+    const candidateOrderBy: Prisma.IngestedJobOrderByWithRelationInput[] =
+      sort === "salary"
+        ? [
+            { salaryMax: { sort: "desc", nulls: "last" } },
+            { salaryMin: { sort: "desc", nulls: "last" } },
+            { postedAt: { sort: "desc", nulls: "last" } },
+            { createdAt: "desc" },
+          ]
+        : [{ postedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }];
+
     // Pass 1: Fetch filtering/scoring inputs for the 500-candidate window in parallel with user scoring evidence
-    const [candidateJobs, { candidateSkills, evidenceItemsForMatching }] = await Promise.all([
+    const [candidateJobs, authEvidence] = await Promise.all([
       prisma.ingestedJob.findMany({
         where,
         take: 500,
-        orderBy: [{ postedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+        orderBy: candidateOrderBy,
         select: {
           id: true,
           externalId: true,
@@ -173,9 +225,17 @@ export async function GET(req: NextRequest) {
           parsedRequirements: true,
         },
       }),
-      getRequestUserId(req).then((userId) => loadScoringEvidence(userId)),
+      getRequestUserId(req).then(async (userId) => ({
+        userId,
+        ...(await loadScoringEvidence(userId)),
+      })),
     ]);
+    const { userId, candidateSkills, evidenceItemsForMatching } = authEvidence;
     const hasEvidence = candidateSkills.length > 0 || evidenceItemsForMatching.length > 0;
+    const preparedCompatibilityIndex = prepareCandidateCompatibilityIndex(
+      candidateSkills,
+      evidenceItemsForMatching
+    );
 
     const targetCityKey = city.toLowerCase();
     const hasCityFilter = targetCityKey !== "all" && targetCityKey !== "all canada" && targetCityKey !== "";
@@ -183,9 +243,15 @@ export async function GET(req: NextRequest) {
     const parsedByJobId = new Map<string, ParsedIngestedRequirements>();
     const unprocessedIds: string[] = [];
     for (const job of candidateJobs) {
-      const parsed = ParsedIngestedRequirementsSchema.safeParse(job.parsedRequirements);
-      if (parsed.success) {
-        parsedByJobId.set(job.id, parsed.data);
+      const checked = readParsedIngestedRequirements(job.parsedRequirements);
+      if (checked && "parsed" in checked) {
+        parsedByJobId.set(job.id, checked.parsed);
+      } else if (checked && "parseFailed" in checked) {
+        // Already failed enrichment on write — do not re-parse synchronously on GET
+        parsedByJobId.set(job.id, {
+          geoRemote: checked.geoRemote,
+          requirements: EMPTY_PARSED_REQUIREMENTS,
+        });
       } else {
         unprocessedIds.push(job.id);
       }
@@ -211,6 +277,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // Score all candidates before deduplication so ingestedCandidateRank always sees accurate scores
+    // (prepareCandidateCompatibilityIndex makes per-job scoring O(R + P) with O(1) Set lookups).
+    const needsScoreForAllCandidates = true;
+
     // Score and geo-filter in memory
     interface ScoredCandidate {
       id: string;
@@ -228,9 +298,12 @@ export async function GET(req: NextRequest) {
       createdAt: Date;
       salaryMin: number | null;
       salaryMax: number | null;
-      scoreBreakdown: ScoreBreakdown;
-      blendedScore: number;
-      compatibility: CompatibilityResult;
+      isJobRemote: boolean;
+      isCityMatch: boolean;
+      reqs: JobRequirements | null;
+      scoreBreakdown?: ScoreBreakdown;
+      blendedScore?: number;
+      compatibility?: CompatibilityResult;
     }
 
     const scoredJobs: ScoredCandidate[] = [];
@@ -262,25 +335,33 @@ export async function GET(req: NextRequest) {
         ? precomputed.requirements
         : (fallback?.parsedRequirements.requirements ?? null);
 
-      const compatibility = calculateJobCompatibility(
-        reqs,
-        candidateSkills,
-        evidenceItemsForMatching
-      );
+      let compatibility: CompatibilityResult | undefined;
+      let scoreBreakdown: ScoreBreakdown | undefined;
+      let blendedScore: number | undefined;
 
-      const scoreBreakdown = calculateBlendedScore({
-        atsScore: compatibility.overallScore,
-        postedAt: job.postedAt,
-        createdAt: job.createdAt,
-        isRemote: isJobRemote,
-        isCityMatch,
-        salaryMin: job.salaryMin,
-        salaryMax: job.salaryMax,
-        targetMinSalary: minSalary,
-      });
+      if (needsScoreForAllCandidates) {
+        compatibility = calculateJobCompatibility(
+          reqs,
+          candidateSkills,
+          evidenceItemsForMatching,
+          preparedCompatibilityIndex
+        );
 
-      if (minScore > 0 && compatibility.overallScore < minScore && scoreBreakdown.finalScore < minScore) {
-        continue;
+        scoreBreakdown = calculateBlendedScore({
+          atsScore: compatibility.overallScore,
+          postedAt: job.postedAt,
+          createdAt: job.createdAt,
+          isRemote: isJobRemote,
+          isCityMatch,
+          salaryMin: job.salaryMin,
+          salaryMax: job.salaryMax,
+          targetMinSalary: minSalary,
+        });
+        blendedScore = scoreBreakdown.finalScore;
+
+        if (minScore > 0 && compatibility.overallScore < minScore && scoreBreakdown.finalScore < minScore) {
+          continue;
+        }
       }
 
       const hasParsedRequirements = Boolean(
@@ -304,8 +385,11 @@ export async function GET(req: NextRequest) {
         createdAt: job.createdAt,
         salaryMin: job.salaryMin,
         salaryMax: job.salaryMax,
+        isJobRemote,
+        isCityMatch,
+        reqs,
         scoreBreakdown,
-        blendedScore: scoreBreakdown.finalScore,
+        blendedScore,
         compatibility,
       });
     }
@@ -314,9 +398,9 @@ export async function GET(req: NextRequest) {
 
     // Sort scored records
     if (sort === "blended") {
-      dedupedJobs.sort((a, b) => b.blendedScore - a.blendedScore);
+      dedupedJobs.sort((a, b) => (b.blendedScore ?? 0) - (a.blendedScore ?? 0));
     } else if (sort === "ats") {
-      dedupedJobs.sort((a, b) => b.scoreBreakdown.atsScore - a.scoreBreakdown.atsScore);
+      dedupedJobs.sort((a, b) => (b.scoreBreakdown?.atsScore ?? 0) - (a.scoreBreakdown?.atsScore ?? 0));
     } else if (sort === "newest") {
       dedupedJobs.sort((a, b) => {
         const timeA = new Date(a.postedAt || a.createdAt).getTime();
@@ -330,6 +414,31 @@ export async function GET(req: NextRequest) {
     const total = dedupedJobs.length;
     const skip = (page - 1) * limit;
     const paginatedMeta = dedupedJobs.slice(skip, skip + limit);
+
+    // Compute deferred compatibility/blended scores only for the selected page when sort is newest/salary
+    if (!needsScoreForAllCandidates) {
+      for (const meta of paginatedMeta) {
+        const compatibility = calculateJobCompatibility(
+          meta.reqs,
+          candidateSkills,
+          evidenceItemsForMatching,
+          preparedCompatibilityIndex
+        );
+        const scoreBreakdown = calculateBlendedScore({
+          atsScore: compatibility.overallScore,
+          postedAt: meta.postedAt,
+          createdAt: meta.createdAt,
+          isRemote: meta.isJobRemote,
+          isCityMatch: meta.isCityMatch,
+          salaryMin: meta.salaryMin,
+          salaryMax: meta.salaryMax,
+          targetMinSalary: minSalary,
+        });
+        meta.compatibility = compatibility;
+        meta.scoreBreakdown = scoreBreakdown;
+        meta.blendedScore = scoreBreakdown.finalScore;
+      }
+    }
 
     // Pass 2: Fetch full response fields only for the selected page
     const pageIds = paginatedMeta.map((item) => item.id);
@@ -371,25 +480,32 @@ export async function GET(req: NextRequest) {
           ...row,
           lat: meta.lat,
           lng: meta.lng,
-          scoreBreakdown: meta.scoreBreakdown,
-          blendedScore: meta.blendedScore,
+          scoreBreakdown: meta.scoreBreakdown!,
+          blendedScore: meta.blendedScore!,
           compatibility: meta.compatibility,
         };
       })
       .filter((item): item is ScoredIngestedJob => item !== null);
 
-    return NextResponse.json({
-      success: true,
-      data: paginated,
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit) || 1,
-        capped: false,
+    const headers: Record<string, string> = userId
+      ? { "Cache-Control": "private, no-store", Vary: "Cookie" }
+      : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Cookie" };
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: paginated,
+        meta: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit) || 1,
+          capped: false,
+        },
+        hasEvidence,
       },
-      hasEvidence,
-    });
+      { headers }
+    );
   } catch (err: unknown) {
     console.error("[API connectors/jobs] Error:", err);
     return NextResponse.json(

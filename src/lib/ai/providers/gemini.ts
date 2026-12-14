@@ -8,9 +8,10 @@ import {
 } from "../types";
 import { sanitizeError } from "../redact";
 import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from "../model-defaults";
-import type { ChatCompletionResult, ChatMessageInput } from "./custom";
+import type { ChatCompletionResult, ChatMessageInput, ChatTextDeltaCallback } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
 import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
+import { consumeSseStream, isEventStreamResponse } from "./sse";
 
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 503]);
 let geminiRetryDelaysMs: readonly number[] = [350, 1000];
@@ -122,10 +123,12 @@ function resolveGeminiModel(model: string | undefined, fallback = DEFAULT_GEMINI
 function buildGeminiGenerateContentUrl(
   baseUrl: string,
   model: string | undefined,
-  fallback = DEFAULT_GEMINI_MODEL
+  fallback = DEFAULT_GEMINI_MODEL,
+  stream = false
 ): string {
   const resolved = resolveGeminiModel(model, fallback);
-  return `${baseUrl}/v1beta/models/${encodeURIComponent(resolved)}:generateContent`;
+  const action = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+  return `${baseUrl}/v1beta/models/${encodeURIComponent(resolved)}:${action}`;
 }
 
 export async function testGeminiConnection(config: ProviderConfig): Promise<TestConnectionResult> {
@@ -383,6 +386,7 @@ export async function chatGemini(
   config: ProviderConfig,
   messages: ChatMessageInput[],
   tools: any[],
+  onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
     configApiKey: config.apiKey,
@@ -396,7 +400,12 @@ export async function chatGemini(
     throw new Error("Gemini API key is missing.");
   }
 
-  const url = buildGeminiGenerateContentUrl(baseUrl, config.model, DEFAULT_GEMINI_MODEL);
+  const url = buildGeminiGenerateContentUrl(
+    baseUrl,
+    config.model,
+    DEFAULT_GEMINI_MODEL,
+    Boolean(onTextDelta)
+  );
 
   // Extract system message and convert remaining turns to native Gemini contents format
   const systemMsg = messages.find((m) => m.role === "system");
@@ -494,10 +503,56 @@ export async function chatGemini(
     throw new Error(sanitizeError(`Gemini chat failed (${res.status}): ${errBody}`));
   }
 
+  if (onTextDelta && res.body && isEventStreamResponse(res)) {
+    let textContent = "";
+    const allParts: unknown[] = [];
+    const functionCallParts: any[] = [];
+
+    await consumeSseStream(res.body, ({ data }) => {
+      const trimmed = data.trim();
+      if (!trimmed) return;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      const chunkParts = parsed?.candidates?.[0]?.content?.parts;
+      if (!Array.isArray(chunkParts)) return;
+
+      for (const part of chunkParts) {
+        allParts.push(part);
+        if (part && typeof part === "object") {
+          if (typeof part.text === "string" && part.thought !== true && part.text.length > 0) {
+            textContent += part.text;
+            onTextDelta(part.text);
+          }
+          if (part.functionCall) {
+            functionCallParts.push(part);
+          }
+        }
+      }
+    });
+
+    return {
+      content: textContent,
+      toolCalls: functionCallParts.map((p: any) => ({
+        id: p.functionCall.id || crypto.randomUUID(),
+        providerCallId: typeof p.functionCall.id === "string" ? p.functionCall.id : undefined,
+        name: p.functionCall.name,
+        arguments: JSON.stringify(p.functionCall.args || {}),
+      })),
+      rawModelParts: allParts.length > 0 ? allParts : undefined,
+    };
+  }
+
   const data = await res.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
 
   const textContent = extractGeminiVisibleText(parts);
+  if (onTextDelta && textContent) {
+    onTextDelta(textContent);
+  }
   const functionCallParts = parts.filter((p: any) => p.functionCall);
 
   return {

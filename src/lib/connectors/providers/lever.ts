@@ -1,8 +1,10 @@
 import { safeFetch } from "../http";
-import { filterInternshipListings } from "../internship-filter";
+import { filterInternshipListings, isInternshipOrCoopTitle } from "../internship-filter";
 import { sanitizeJobPayload } from "../sanitize";
 import { ConnectorClient, RawJobListing } from "../types";
 import { sanitizeError } from "@/lib/ai/redact";
+
+const BOARD_FETCH_CONCURRENCY = 5;
 
 export const LEVER_CURATED_BOARDS = [
   { slug: "spotify", name: "Spotify" },
@@ -34,50 +36,72 @@ export class LeverConnector implements ConnectorClient {
       ? LEVER_CURATED_BOARDS.filter((b) => params.boards!.includes(b.slug))
       : LEVER_CURATED_BOARDS;
 
-    const results: RawJobListing[] = [];
+    const includeAllRoles = params?.includeAllRoles === true;
+    const perBoardResults: RawJobListing[][] = new Array(targetBoards.length);
+    let nextBoardIdx = 0;
 
-    for (const board of targetBoards) {
-      try {
-        const url = `https://api.lever.co/v0/postings/${board.slug}?mode=json`;
-        const res = await safeFetch(url);
-        if (!res.ok) continue;
+    const worker = async () => {
+      while (nextBoardIdx < targetBoards.length) {
+        const idx = nextBoardIdx++;
+        const board = targetBoards[idx];
+        const boardListings: RawJobListing[] = [];
+        try {
+          const url = `https://api.lever.co/v0/postings/${board.slug}?mode=json`;
+          const res = await safeFetch(url);
+          if (!res.ok) {
+            perBoardResults[idx] = boardListings;
+            continue;
+          }
 
-        const data = await res.json();
-        if (!Array.isArray(data)) continue;
+          const data = await res.json();
+          if (!Array.isArray(data)) {
+            perBoardResults[idx] = boardListings;
+            continue;
+          }
 
-        for (const item of data) {
-          const location = item.categories?.location || "Canada / Remote";
-          const rawCombinedHtml = `${item.description || ""}<br/>${item.additional || ""}`;
-          const { html, text } = sanitizeJobPayload(rawCombinedHtml);
-          const isRemote =
-            location.toLowerCase().includes("remote") ||
-            item.categories?.workplaceType === "remote" ||
-            (item.text && item.text.toLowerCase().includes("remote"));
+          for (const item of data) {
+            const title = item.text || "Software Engineer";
+            if (!includeAllRoles && !isInternshipOrCoopTitle(title)) {
+              continue;
+            }
+            const location = item.categories?.location || "Canada / Remote";
+            const rawCombinedHtml = `${item.description || ""}<br/>${item.additional || ""}`;
+            const { html, text } = sanitizeJobPayload(rawCombinedHtml);
+            const isRemote =
+              location.toLowerCase().includes("remote") ||
+              item.categories?.workplaceType === "remote" ||
+              title.toLowerCase().includes("remote");
 
-          results.push({
-            externalId: `lever_${board.slug}_${item.id}`,
-            source: "lever",
-            companyName: board.name,
-            title: item.text || "Software Engineer",
-            location,
-            isCanadianEligible: isCanadianOrRemote(location),
-            workplaceType: isRemote ? "remote" : "unspecified",
-            descriptionHtml: html || `<p>${item.text}</p>`,
-            descriptionPlain: text || item.descriptionPlain || item.text || "No description provided.",
-            applyUrl: item.hostedUrl || item.applyUrl || `https://jobs.lever.co/${board.slug}/${item.id}`,
-            postedAt: item.createdAt ? new Date(item.createdAt) : null,
-            metadata: {
-              boardSlug: board.slug,
-              leverId: item.id,
-              commitment: item.categories?.commitment,
-              team: item.categories?.team,
-            },
-          });
+            boardListings.push({
+              externalId: `lever_${board.slug}_${item.id}`,
+              source: "lever",
+              companyName: board.name,
+              title,
+              location,
+              isCanadianEligible: isCanadianOrRemote(location),
+              workplaceType: isRemote ? "remote" : "unspecified",
+              descriptionHtml: html || `<p>${title}</p>`,
+              descriptionPlain: text || item.descriptionPlain || title || "No description provided.",
+              applyUrl: item.hostedUrl || item.applyUrl || `https://jobs.lever.co/${board.slug}/${item.id}`,
+              postedAt: item.createdAt ? new Date(item.createdAt) : null,
+              metadata: {
+                boardSlug: board.slug,
+                leverId: item.id,
+                commitment: item.categories?.commitment,
+                team: item.categories?.team,
+              },
+            });
+          }
+        } catch (err) {
+          console.error(`[Lever] Failed board ${board.slug}:`, sanitizeError(err));
         }
-      } catch (err) {
-        console.error(`[Lever] Failed board ${board.slug}:`, sanitizeError(err));
+        perBoardResults[idx] = boardListings;
       }
-    }
+    };
+
+    const concurrency = Math.min(BOARD_FETCH_CONCURRENCY, targetBoards.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    const results = perBoardResults.flat();
 
     return filterInternshipListings(results, { includeAllRoles: params?.includeAllRoles });
   }

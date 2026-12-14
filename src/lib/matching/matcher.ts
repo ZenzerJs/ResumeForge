@@ -64,18 +64,16 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * Boundary-aware skill token matcher.
- * Prevents short tokens (Go, C, R, AI, SQL) from matching inside unrelated words
- * (algorithm, cargo, sqlite, postgresql, react) while handling C++, C#, .NET, Node.js, Next.js.
- */
-export function matchSkillToken(
-  text: string | null | undefined,
-  skill: string
-): boolean {
-  if (!text || !skill) return false;
+const SKILL_TOKEN_REGEX_CACHE = new Map<string, RegExp>();
+const MAX_REGEX_CACHE_SIZE = 512;
+
+function compileSkillTokenRegex(skill: string): RegExp | null {
   const trimmed = skill.trim();
-  if (!trimmed) return false;
+  if (!trimmed) return null;
+
+  const cacheKey = trimmed.toLowerCase();
+  const cached = SKILL_TOKEN_REGEX_CACHE.get(cacheKey);
+  if (cached) return cached;
 
   const escaped = escapeRegExp(trimmed).replace(/\s+/g, "\\s+");
   const startsWithDot = trimmed.startsWith(".");
@@ -92,15 +90,56 @@ export function matchSkillToken(
     : "(?![A-Za-z0-9_+#])";
 
   const regex = new RegExp(`${leftBoundary}${escaped}${rightBoundary}`, "i");
+  if (SKILL_TOKEN_REGEX_CACHE.size >= MAX_REGEX_CACHE_SIZE) {
+    SKILL_TOKEN_REGEX_CACHE.clear();
+  }
+  SKILL_TOKEN_REGEX_CACHE.set(cacheKey, regex);
+  return regex;
+}
+
+/**
+ * Boundary-aware skill token matcher.
+ * Prevents short tokens (Go, C, R, AI, SQL) from matching inside unrelated words
+ * (algorithm, cargo, sqlite, postgresql, react) while handling C++, C#, .NET, Node.js, Next.js.
+ */
+export function matchSkillToken(
+  text: string | null | undefined,
+  skill: string
+): boolean {
+  if (!text || !skill) return false;
+  const regex = compileSkillTokenRegex(skill);
+  if (!regex) return false;
   return regex.test(text);
 }
 
-function matchesSkillList(list: string[], label: string, lowerKey: string): boolean {
-  return list.some((entry) => {
+interface PreparedSkillList {
+  exactKeys: Set<string>;
+  trimmedEntries: string[];
+}
+
+function prepareSkillList(list: string[]): PreparedSkillList {
+  const exactKeys = new Set<string>();
+  const trimmedEntries: string[] = [];
+  for (const entry of list) {
     const trimmed = entry.trim();
-    if (!trimmed) return false;
-    return trimmed.toLowerCase() === lowerKey || matchSkillToken(trimmed, label);
-  });
+    if (!trimmed) continue;
+    exactKeys.add(trimmed.toLowerCase());
+    trimmedEntries.push(trimmed);
+  }
+  return { exactKeys, trimmedEntries };
+}
+
+function matchesPreparedSkillList(
+  prepared: PreparedSkillList,
+  lowerKey: string,
+  regex: RegExp | null
+): boolean {
+  if (prepared.exactKeys.has(lowerKey)) return true;
+  if (!regex || prepared.trimmedEntries.length === 0) return false;
+  for (const entry of prepared.trimmedEntries) {
+    if (regex.test(entry)) return true;
+  }
+  return false;
 }
 
 export function matchEvidenceToRequirements(
@@ -113,7 +152,12 @@ export function matchEvidenceToRequirements(
 
   // Deduplicate requirements case-insensitively, keeping highest weight:
   // requiredSkills (3) > preferredSkills (2) > domainTerms (1)
-  const requirementEntries: Array<{ label: string; key: string; weight: number }> = [];
+  const requirementEntries: Array<{
+    label: string;
+    key: string;
+    weight: number;
+    regex: RegExp | null;
+  }> = [];
   const seenReqKeys = new Map<string, number>();
 
   const addReqs = (list: string[], weight: number) => {
@@ -124,12 +168,22 @@ export function matchEvidenceToRequirements(
       const existingIdx = seenReqKeys.get(key);
       if (existingIdx !== undefined) {
         if (weight > requirementEntries[existingIdx].weight) {
-          requirementEntries[existingIdx] = { label, key, weight };
+          requirementEntries[existingIdx] = {
+            label,
+            key,
+            weight,
+            regex: requirementEntries[existingIdx].regex,
+          };
         }
         continue;
       }
       seenReqKeys.set(key, requirementEntries.length);
-      requirementEntries.push({ label, key, weight });
+      requirementEntries.push({
+        label,
+        key,
+        weight,
+        regex: compileSkillTokenRegex(label),
+      });
     }
   };
 
@@ -166,14 +220,17 @@ export function matchEvidenceToRequirements(
       : item.bullets.filter((b) => b.verified && !hasUnverifiedMarker(b.text));
 
     const bulletMatchesMap = new Map<string, Set<string>>();
+    const bulletMatchedReqLabels = new Set<string>();
     for (const b of eligibleBullets) {
+      const preparedTechs = prepareSkillList(b.technologies);
       const matchedReqs = new Set<string>();
       for (const req of requirementEntries) {
         if (
-          matchesSkillList(b.technologies, req.label, req.key) ||
-          matchSkillToken(b.text, req.label)
+          matchesPreparedSkillList(preparedTechs, req.key, req.regex) ||
+          (b.text && req.regex !== null && req.regex.test(b.text))
         ) {
           matchedReqs.add(req.label);
+          bulletMatchedReqLabels.add(req.label);
         }
       }
       if (matchedReqs.size > 0) {
@@ -181,20 +238,18 @@ export function matchEvidenceToRequirements(
       }
     }
 
+    const preparedTags = prepareSkillList(item.tags);
     const itemMatchedReqsSet = new Set<string>();
     let score = 0;
 
     for (const req of requirementEntries) {
-      const matchedInItemMeta =
-        matchesSkillList(item.tags, req.label, req.key) ||
-        matchSkillToken(item.title, req.label) ||
-        matchSkillToken(item.verifiedSummary, req.label);
+      const matched =
+        bulletMatchedReqLabels.has(req.label) ||
+        matchesPreparedSkillList(preparedTags, req.key, req.regex) ||
+        (Boolean(item.title) && req.regex !== null && req.regex.test(item.title)) ||
+        (Boolean(item.verifiedSummary) && req.regex !== null && req.regex.test(item.verifiedSummary));
 
-      const matchedInEligibleBullets = eligibleBullets.some((b) =>
-        bulletMatchesMap.get(b.id)?.has(req.label)
-      );
-
-      if (matchedInItemMeta || matchedInEligibleBullets) {
+      if (matched) {
         score += req.weight;
         itemMatchedReqsSet.add(req.label);
       }
