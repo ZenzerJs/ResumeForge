@@ -46,25 +46,25 @@ function normalizeSkill(skill: string): string {
 }
 
 /**
- * Symmetric 1-hop equivalence map combining FRAMEWORK_ALIAS_MAP and COMMON_SYNONYMS.
+ * Symmetric transitive equivalence map combining FRAMEWORK_ALIAS_MAP and COMMON_SYNONYMS.
  * Built once at module load so skill matching is an O(1) Set/Map lookup with zero per-call allocations.
  */
 const SKILL_EQUIVALENTS: Map<string, Set<string>> = (() => {
-  const map = new Map<string, Set<string>>();
+  const adjacency = new Map<string, Set<string>>();
   const link = (rawA: string, rawB: string) => {
     const a = normalizeSkill(rawA);
     const b = normalizeSkill(rawB);
     if (!a || !b || a === b) return;
-    let setA = map.get(a);
+    let setA = adjacency.get(a);
     if (!setA) {
       setA = new Set<string>();
-      map.set(a, setA);
+      adjacency.set(a, setA);
     }
     setA.add(b);
-    let setB = map.get(b);
+    let setB = adjacency.get(b);
     if (!setB) {
       setB = new Set<string>();
-      map.set(b, setB);
+      adjacency.set(b, setB);
     }
     setB.add(a);
   };
@@ -79,7 +79,36 @@ const SKILL_EQUIVALENTS: Map<string, Set<string>> = (() => {
       link(key, syn);
     }
   }
-  return map;
+
+  // Compute transitive closure via BFS per connected component
+  const closure = new Map<string, Set<string>>();
+  const visited = new Set<string>();
+  for (const start of adjacency.keys()) {
+    if (visited.has(start)) continue;
+    const component: string[] = [];
+    const queue: string[] = [start];
+    visited.add(start);
+    while (queue.length > 0) {
+      const node = queue.shift()!;
+      component.push(node);
+      const neighbors = adjacency.get(node);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    for (const member of component) {
+      const others = new Set<string>();
+      for (const peer of component) {
+        if (peer !== member) others.add(peer);
+      }
+      closure.set(member, others);
+    }
+  }
+  return closure;
 })();
 
 function addSkillWithEquivalents(target: Set<string>, rawSkill: string): void {

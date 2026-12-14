@@ -179,12 +179,17 @@ export async function GET(req: NextRequest) {
 
     const where: Prisma.IngestedJobWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
 
+    const candidateOrderBy: Prisma.IngestedJobOrderByWithRelationInput[] =
+      sort === "salary"
+        ? [{ salaryMax: "desc" }, { salaryMin: "desc" }, { postedAt: "desc" }, { createdAt: "desc" }]
+        : [{ postedAt: "desc" }, { createdAt: "desc" }];
+
     // Pass 1: Fetch filtering/scoring inputs for the 500-candidate window in parallel with user scoring evidence
     const [candidateJobs, authEvidence] = await Promise.all([
       prisma.ingestedJob.findMany({
         where,
         take: 500,
-        orderBy: [{ postedAt: "desc" }, { createdAt: "desc" }],
+        orderBy: candidateOrderBy,
         select: {
           id: true,
           externalId: true,
@@ -257,8 +262,9 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const needsScoreForAllCandidates =
-      minScore > 0 || (sort !== "newest" && sort !== "salary");
+    // Score all candidates before deduplication so ingestedCandidateRank always sees accurate scores
+    // (prepareCandidateCompatibilityIndex makes per-job scoring O(R + P) with O(1) Set lookups).
+    const needsScoreForAllCandidates = true;
 
     // Score and geo-filter in memory
     interface ScoredCandidate {
@@ -467,8 +473,8 @@ export async function GET(req: NextRequest) {
       .filter((item): item is ScoredIngestedJob => item !== null);
 
     const headers: Record<string, string> = userId
-      ? { "Cache-Control": "private, no-store" }
-      : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" };
+      ? { "Cache-Control": "private, no-store", Vary: "Cookie" }
+      : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Cookie" };
 
     return NextResponse.json(
       {
