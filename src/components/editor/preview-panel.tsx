@@ -105,7 +105,7 @@ interface PreviewPanelProps {
   source: string;
   isCompiling: boolean;
   onResetTemplate: () => void;
-  onApplyLayout?: (source: string) => void;
+  onApplyLayout?: (source: string, expectedBaseSource?: string) => void;
   masterFacts?: ResumeFacts | null;
   allowUnfrozenMasterSelfExport?: boolean;
   extractedRequirements?: {
@@ -351,7 +351,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
               if (initialRenderedPages) {
                 revokePdfPageUrls(Object.values(initialRenderedPages));
               }
-              onApplyLayout(fitted.source);
+              onApplyLayout(fitted.source, source);
               return;
             }
           }

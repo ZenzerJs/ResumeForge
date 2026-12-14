@@ -969,6 +969,16 @@ export function EditorWorkspace() {
     setRepairContext(null);
   }, []);
 
+  const handleApplyLayout = useCallback(
+    (nextSource: string, expectedBaseSource?: string) => {
+      if (expectedBaseSource !== undefined && sourceRef.current !== expectedBaseSource) {
+        return;
+      }
+      handleSourceChange(nextSource);
+    },
+    [handleSourceChange],
+  );
+
   const performResetTemplate = async () => {
     setPendingResetTemplate(false);
     setHasAiPatchedBuffer(false);
@@ -1955,7 +1965,7 @@ export function EditorWorkspace() {
                 !hasAiPatchedBuffer &&
                 !isDocumentPatched(deferredSource))
             }
-            onApplyLayout={handleSourceChange}
+            onApplyLayout={handleApplyLayout}
             onResetTemplate={handleResetTemplate}
             onTriggerRepair={handleTriggerRepair}
           />,
