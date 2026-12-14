@@ -106,7 +106,7 @@ export async function getVariantById(variantId: string, userId?: string) {
   const variant = await prisma.resumeVariant.findFirst({
     where: {
       id: variantId,
-      ...(userId ? { masterResume: { userId } } : {}),
+      ...(userId ? { masterResume: { userId }, job: sharedOrSelfJobWhere(userId) } : {}),
     },
     include: {
       job: {
