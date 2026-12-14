@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { CreateJobSchema } from "@/lib/jd-parser/types";
 import { getImportAllowlist, isSafeHref, safeFetch, UnsafeUrlError } from "@/lib/security/safe-fetch";
 import { normalizeLocation } from "@/lib/ingestion/helpers";
+import { computeJobDerivedColumns } from "@/lib/db/jobs";
 
 export const DEFAULT_SIMPLIFY_SOURCE_URL =
   process.env.SIMPLIFY_JOBS_URL ||
@@ -309,13 +310,23 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
       .filter(Boolean)
       .join(" | ");
 
+    const company = validatedInput.company || row.company;
+    const roleTitle = validatedInput.roleTitle || row.roleTitle;
+    const derived = computeJobDerivedColumns({
+      company,
+      roleTitle,
+      rawDescription: validatedInput.rawDescription,
+      notes: notesInfo,
+    });
+
     payloads.push({
       ...(input.userId ? { userId: input.userId } : {}),
-      company: validatedInput.company || row.company,
-      roleTitle: validatedInput.roleTitle || row.roleTitle,
+      company,
+      roleTitle,
       rawDescription: validatedInput.rawDescription,
       source: "simplify-jobs",
       notes: notesInfo,
+      ...derived,
       extractedRequirements: JSON.stringify({
         requiredSkills: [],
         preferredSkills: [],

@@ -18,6 +18,7 @@ import { JobSource as PrismaJobSource, Prisma, WorkplaceType as PrismaWorkplaceT
 import { ParsedIngestedRequirementsSchema } from "@/lib/jd-parser/types";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
+import { computeJobDerivedColumns } from "@/lib/db/jobs";
 import { serializeRequirementsWithMeta } from "@/lib/db/jobs";
 import { upsertApplication } from "@/lib/db/applications";
 import { sanitizeError } from "@/lib/ai/redact";
@@ -321,6 +322,13 @@ export async function promoteIngestedJobToTrackedJob(
         : null;
 
     if (!targetJob) {
+      const notesStr = notesParts.join(" | ");
+      const derived = computeJobDerivedColumns({
+        company: ingested.companyName,
+        roleTitle: ingested.title,
+        rawDescription: ingested.description,
+        notes: notesStr,
+      });
       targetJob = await tx.job.create({
         data: {
           userId: null,
@@ -330,7 +338,12 @@ export async function promoteIngestedJobToTrackedJob(
           extractedRequirements: extractedRequirementsJson,
           source: ingested.source.toLowerCase(),
           status: "SAVED",
-          notes: notesParts.join(" | "),
+          notes: notesStr,
+          ...derived,
+          ...(ingested.postedAt ? { postedAt: ingested.postedAt } : {}),
+          ...(ingested.workplaceType && ingested.workplaceType !== "UNSPECIFIED"
+            ? { workplaceType: ingested.workplaceType }
+            : {}),
         },
       });
 

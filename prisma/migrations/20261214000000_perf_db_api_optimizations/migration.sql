@@ -12,6 +12,50 @@ ALTER TABLE "Job" ADD COLUMN IF NOT EXISTS "dedupeKey" TEXT;
 
 ALTER TABLE "DiscoveredJob" ADD COLUMN IF NOT EXISTS "datePostedAt" TIMESTAMP(3);
 
+-- Backfill promoted columns on existing Job rows so legacy/imported rows stay accurate
+UPDATE "Job"
+SET
+  "isPlaceholder" = (
+    COALESCE("rawDescription", '') = ''
+    OR length(trim(COALESCE("rawDescription", ''))) < 40
+    OR "rawDescription" ~* 'Job description pending|Pending Tier 2|Tier 1 Bulk Import|Click the apply link'
+  ),
+  "workplaceType" = CASE
+    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\bremote\b' THEN 'REMOTE'::"WorkplaceType"
+    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\bhybrid\b' THEN 'HYBRID'::"WorkplaceType"
+    WHEN COALESCE("notes", '') ~* 'Location:\s*[^|]+' THEN 'ON_SITE'::"WorkplaceType"
+    ELSE 'UNSPECIFIED'::"WorkplaceType"
+  END,
+  "salaryLabel" = NULLIF(
+    trim(substring(COALESCE("notes", '') FROM '(?i)Salary:\s*([^|]+)')),
+    ''
+  ),
+  "postedAt" = COALESCE(
+    CASE
+      WHEN COALESCE("notes", '') ~* 'Posted:\s*[0-9]{4}-[0-9]{2}-[0-9]{2}'
+        THEN (substring(COALESCE("notes", '') FROM '([0-9]{4}-[0-9]{2}-[0-9]{2})'))::timestamp
+      ELSE NULL
+    END,
+    "createdAt"
+  ),
+  "dedupeKey" = COALESCE(
+    NULLIF(trim(substring(COALESCE("notes", '') FROM '(?i)Apply(?:\s+(?:URL|Link))?:\s*(https?://[^|\s]+)')), ''),
+    lower(trim(COALESCE("company", ''))) || '::' || lower(trim(COALESCE("roleTitle", '')))
+  )
+WHERE "postedAt" IS NULL OR "dedupeKey" IS NULL;
+
+-- Backfill datePostedAt on existing DiscoveredJob rows
+UPDATE "DiscoveredJob"
+SET "datePostedAt" = COALESCE(
+  CASE
+    WHEN COALESCE("datePosted", '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+      THEN (substring("datePosted" FROM '^([0-9]{4}-[0-9]{2}-[0-9]{2})'))::timestamp
+    ELSE NULL
+  END,
+  "createdAt"
+)
+WHERE "datePostedAt" IS NULL;
+
 -- ============================================================================
 -- 2. Missing & corrected Postgres B-tree indexes (Audit Item 12 & Item 1/23)
 -- ============================================================================

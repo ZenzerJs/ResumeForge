@@ -9,6 +9,7 @@
 import { prisma } from "@/lib/prisma";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import {
+  computeJobDerivedColumns,
   isManuallyEditedRequirements,
   parseRequirementsState,
   serializeRequirementsWithMeta,
@@ -1058,15 +1059,29 @@ export async function fetchAndCacheJobFullText(
     }
   }
 
+  const derived = computeJobDerivedColumns({
+    company: job.company,
+    roleTitle: job.roleTitle,
+    rawDescription: extractRes.rawDescription,
+    notes: updatedNotes,
+    createdAt: job.createdAt,
+  });
+
   const hydratedFields: {
     rawDescription: string;
     notes: string;
     extractFailure: null;
     extractedRequirements?: string;
+    postedAt: Date | null;
+    workplaceType: typeof derived.workplaceType;
+    isPlaceholder: boolean;
+    salaryLabel: string | null;
+    dedupeKey: string | null;
   } = {
     rawDescription: extractRes.rawDescription,
     notes: updatedNotes,
     extractFailure: null,
+    ...derived,
   };
   if (reqs) {
     hydratedFields.extractedRequirements = serializeRequirementsWithMeta(reqs, "auto");
