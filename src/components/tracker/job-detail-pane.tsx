@@ -3,6 +3,8 @@
 import { workspaceStorage, workspaceSession } from "@/lib/workspace-storage";
 
 import { CompanyAvatar } from "@/components/tracker/company-avatar";
+import { ApplicationTimeline } from "@/components/tracker/application-timeline";
+import type { ApplicationConfirmationUpdate } from "@/components/tracker/apply-sheet";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -37,9 +39,32 @@ import {
   type EvidenceMatchChecklist,
 } from "@/lib/jobs/evidence-match-checklist";
 import {
+  clearJobIntelligenceCorrection,
+  extractJobIntelligence,
+  formatLastChecked,
+  JOB_INTELLIGENCE_CHANGED_EVENT,
+  readJobIntelligenceCorrections,
+  saveJobIntelligenceCorrection,
+  type JobCorrectionStatus,
+} from "@/lib/jobs/job-intelligence";
+import {
+  applyPostingWorkingCopyToJob,
+  clearPostingChangeReview,
+  fingerprintPostingText,
+  isTransientPostingAvailability,
+  readPostingChangeReview,
+  writePostingChangeReview,
+  writePostingWorkingCopy,
+  type PostingChangeDetectionResult,
+  type PostingWorkingCopySnapshot,
+  type StoredPostingChangeReview,
+} from "@/lib/jobs/posting-changes";
+import {
   hasUnverifiedMarker,
   type EvidenceItemWithBullets,
 } from "@/lib/matching/matcher";
+import { ApplicationDatesEditor } from "./application-dates-editor";
+import type { ApplicationDates } from "@/lib/jobs/application-dates";
 import type { JobItem } from "@/components/tracker/job-types";
 import { isSafeHref } from "@/lib/security/safe-url";
 import { JobDescriptionMarkdown } from "@/components/tracker/job-description-markdown";
@@ -95,6 +120,17 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 
 const ALL_STATUSES = Object.keys(STATUS_LABELS) as JobStatus[];
 
+type PostingChangeCheckApiData = PostingChangeDetectionResult & {
+  checkedAt?: string;
+  baseline?: {
+    rawDescription?: string;
+    notes?: string | null;
+    contentFingerprint?: string;
+  } | null;
+  candidate?: PostingWorkingCopySnapshot | null;
+  fetchError?: string | null;
+};
+
 interface JobDetailPaneProps {
   job: JobItem;
   notesValue: string;
@@ -109,6 +145,7 @@ interface JobDetailPaneProps {
   masterTypst?: string;
   onClose?: () => void;
   onSheetCloseAutoFocus?: (event: Event) => void;
+  onSaveDates: (id: string, dates: ApplicationDates) => Promise<void>;
   onStatusChange: (jobId: string, status: JobStatus) => void;
   onVariantChange?: (jobId: string, variantId: string | null) => void;
   onNotesChange: (jobId: string, value: string) => void;
@@ -131,6 +168,7 @@ export function JobDetailPane({
   masterTypst: masterTypstProp,
   onClose,
   onSheetCloseAutoFocus,
+  onSaveDates,
   onStatusChange,
   onVariantChange,
   onNotesChange,
@@ -141,26 +179,48 @@ export function JobDetailPane({
   const [localEvidence, setLocalEvidence] = useState<EvidenceItemWithBullets[]>([]);
   const evidence = evidenceProp !== undefined ? evidenceProp : localEvidence;
   const [demoMode, setDemoMode] = useState(false);
-  const [detailJob, setDetailJob] = useState<JobItem>(() => job);
+  const [detailJob, setDetailJob] = useState<JobItem>(() => applyPostingWorkingCopyToJob(job));
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [applySheetOpen, setApplySheetOpen] = useState(false);
   const [prepSheetOpen, setPrepSheetOpen] = useState(false);
+  const [intelligenceCorrections, setIntelligenceCorrections] = useState<
+    Record<string, JobCorrectionStatus>
+  >({});
+  const [selectedMissingSkill, setSelectedMissingSkill] = useState<string | null>(null);
+  const [postingChangeReview, setPostingChangeReview] =
+    useState<StoredPostingChangeReview | null>(null);
+  const [postingReviewExpanded, setPostingReviewExpanded] = useState(false);
+  const [isCheckingPostingChanges, setIsCheckingPostingChanges] = useState(false);
+  const [postingCheckNotice, setPostingCheckNotice] = useState("");
   const activeJobIdRef = useRef(job.id);
   activeJobIdRef.current = job.id;
   const onJobLoadedRef = useRef(onJobLoaded);
   onJobLoadedRef.current = onJobLoaded;
 
+  const handleApplicationConfirmed = React.useCallback((jobId: string, update: ApplicationConfirmationUpdate) => {
+    if (detailJob.id !== jobId) return;
+    const updated: JobItem = {
+      ...detailJob,
+      status: update.status,
+      appliedAt: update.appliedAt,
+      appliedVariantId: update.variantId,
+      applicationUpdatedAt: update.updatedAt,
+    };
+    setDetailJob(updated);
+    onJobLoadedRef.current?.(updated);
+  }, [detailJob]);
+
   // Keep detailJob synchronized with parent list updates for the currently selected job.
   useEffect(() => {
     setDetailJob((prev) => {
       if (prev.id !== job.id) {
-        return job;
+        return applyPostingWorkingCopyToJob(job);
       }
-      return {
+      return applyPostingWorkingCopyToJob({
         ...prev,
         ...job,
         rawDescription: job.rawDescription ?? prev.rawDescription,
-      };
+      });
     });
   }, [job]);
 
@@ -202,7 +262,7 @@ export function JobDetailPane({
           json.data
         ) {
           const merged: JobItem = { ...job, ...json.data };
-          setDetailJob(merged);
+          setDetailJob(applyPostingWorkingCopyToJob(merged));
           onJobLoadedRef.current?.(merged);
         }
       } catch {
@@ -219,6 +279,33 @@ export function JobDetailPane({
     // Only re-fetch when selecting a different job or when rawDescription is missing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id, needsDetailFetch]);
+
+  useEffect(() => {
+    setSelectedMissingSkill(null);
+    const refresh = () => {
+      setIntelligenceCorrections(readJobIntelligenceCorrections(detailJob.id));
+    };
+    refresh();
+    window.addEventListener(JOB_INTELLIGENCE_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(JOB_INTELLIGENCE_CHANGED_EVENT, refresh);
+  }, [detailJob.id]);
+
+  useEffect(() => {
+    const storedReview = readPostingChangeReview(detailJob.id);
+    if (
+      storedReview &&
+      typeof job.rawDescription === "string" &&
+      storedReview.baselineFingerprint !== fingerprintPostingText(job.rawDescription)
+    ) {
+      clearPostingChangeReview(detailJob.id);
+      setPostingChangeReview(null);
+      setPostingReviewExpanded(false);
+    } else {
+      setPostingChangeReview(storedReview);
+      setPostingReviewExpanded(storedReview?.status === "pending");
+    }
+    setPostingCheckNotice("");
+  }, [detailJob.id, job.rawDescription]);
 
   const location = extractLocationFromNotes(detailJob.notes, detailJob.rawDescription);
   const applyUrl = extractApplyUrlFromNotes(detailJob.notes);
@@ -259,8 +346,14 @@ export function JobDetailPane({
     [parsedRequirements, evidence]
   );
 
-  const requiredSkills = parsedRequirements?.requiredSkills ?? [];
-  const preferredSkills = parsedRequirements?.preferredSkills ?? [];
+  const requiredSkills = useMemo(
+    () => parsedRequirements?.requiredSkills ?? [],
+    [parsedRequirements]
+  );
+  const preferredSkills = useMemo(
+    () => parsedRequirements?.preferredSkills ?? [],
+    [parsedRequirements]
+  );
   const domainTerms = parsedRequirements?.domainTerms ?? [];
   const requiredEvidence = checklist.items.filter((item) => item.category === "required");
   const optionalEvidence = checklist.items.filter((item) => item.category !== "required");
@@ -270,6 +363,65 @@ export function JobDetailPane({
     : 0;
   const totalRequirements =
     requiredSkills.length + preferredSkills.length + domainTerms.length;
+
+  const missingSkillLabels = useMemo(
+    () => checklist.items.filter((item) => item.status === "missing").map((item) => item.label),
+    [checklist.items]
+  );
+
+  const postingFetchStatus: "ok" | "timeout" | "unreachable" | "closed" | undefined =
+    postingChangeReview?.availabilityState === "closed"
+      ? "closed"
+      : postingChangeReview?.availabilityState === "timeout"
+        ? "timeout"
+        : postingChangeReview?.availabilityState === "rate_limited" ||
+            postingChangeReview?.availabilityState === "unavailable"
+          ? "unreachable"
+          : postingChangeReview?.availabilityState === "available"
+            ? "ok"
+            : undefined;
+
+  const intelligence = useMemo(
+    () =>
+      extractJobIntelligence({
+        jobId: detailJob.id,
+        company: detailJob.company,
+        roleTitle: detailJob.roleTitle,
+        rawDescription: detailJob.rawDescription,
+        notes: detailJob.notes,
+        salaryLabel: detailJob.salaryLabel,
+        postedDate: datePosted,
+        capturedAt: detailJob.createdAt,
+        lastCheckedAt: postingChangeReview?.lastSuccessfulCheckAt,
+        fetchStatus: postingFetchStatus,
+        // Application edits and extraction errors say nothing about source availability.
+        requiredSkills,
+        preferredSkills,
+        missingSkills: missingSkillLabels,
+        corrections: intelligenceCorrections,
+      }),
+    [
+      detailJob.id,
+      detailJob.company,
+      detailJob.roleTitle,
+      detailJob.rawDescription,
+      detailJob.notes,
+      detailJob.salaryLabel,
+      detailJob.createdAt,
+      datePosted,
+      postingChangeReview?.lastSuccessfulCheckAt,
+      postingFetchStatus,
+      requiredSkills,
+      preferredSkills,
+      missingSkillLabels,
+      intelligenceCorrections,
+    ]
+  );
+
+  const activeMissingDetail =
+    intelligence.missingSkills.find((item) => item.skill === selectedMissingSkill) ??
+    intelligence.missingSkills[0] ??
+    null;
 
   const extractionState: "analyzing" | "unavailable" | "empty" | "ready" = useMemo(() => {
     const activelyHydrating =
@@ -451,6 +603,195 @@ export function JobDetailPane({
   const hasCoverLetter = (detailJob.coverLetters?.length ?? 0) > 0;
   const coverTestId = hasCoverLetter ? "open-cover-letter-btn" : "generate-cover-letter-btn";
 
+  const handleCheckPostingChanges = async () => {
+    if (isCheckingPostingChanges) return;
+    if (demoMode) {
+      setPostingCheckNotice("Posting change checks need the saved source posting in self-hosted mode.");
+      return;
+    }
+
+    setIsCheckingPostingChanges(true);
+    setPostingCheckNotice("");
+    try {
+      const res = await fetch(`/api/jobs/${detailJob.id}/posting-changes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          previousLastSuccessfulCheckAt: postingChangeReview?.lastSuccessfulCheckAt ?? null,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        data?: PostingChangeCheckApiData;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.success || !json.data) {
+        if (res.status === 429) {
+          const lastSuccessful = postingChangeReview?.lastSuccessfulCheckAt
+            ? formatLastChecked(postingChangeReview.lastSuccessfulCheckAt)
+            : "No successful check yet";
+          const review: StoredPostingChangeReview = {
+            jobId: detailJob.id,
+            status: postingChangeReview?.status ?? "check",
+            baselineFingerprint:
+              postingChangeReview?.baselineFingerprint ??
+              (typeof job.rawDescription === "string" ? fingerprintPostingText(job.rawDescription) : ""),
+            candidateFingerprint: postingChangeReview?.candidateFingerprint ?? null,
+            detectedAt: new Date().toISOString(),
+            availabilityState: "rate_limited",
+            lastSuccessfulCheckAt: postingChangeReview?.lastSuccessfulCheckAt ?? null,
+            changes: postingChangeReview?.changes ?? [],
+            candidate: postingChangeReview?.candidate ?? null,
+          };
+          writePostingChangeReview(review);
+          setPostingChangeReview(review);
+          setPostingCheckNotice(
+            `Posting source rate-limited the check. Saved content was retained. Last successful check: ${lastSuccessful}.`
+          );
+          return;
+        }
+        throw new Error(json?.error || "Posting change check failed.");
+      }
+
+      const data = json.data;
+      const changes = Array.isArray(data.changes) ? data.changes : [];
+      const candidate =
+        data.candidate && typeof data.candidate.rawDescription === "string"
+          ? data.candidate
+          : null;
+      const baselineFingerprint =
+        data.baseline?.contentFingerprint ??
+        (typeof data.baseline?.rawDescription === "string"
+          ? fingerprintPostingText(data.baseline.rawDescription)
+          : typeof job.rawDescription === "string"
+            ? fingerprintPostingText(job.rawDescription)
+            : "");
+      const candidateFingerprint = candidate?.contentFingerprint ?? null;
+      const candidateMatchesWorkingCopy =
+        candidateFingerprint !== null &&
+        typeof detailJob.rawDescription === "string" &&
+        candidateFingerprint === fingerprintPostingText(detailJob.rawDescription);
+      const effectiveChanges = candidateMatchesWorkingCopy ? [] : changes;
+      const hasMeaningfulChange =
+        data.hasMeaningfulChange === true && effectiveChanges.length > 0;
+      const sameDeclinedCandidate =
+        postingChangeReview?.status === "declined" &&
+        postingChangeReview.baselineFingerprint === baselineFingerprint &&
+        postingChangeReview.candidateFingerprint === candidateFingerprint;
+      const preservePendingReview =
+        isTransientPostingAvailability(data.availabilityState) &&
+        Boolean(postingChangeReview?.changes.length);
+      const reviewCandidate = hasMeaningfulChange ? candidate : null;
+      const review: StoredPostingChangeReview = {
+        jobId: detailJob.id,
+        status: preservePendingReview
+          ? postingChangeReview?.status ?? "check"
+          : hasMeaningfulChange
+            ? sameDeclinedCandidate
+              ? "declined"
+              : "pending"
+            : "check",
+        baselineFingerprint,
+        candidateFingerprint: preservePendingReview
+          ? postingChangeReview?.candidateFingerprint ?? candidateFingerprint
+          : reviewCandidate?.contentFingerprint ?? null,
+        detectedAt: data.checkedAt ?? new Date().toISOString(),
+        availabilityState: data.availabilityState,
+        lastSuccessfulCheckAt: data.lastSuccessfulCheckAt ?? null,
+        changes: preservePendingReview ? postingChangeReview?.changes ?? [] : effectiveChanges,
+        candidate: preservePendingReview ? postingChangeReview?.candidate ?? null : reviewCandidate,
+      };
+      writePostingChangeReview(review);
+      setPostingChangeReview(review);
+      setPostingReviewExpanded(
+        preservePendingReview ? postingReviewExpanded : hasMeaningfulChange
+      );
+
+      const lastSuccessful = review.lastSuccessfulCheckAt
+        ? formatLastChecked(review.lastSuccessfulCheckAt)
+        : "No successful check yet";
+      if (isTransientPostingAvailability(review.availabilityState)) {
+        const reason =
+          review.availabilityState === "timeout"
+            ? "Posting check timed out."
+            : review.availabilityState === "rate_limited"
+              ? "Posting source rate-limited the check."
+              : "Posting source is temporarily unavailable.";
+        setPostingCheckNotice(
+          `${reason} Saved content was retained. Last successful check: ${lastSuccessful}.`
+        );
+      } else if (hasMeaningfulChange) {
+        setPostingCheckNotice(
+          "Meaningful posting changes found. Review them before updating your working copy."
+        );
+      } else {
+        setPostingCheckNotice(
+          `No meaningful posting changes found. Last successful check: ${lastSuccessful}.`
+        );
+      }
+    } catch {
+      const lastSuccessful = postingChangeReview?.lastSuccessfulCheckAt
+        ? formatLastChecked(postingChangeReview.lastSuccessfulCheckAt)
+        : "No successful check yet";
+      setPostingCheckNotice(
+        `Couldn't check posting changes. Saved content was retained. Last successful check: ${lastSuccessful}.`
+      );
+    } finally {
+      setIsCheckingPostingChanges(false);
+    }
+  };
+
+  const handleKeepSavedPosting = () => {
+    if (!postingChangeReview) return;
+    const declined: StoredPostingChangeReview = {
+      ...postingChangeReview,
+      status: "declined",
+    };
+    writePostingChangeReview(declined);
+    setPostingChangeReview(declined);
+    setPostingReviewExpanded(false);
+    setPostingCheckNotice(
+      "Saved posting kept. The detected update stays available here if you want it later."
+    );
+  };
+
+  const handleUpdateWorkingCopy = () => {
+    const candidate = postingChangeReview?.candidate;
+    if (!postingChangeReview || !candidate) return;
+
+    writePostingWorkingCopy(
+      detailJob.id,
+      candidate,
+      postingChangeReview.baselineFingerprint
+    );
+    setDetailJob((prev) => ({
+      ...prev,
+      rawDescription: candidate.rawDescription,
+      notes: candidate.notes,
+      extractedRequirements: candidate.extractedRequirements,
+      salaryLabel: candidate.salaryLabel,
+      requirementsStatus: "ready",
+      requirementsSource: "auto",
+      extractFailure: null,
+      isPlaceholder: false,
+      hasFullDescription: true,
+    }));
+    const acceptedCheck: StoredPostingChangeReview = {
+      ...postingChangeReview,
+      status: "check",
+      candidateFingerprint: null,
+      detectedAt: new Date().toISOString(),
+      changes: [],
+      candidate: null,
+    };
+    writePostingChangeReview(acceptedCheck);
+    setPostingChangeReview(acceptedCheck);
+    setPostingReviewExpanded(false);
+    setPostingCheckNotice(
+      "Working copy updated and fit recalculated. Prior variants and submissions were not changed."
+    );
+  };
+
   const content = (
     <div className={isSheet ? "p-4 sm:p-margin-desktop" : "relative z-10 min-h-0 flex-1 overflow-y-auto p-4 sm:p-margin-desktop"}>
       <div className="max-w-4xl mx-auto space-y-6 relative z-10">
@@ -493,7 +834,7 @@ export function JobDetailPane({
                   </span>
                   <span className="flex items-center gap-1">
                     <Clock className="h-4 w-4 shrink-0" aria-hidden />
-                    {datePosted ? `Posted ${datePosted}` : "Recently posted"}
+                    {datePosted ? `Posted ${datePosted}` : "Posting date unknown"}
                   </span>
                 </div>
 
@@ -557,6 +898,21 @@ export function JobDetailPane({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={handleCheckPostingChanges}
+                    disabled={isCheckingPostingChanges}
+                    data-testid="check-posting-changes-btn"
+                    className="min-h-11 sm:min-h-0 px-4 py-2 rounded-[6px] bg-transparent border border-outline text-on-surface font-section-label text-xs hover:border-primary hover:text-primary transition-colors flex items-center gap-2 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    {isCheckingPostingChanges ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                    ) : (
+                      <RotateCcw className="w-4 h-4" aria-hidden />
+                    )}
+                    Check posting changes
+                  </button>
+
                   <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-col sm:items-end">
                     {isUpdatingStatus ? (
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -599,6 +955,99 @@ export function JobDetailPane({
               </div>
             </div>
           </div>
+
+          <ApplicationDatesEditor key={JSON.stringify([job.id, job.deadline, job.followUp])}
+            job={job} busy={isUpdatingStatus} onSave={onSaveDates} />
+
+          {postingCheckNotice && (
+            <p
+              data-testid="posting-check-notice"
+              className="rounded-[6px] border border-hairline bg-inset px-3 py-2 text-sm text-text-secondary"
+            >
+              {postingCheckNotice}
+            </p>
+          )}
+
+          {postingChangeReview && postingChangeReview.changes.length > 0 && (
+            <section
+              data-testid="posting-changes-banner"
+              className="rounded-[10px] border border-status-warning/40 bg-status-warning/10 p-4 shadow-[var(--shadow-1)]"
+              aria-labelledby={`posting-changes-title-${detailJob.id}`}
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <h3
+                    id={`posting-changes-title-${detailJob.id}`}
+                    className="font-section-label text-xs uppercase tracking-widest text-status-warning"
+                  >
+                    Posting changes detected
+                  </h3>
+                  <p className="mt-1 text-sm text-on-surface-variant">
+                    {postingChangeReview.status === "declined"
+                      ? "Keeping the saved posting. The detected update is still available for review."
+                      : "The source posting changed since it was saved. Review the differences before updating your working copy."}
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-text-muted">
+                    Last successful check: {formatLastChecked(postingChangeReview.lastSuccessfulCheckAt)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleKeepSavedPosting}
+                    data-testid="keep-saved-posting-btn"
+                    className="inline-flex min-h-9 items-center rounded-[6px] border border-control bg-panel px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    Keep saved
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPostingReviewExpanded((open) => !open)}
+                    data-testid="review-posting-changes-btn"
+                    aria-expanded={postingReviewExpanded}
+                    className="inline-flex min-h-9 items-center rounded-[6px] border border-control bg-panel px-3 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    Review changes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUpdateWorkingCopy}
+                    disabled={!postingChangeReview.candidate}
+                    data-testid="update-working-copy-btn"
+                    className="inline-flex min-h-9 items-center rounded-[6px] bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    Update working copy
+                  </button>
+                </div>
+              </div>
+
+              {postingReviewExpanded && (
+                <ul className="mt-4 space-y-3 border-t border-status-warning/25 pt-3">
+                  {postingChangeReview.changes.map((change) => (
+                    <li
+                      key={change.field}
+                      data-testid={`posting-change-${change.field}`}
+                      className="rounded-[6px] border border-hairline bg-panel/70 p-3"
+                    >
+                      <p className="font-mono text-xs font-semibold uppercase tracking-wider text-foreground">
+                        {change.label}
+                      </p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs uppercase tracking-wider text-text-muted">Before</p>
+                          <p className="mt-0.5 break-words text-sm text-on-surface-variant">{change.before}</p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs uppercase tracking-wider text-text-muted">After</p>
+                          <p className="mt-0.5 break-words text-sm text-on-surface">{change.after}</p>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           {/* 2 Sub-Columns */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -750,6 +1199,139 @@ export function JobDetailPane({
                   )}
                 </details>
               </div>
+
+              {/* Job Intelligence Module (RF-07) */}
+              <div className="min-w-0 space-y-3" data-testid="job-intelligence-panel">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+                  <h3 className="font-section-label text-xs text-primary uppercase tracking-widest">
+                    JOB INTELLIGENCE
+                  </h3>
+                  <span
+                    data-testid="job-intelligence-freshness"
+                    className={`rounded-full border px-2 py-0.5 font-mono text-xs ${
+                      intelligence.freshness.state === "active"
+                        ? "status-success-surface"
+                        : intelligence.freshness.state === "expired"
+                          ? "border-status-danger/30 bg-status-danger/10 text-status-danger"
+                          : "border-status-warning/40 bg-status-warning/15 text-status-warning"
+                    }`}
+                  >
+                    {intelligence.freshness.label}
+                  </span>
+                </div>
+
+                <div className="space-y-2 text-xs text-on-surface-variant">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span data-testid="job-intelligence-workplace" className="font-semibold text-foreground">
+                      {intelligence.workplaceLabel}
+                    </span>
+                    <span className="font-mono text-xs">
+                      {intelligence.freshness.lastCheckedLabel}
+                    </span>
+                  </div>
+                  {intelligence.workplaceExcerpt && (
+                    <p className="rounded-[6px] border border-hairline bg-inset px-2.5 py-1.5 text-xs text-text-secondary">
+                      {intelligence.workplaceExcerpt}
+                    </p>
+                  )}
+                  {Object.entries({ Constraints: intelligence.constraints, Preferences: intelligence.preferences }).map(
+                    ([title, items]) => items.length > 0 && (
+                      <details key={title} className="text-xs">
+                        <summary className="cursor-pointer py-2 font-semibold">{title} ({items.length})</summary>
+                        <ul className="space-y-2">
+                          {items.map(item => <li key={item.id}>
+                            <strong>{item.label}</strong> · {item.excerpt ?? "No source excerpt found"}
+                          </li>)}
+                        </ul>
+                      </details>
+                    )
+                  )}
+                  {intelligence.unknowns.length > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Unknown: {intelligence.unknowns.join(", ")}
+                    </p>
+                  )}
+                </div>
+
+                {intelligence.missingSkills.length > 0 && (
+                  <div className="space-y-2 border-t border-hairline pt-2.5">
+                    <p className="text-xs font-semibold text-foreground">
+                      Inspect missing skill &amp; practice
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {intelligence.missingSkills.map((item) => {
+                        const isSelected = activeMissingDetail?.skill === item.skill;
+                        return (
+                          <button
+                            key={item.skill}
+                            type="button"
+                            data-testid={`intelligence-missing-skill-${item.skill}`}
+                            aria-pressed={isSelected}
+                            onClick={() => setSelectedMissingSkill(item.skill)}
+                            className={`rounded-[6px] border px-2 py-1 font-mono text-xs transition-colors ${
+                              isSelected
+                                ? "border-primary bg-primary/15 text-primary font-semibold"
+                                : "border-outline-variant bg-inset text-on-surface-variant hover:text-foreground"
+                            }`}
+                          >
+                            {item.skill}
+                            {item.correction ? ` (${item.correction.replace(/_/g, " ")})` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeMissingDetail && (
+                      <div className="space-y-2 rounded-[6px] border border-hairline bg-inset p-3 text-xs">
+                        <p className="font-semibold text-foreground">
+                          Source excerpt for {activeMissingDetail.skill}
+                        </p>
+                        <p data-testid="missing-skill-excerpt" className="text-text-secondary leading-relaxed">
+                          {activeMissingDetail.excerpt ??
+                            "No verbatim sentence excerpt located in the current posting text."}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Link
+                            href={activeMissingDetail.practiceHref}
+                            data-testid="missing-skill-practice-link"
+                            className="inline-flex min-h-8 items-center gap-1 rounded-[6px] border border-primary/35 bg-primary/10 px-2.5 py-1 font-semibold text-primary hover:bg-primary/20"
+                          >
+                            Practice {activeMissingDetail.skill}
+                          </Link>
+                          <button
+                            type="button"
+                            data-testid="missing-skill-correct-btn"
+                            onClick={() =>
+                              saveJobIntelligenceCorrection(
+                                detailJob.id,
+                                activeMissingDetail.skill,
+                                "not_required"
+                              )
+                            }
+                            className="inline-flex min-h-8 items-center rounded-[6px] border border-control bg-panel px-2.5 py-1 text-xs text-foreground hover:bg-elevated"
+                          >
+                            Mark not required (my record)
+                          </button>
+                          {activeMissingDetail.correction && (
+                            <button
+                              type="button"
+                              data-testid="missing-skill-reset-correction-btn"
+                              onClick={() =>
+                                clearJobIntelligenceCorrection(detailJob.id, activeMissingDetail.skill)
+                              }
+                              className="inline-flex min-h-8 items-center rounded-[6px] px-2 py-1 text-xs text-text-secondary hover:underline"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <ApplicationTimeline jobId={detailJob.id} />
 
               {/* Technical Interview & OA Practice Problems Module */}
               <div className="min-w-0">
@@ -1049,6 +1631,7 @@ export function JobDetailPane({
           masterTypst={masterTypst}
           masterFacts={masterFacts}
           onVariantChange={onVariantChange}
+          onApplicationConfirmed={handleApplicationConfirmed}
         />
         <ApplyPrepSheetModal
           isOpen={prepSheetOpen}
@@ -1084,6 +1667,7 @@ export function JobDetailPane({
         masterTypst={masterTypst}
         masterFacts={masterFacts}
         onVariantChange={onVariantChange}
+        onApplicationConfirmed={handleApplicationConfirmed}
       />
       <ApplyPrepSheetModal
         isOpen={prepSheetOpen}

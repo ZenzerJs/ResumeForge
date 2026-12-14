@@ -27,6 +27,7 @@ import {
   isAtsWidgetNoise,
   type CanonicalJdFields,
 } from "@/lib/ingestion/jd-format";
+import { hasReliableClosureMarker } from "@/lib/jobs/posting-changes";
 
 import type { ExtractFailureCode, ExtractDiagnostics } from "@/lib/ingestion/types";
 
@@ -52,6 +53,7 @@ export interface ExtractResultFailure {
   failureCode: ExtractFailureCode;
   message: string;
   diagnostics?: ExtractDiagnostics;
+  closedListing?: boolean;
 }
 
 export type ExtractResult = ExtractResultSuccess | ExtractResultFailure;
@@ -786,6 +788,7 @@ export async function extractFullTextFromUrl(
     }
 
     const body = fetched.body;
+    const closedListing = hasReliableClosureMarker(convertHtmlToCleanMarkdown(body));
 
     // Detect Cloudflare / Bot detection challenge walls
     if (
@@ -856,6 +859,7 @@ export async function extractFullTextFromUrl(
       failureCode: "no_job_schema",
       message:
         "Could not extract usable job description text automatically. Please paste using the Role / Company / Requirements format.",
+      closedListing,
     };
   } catch (err: unknown) {
     if (err instanceof UnsafeUrlError) {
