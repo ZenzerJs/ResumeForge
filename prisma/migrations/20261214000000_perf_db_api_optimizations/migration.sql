@@ -12,17 +12,34 @@ ALTER TABLE "Job" ADD COLUMN IF NOT EXISTS "dedupeKey" TEXT;
 
 ALTER TABLE "DiscoveredJob" ADD COLUMN IF NOT EXISTS "datePostedAt" TIMESTAMP(3);
 
--- Backfill promoted columns on existing Job rows so legacy/imported rows stay accurate
+-- Safe ISO date parser for migration backfill (returns NULL on invalid calendar dates)
+CREATE OR REPLACE FUNCTION pg_temp.try_parse_iso_timestamp(val TEXT)
+RETURNS TIMESTAMP(3) AS $$
+BEGIN
+  IF val IS NULL OR val = '' THEN
+    RETURN NULL;
+  END IF;
+  RETURN val::timestamp(3);
+EXCEPTION WHEN OTHERS THEN
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+
+-- Backfill promoted columns on existing Job rows aligned with computeJobDerivedColumns / isPlaceholderDescription
 UPDATE "Job"
 SET
   "isPlaceholder" = (
-    COALESCE("rawDescription", '') = ''
-    OR length(trim(COALESCE("rawDescription", ''))) < 40
-    OR "rawDescription" ~* 'Job description pending|Pending Tier 2|Tier 1 Bulk Import|Click the apply link'
+    trim(COALESCE("rawDescription", '')) = ''
+    OR COALESCE("rawDescription", '') LIKE '[Pending Import]%'
+    OR COALESCE("rawDescription", '') ~* '(tier 1 bulk import|full job description not yet imported|apply at company site|view full details on company site)'
+    OR (
+      strpos(COALESCE("rawDescription", ''), 'Markdown Content:') > 0
+      AND length(trim(regexp_replace(COALESCE("rawDescription", ''), '^#?[^\n]*\n*Title:[\s\S]*?Markdown Content:\s*', '', 'i'))) < 60
+    )
   ),
   "workplaceType" = CASE
-    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\bremote\b' THEN 'REMOTE'::"WorkplaceType"
-    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\bhybrid\b' THEN 'HYBRID'::"WorkplaceType"
+    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\mremote\M' THEN 'REMOTE'::"WorkplaceType"
+    WHEN COALESCE("notes", '') ~* 'Location:[^|]*\mhybrid\M' THEN 'HYBRID'::"WorkplaceType"
     WHEN COALESCE("notes", '') ~* 'Location:\s*[^|]+' THEN 'ON_SITE'::"WorkplaceType"
     ELSE 'UNSPECIFIED'::"WorkplaceType"
   END,
@@ -31,11 +48,9 @@ SET
     ''
   ),
   "postedAt" = COALESCE(
-    CASE
-      WHEN COALESCE("notes", '') ~* 'Posted:\s*[0-9]{4}-[0-9]{2}-[0-9]{2}'
-        THEN (substring(COALESCE("notes", '') FROM '([0-9]{4}-[0-9]{2}-[0-9]{2})'))::timestamp
-      ELSE NULL
-    END,
+    pg_temp.try_parse_iso_timestamp(
+      substring(COALESCE("notes", '') FROM '(?i)Posted:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})')
+    ),
     "createdAt"
   ),
   "dedupeKey" = COALESCE(
@@ -47,11 +62,9 @@ WHERE "postedAt" IS NULL OR "dedupeKey" IS NULL;
 -- Backfill datePostedAt on existing DiscoveredJob rows
 UPDATE "DiscoveredJob"
 SET "datePostedAt" = COALESCE(
-  CASE
-    WHEN COALESCE("datePosted", '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
-      THEN (substring("datePosted" FROM '^([0-9]{4}-[0-9]{2}-[0-9]{2})'))::timestamp
-    ELSE NULL
-  END,
+  pg_temp.try_parse_iso_timestamp(
+    substring(COALESCE("datePosted", '') FROM '^([0-9]{4}-[0-9]{2}-[0-9]{2})')
+  ),
   "createdAt"
 )
 WHERE "datePostedAt" IS NULL;
