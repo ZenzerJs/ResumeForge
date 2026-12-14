@@ -116,7 +116,16 @@ export function BulkPdfDropzone({ onComplete }: Props) {
 
     setFiles((prev) => [...prev, ...initialStates]);
 
-    const { extractPdfEvidence } = await loadPdfExtractor();
+    let extractPdfEvidence: Awaited<ReturnType<typeof loadPdfExtractor>>["extractPdfEvidence"];
+    try {
+      ({ extractPdfEvidence } = await loadPdfExtractor());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      for (const item of initialStates) {
+        updateFile(item.id, { status: "Error", progress: 0, error: message });
+      }
+      return;
+    }
 
     for (let i = 0; i < currentFiles.length; i++) {
       const file = currentFiles[i];

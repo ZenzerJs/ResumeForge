@@ -615,7 +615,7 @@ export function PreviewPanel({
 
   const handleExportTxt = async () => {
     try {
-      const { cleanTypstToText } = await import("@/lib/export/zip");
+      const { cleanTypstToText } = await import("@/lib/export/resume-text");
       const cleanTxt = cleanTypstToText(source);
 
       const blob = new Blob([cleanTxt], { type: "text/plain;charset=utf-8" });

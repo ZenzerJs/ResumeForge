@@ -7,10 +7,11 @@ import type { SessionPayload } from "@/components/auth/session-user";
 const publicSelect = { id: true, email: true, username: true } as const;
 
 /**
- * Resolve the current authenticated user once per SSR request.
- * Safe during static generation or when the database is unavailable: falls back to guest.
+ * Resolves the current session server-side once per request.
+ * Returns null on unexpected server/DB lookup errors so the client does not
+ * cache a transient error as a real guest session and can retry /api/auth/me.
  */
-export const getServerSessionPayload = cache(async (): Promise<SessionPayload> => {
+export const getServerSessionPayload = cache(async (): Promise<SessionPayload | null> => {
   try {
     const hdrs = await headers();
     const cookieHeader = hdrs.get("cookie");
@@ -34,11 +35,11 @@ export const getServerSessionPayload = cache(async (): Promise<SessionPayload> =
 
     return { data: user, guest: false };
   } catch {
-    return { data: null, guest: true };
+    return null;
   }
 });
 
 export const getServerUserId = cache(async (): Promise<string | null> => {
   const payload = await getServerSessionPayload();
-  return payload.data?.id ?? null;
+  return payload?.data?.id ?? null;
 });

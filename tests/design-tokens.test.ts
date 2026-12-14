@@ -111,7 +111,7 @@ describe("Design tokens & Ember Ink taste invariants", () => {
     expect(atmosphereSrc).toContain("hasCursorInteraction={false}");
     expect(atmosphereSrc).toContain("prefers-reduced-motion: reduce");
     expect(atmosphereSrc).toContain('data-testid="atmosphere-static-fallback"');
-    expect(atmosphereSrc).toContain("blur-[1.5px]");
+    expect(atmosphereSrc).toContain("backdrop-blur-[1.5px]");
     expect(atmosphereSrc).toContain("bg-canvas/[0.06]");
     expect(atmosphereSrc).toContain("radial-gradient(520px 420px at 26% 42%");
 

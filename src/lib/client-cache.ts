@@ -13,7 +13,10 @@ interface CacheEntry<T> {
 const DEFAULT_TTL_MS = 30_000;
 const store = new Map<string, CacheEntry<unknown>>();
 const invalidatedAt = new Map<string, number>();
+const prefixEpochs = new Map<string, number>();
 let lastClearedAt = 0;
+let globalClearEpoch = 0;
+let epochCounter = 0;
 
 function matchesKeyOrPrefix(key: string, keyOrPrefix: string): boolean {
   return (
@@ -28,6 +31,16 @@ function getLatestInvalidation(key: string): number {
   for (const [prefix, ts] of invalidatedAt.entries()) {
     if (matchesKeyOrPrefix(key, prefix) && ts > latest) {
       latest = ts;
+    }
+  }
+  return latest;
+}
+
+function getKeyEpoch(key: string): number {
+  let latest = globalClearEpoch;
+  for (const [prefix, ep] of prefixEpochs.entries()) {
+    if (matchesKeyOrPrefix(key, prefix) && ep > latest) {
+      latest = ep;
     }
   }
   return latest;
@@ -65,6 +78,7 @@ export function seedClientCache<T>(
 export function invalidateClientCache(keyOrPrefix: string): void {
   if (typeof window === "undefined") return;
   invalidatedAt.set(keyOrPrefix, Date.now());
+  prefixEpochs.set(keyOrPrefix, ++epochCounter);
   for (const key of store.keys()) {
     if (matchesKeyOrPrefix(key, keyOrPrefix)) {
       store.delete(key);
@@ -74,6 +88,7 @@ export function invalidateClientCache(keyOrPrefix: string): void {
 
 export function clearClientCache(): void {
   lastClearedAt = Date.now();
+  globalClearEpoch = ++epochCounter;
   store.clear();
 }
 
@@ -98,15 +113,19 @@ export async function cachedFetchJson<T>(
     }
   }
 
+  const startEpoch = getKeyEpoch(key);
+
   const request = fetcher()
     .then((value) => {
-      store.set(key, { value, fetchedAt: Date.now() });
+      if (getKeyEpoch(key) === startEpoch) {
+        store.set(key, { value, fetchedAt: Date.now() });
+      }
       return value;
     })
     .catch((err) => {
       const current = store.get(key);
       if (current?.inflight === request) {
-        if (current.value !== undefined) {
+        if (current.value !== undefined && getKeyEpoch(key) === startEpoch) {
           store.set(key, { value: current.value, fetchedAt: current.fetchedAt });
         } else {
           store.delete(key);

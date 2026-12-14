@@ -1314,6 +1314,37 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     handleSelectJob(jobId);
   };
 
+  const rowHandlersRef = useRef({
+    onSelect: handleSelectJob,
+    onStatusChange: handleStatusChange,
+    onFetchFullText: handleFetchFullText,
+    onDelete: handleDeleteJob,
+    onToggleNotes: handleToggleNotes,
+  });
+  rowHandlersRef.current = {
+    onSelect: handleSelectJob,
+    onStatusChange: handleStatusChange,
+    onFetchFullText: handleFetchFullText,
+    onDelete: handleDeleteJob,
+    onToggleNotes: handleToggleNotes,
+  };
+
+  const stableSelectJob = useCallback((jobId: string) => {
+    rowHandlersRef.current.onSelect(jobId);
+  }, []);
+  const stableStatusChange = useCallback((jobId: string, newStatus: JobStatus) => {
+    return rowHandlersRef.current.onStatusChange(jobId, newStatus);
+  }, []);
+  const stableFetchFullText = useCallback((jobId: string) => {
+    return rowHandlersRef.current.onFetchFullText(jobId);
+  }, []);
+  const stableDeleteJob = useCallback((jobId: string) => {
+    rowHandlersRef.current.onDelete(jobId);
+  }, []);
+  const stableToggleNotes = useCallback((jobId: string) => {
+    rowHandlersRef.current.onToggleNotes(jobId);
+  }, []);
+
   const handleJobLoaded = useCallback((loaded: JobItem) => {
     setJobs((prev) => prev.map((j) => (j.id === loaded.id ? { ...j, ...loaded } : j)));
   }, []);
@@ -2003,11 +2034,11 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                   isUpdatingStatus={Boolean(isUpdatingStatus[job.id])}
                   isFetchingFullText={Boolean(isFetchingTier2[job.id])}
                   disambiguator={disambiguatorById.get(job.id)}
-                  onSelect={handleSelectJob}
-                  onStatusChange={handleStatusChange}
-                  onFetchFullText={handleFetchFullText}
-                  onDelete={handleDeleteJob}
-                  onToggleNotes={handleToggleNotes}
+                  onSelect={stableSelectJob}
+                  onStatusChange={stableStatusChange}
+                  onFetchFullText={stableFetchFullText}
+                  onDelete={stableDeleteJob}
+                  onToggleNotes={stableToggleNotes}
                   rowRef={job.id === activeJobId ? activeCardRef : undefined}
                 />
               ))}

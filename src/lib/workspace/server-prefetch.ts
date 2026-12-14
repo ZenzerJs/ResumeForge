@@ -40,9 +40,10 @@ export async function prefetchResumesAndEvidence(): Promise<SeedCacheEntry[]> {
     const master = resumes.find((r) => r.isMaster);
     let validationContext: TailoringValidationContext | null = null;
     if (master?.factSnapshot) {
+      const activeEvidence = ownedEvidence.filter((item) => item.status !== "archived");
       validationContext = buildTailoringValidationContext(
         master.factSnapshot as unknown as ResumeFacts,
-        ownedEvidence,
+        activeEvidence,
         { ownerId: userId, authoritativeEvidence: true }
       );
     }

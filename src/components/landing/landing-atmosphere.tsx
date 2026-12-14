@@ -64,14 +64,13 @@ export function LandingAtmosphere({ shouldReduceMotion = false }: LandingAtmosph
               waveTension={0.5}
               waveTwist={0.14}
               hasCursorInteraction={false}
-              className="blur-[1.5px]"
             />
           </div>
         )}
 
         {/* Clear-window glass plane between dynamic ASCII wave topography and foreground UI */}
         <div
-          className="absolute inset-0 bg-canvas/[0.06]"
+          className="absolute inset-0 backdrop-blur-[1.5px] bg-canvas/[0.06]"
           data-testid="landing-glass-diffusion"
           style={{
             backgroundImage:
