@@ -92,11 +92,18 @@ export async function syncSingleConnector(
             select: {
               id: true,
               fingerprint: true,
+              title: true,
               postedAt: true,
               createdAt: true,
               description: true,
+              descriptionHtml: true,
               location: true,
               workplaceType: true,
+              isCanadianEligible: true,
+              applyUrl: true,
+              salaryMin: true,
+              salaryMax: true,
+              salaryCurrency: true,
               parsedRequirements: true,
             },
           })
@@ -125,6 +132,35 @@ export async function syncSingleConnector(
         : null;
 
       if (existing) {
+        const nextPostedAt =
+          item.postedAt &&
+          item.postedAt <= now &&
+          (!existing.postedAt || item.postedAt.getTime() > new Date(existing.postedAt).getTime())
+            ? item.postedAt
+            : existing.postedAt ?? null;
+        const nextSalaryCurrency = item.compensation?.currency || "CAD";
+        const postedAtChanged =
+          (nextPostedAt ? new Date(nextPostedAt).getTime() : null) !==
+          (existing.postedAt ? new Date(existing.postedAt).getTime() : null);
+
+        const hasChanged =
+          needsEnrichment ||
+          existing.title !== item.title ||
+          existing.location !== item.location ||
+          existing.workplaceType !== nextWorkplaceType ||
+          existing.isCanadianEligible !== item.isCanadianEligible ||
+          existing.description !== item.descriptionPlain ||
+          existing.descriptionHtml !== item.descriptionHtml ||
+          existing.applyUrl !== item.applyUrl ||
+          postedAtChanged ||
+          (existing.salaryMin ?? undefined) !== item.compensation?.min ||
+          (existing.salaryMax ?? undefined) !== item.compensation?.max ||
+          (existing.salaryCurrency ?? "CAD") !== nextSalaryCurrency;
+
+        if (!hasChanged) {
+          continue;
+        }
+
         toUpdate.push(
           prisma.ingestedJob.update({
             where: { fingerprint },
@@ -136,15 +172,10 @@ export async function syncSingleConnector(
               description: item.descriptionPlain,
               descriptionHtml: item.descriptionHtml,
               applyUrl: item.applyUrl,
-              postedAt:
-                item.postedAt &&
-                item.postedAt <= now &&
-                (!existing.postedAt || item.postedAt.getTime() > new Date(existing.postedAt).getTime())
-                  ? item.postedAt
-                  : existing.postedAt ?? null,
+              postedAt: nextPostedAt,
               salaryMin: item.compensation?.min,
               salaryMax: item.compensation?.max,
-              salaryCurrency: item.compensation?.currency || "CAD",
+              salaryCurrency: nextSalaryCurrency,
               rawMetadata: (item.metadata || {}) as Prisma.InputJsonValue,
               ...(enrichment
                 ? {

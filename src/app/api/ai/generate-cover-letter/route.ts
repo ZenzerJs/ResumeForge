@@ -9,6 +9,7 @@ import { getEvidenceItems } from "@/lib/db/evidence";
 import { getMasterResume } from "@/lib/db/resumes";
 import { sanitizeError } from "@/lib/ai/redact";
 import { requireUserId } from "@/lib/security/auth-request";
+import { hashAiCacheKey, shareAiResponse } from "@/lib/ai/share-ai-response";
 
 export async function POST(request: Request) {
   try {
@@ -66,12 +67,26 @@ export async function POST(request: Request) {
     const { activeEvidenceItems, activeEvidenceIds, resolvedCandidateName } =
       buildCoverLetterEvidenceContext(evidenceItems, master?.typstSource, input.candidateName);
 
-    // Invoke BYOK AI Gateway
-    const gatewayResult = await generateCoverLetter(
-      resolvedConfig,
-      { ...input, candidateName: resolvedCandidateName },
-      activeEvidenceItems,
-      master?.typstSource
+    // Invoke BYOK AI Gateway (deduplicate concurrent identical in-flight requests)
+    const { providerConfig: _ignoredConfig, ...coverLetterInputForKey } = input;
+    const coverLetterKey = hashAiCacheKey([
+      "generate-cover-letter",
+      userId,
+      resolvedConfig.provider,
+      resolvedConfig.model ?? "",
+      resolvedConfig.baseUrl ?? "",
+      coverLetterInputForKey,
+      resolvedCandidateName,
+      Array.from(activeEvidenceIds).sort(),
+      master?.typstSource ?? "",
+    ]);
+    const gatewayResult = await shareAiResponse(coverLetterKey, () =>
+      generateCoverLetter(
+        resolvedConfig,
+        { ...input, candidateName: resolvedCandidateName },
+        activeEvidenceItems,
+        master?.typstSource
+      )
     );
 
     if (!gatewayResult.success || !gatewayResult.rawJson) {

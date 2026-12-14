@@ -6,10 +6,11 @@ import {
   TextCompletionResult,
 } from "../types";
 import { sanitizeError } from "../redact";
-import type { ChatCompletionResult, ChatMessageInput } from "./custom";
+import type { ChatCompletionResult, ChatMessageInput, ChatTextDeltaCallback } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
 import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
 import { DEFAULT_MODELS } from "@/lib/byok-vault";
+import { consumeSseStream, isEventStreamResponse } from "./sse";
 
 function providerFetch(
   url: string,
@@ -123,7 +124,13 @@ export async function completeText(
     temperature: options?.temperature ?? 0.3,
   };
   if (systemMsg) {
-    body.system = systemMsg.content;
+    body.system = [
+      {
+        type: "text",
+        text: systemMsg.content,
+        cache_control: { type: "ephemeral" },
+      },
+    ];
   }
 
   try {
@@ -196,6 +203,7 @@ export async function chatAnthropic(
   config: ProviderConfig,
   messages: ChatMessageInput[],
   tools: any[],
+  onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
     configApiKey: config.apiKey,
@@ -272,8 +280,17 @@ export async function chatAnthropic(
     messages: chatMessages,
     max_tokens: 4096,
     temperature: 0.4,
+    ...(onTextDelta ? { stream: true } : {}),
   };
-  if (systemMsg) body.system = systemMsg.content;
+  if (systemMsg) {
+    body.system = [
+      {
+        type: "text",
+        text: systemMsg.content,
+        cache_control: { type: "ephemeral" },
+      },
+    ];
+  }
   if (anthropicTools.length > 0) body.tools = anthropicTools;
 
   const res = await providerFetch(`${baseUrl}/v1/messages`, {
@@ -298,11 +315,70 @@ export async function chatAnthropic(
     throw new Error(sanitizeError(`Anthropic chat failed (${res.status}): ${errBody}`));
   }
 
+  if (onTextDelta && res.body && isEventStreamResponse(res)) {
+    let content = "";
+    const toolBlocksByIndex = new Map<
+      number,
+      { id: string; name: string; inputJson: string; initialInput?: Record<string, unknown> }
+    >();
+
+    await consumeSseStream(res.body, ({ data }) => {
+      const trimmed = data.trim();
+      if (!trimmed) return;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+
+      if (parsed.type === "content_block_start" && parsed.content_block?.type === "tool_use") {
+        const idx = typeof parsed.index === "number" ? parsed.index : toolBlocksByIndex.size;
+        toolBlocksByIndex.set(idx, {
+          id: parsed.content_block.id || crypto.randomUUID(),
+          name: parsed.content_block.name || "unknown",
+          inputJson: "",
+          initialInput:
+            parsed.content_block.input && typeof parsed.content_block.input === "object"
+              ? parsed.content_block.input
+              : undefined,
+        });
+      } else if (parsed.type === "content_block_delta") {
+        if (parsed.delta?.type === "text_delta" && typeof parsed.delta.text === "string" && parsed.delta.text.length > 0) {
+          content += parsed.delta.text;
+          onTextDelta(parsed.delta.text);
+        } else if (parsed.delta?.type === "input_json_delta" && typeof parsed.delta.partial_json === "string") {
+          const idx = typeof parsed.index === "number" ? parsed.index : 0;
+          const entry = toolBlocksByIndex.get(idx);
+          if (entry) {
+            entry.inputJson += parsed.delta.partial_json;
+          }
+        }
+      }
+    });
+
+    const toolCalls = Array.from(toolBlocksByIndex.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([, block]) => ({
+        id: block.id,
+        name: block.name,
+        arguments: block.inputJson.trim()
+          ? block.inputJson
+          : JSON.stringify(block.initialInput || {}),
+      }));
+
+    return { content, toolCalls };
+  }
+
   const data = await res.json();
   const content = data.content
     ?.filter((b: any) => b.type === "text")
     .map((b: any) => b.text)
     .join("") || "";
+
+  if (onTextDelta && content) {
+    onTextDelta(content);
+  }
 
   const toolUseBlocks = data.content?.filter((b: any) => b.type === "tool_use") || [];
 

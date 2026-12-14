@@ -8,9 +8,11 @@ import {
 import { sanitizeError } from "../redact";
 import {
   completeOpenAICompatibleText,
+  parseOpenAICompatibleChatResponse,
   toOpenAIChatMessages,
   type ChatCompletionResult,
   type ChatMessageInput,
+  type ChatTextDeltaCallback,
 } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
 import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
@@ -134,6 +136,7 @@ export async function chatOpenAI(
   config: ProviderConfig,
   messages: ChatMessageInput[],
   tools: any[],
+  onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
     configApiKey: config.apiKey,
@@ -149,7 +152,12 @@ export async function chatOpenAI(
     throw new Error("OpenAI API key is missing.");
   }
 
-  const body: any = { model, messages: toOpenAIChatMessages(messages), temperature: 0.4 };
+  const body: any = {
+    model,
+    messages: toOpenAIChatMessages(messages),
+    temperature: 0.4,
+    ...(onTextDelta ? { stream: true } : {}),
+  };
   if (tools.length > 0) {
     body.tools = tools;
     body.tool_choice = "auto";
@@ -176,18 +184,6 @@ export async function chatOpenAI(
     throw new Error(sanitizeError(`OpenAI chat failed (${res.status}): ${errBody}`));
   }
 
-  const data = await res.json();
-  const choice = data.choices?.[0]?.message;
-  const content = choice?.content || "";
-  const rawToolCalls = choice?.tool_calls || [];
-
-  return {
-    content,
-    toolCalls: rawToolCalls.map((tc: any) => ({
-      id: tc.id || crypto.randomUUID(),
-      name: tc.function?.name || tc.name || "unknown",
-      arguments: typeof tc.function?.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {}),
-    })),
-  };
+  return parseOpenAICompatibleChatResponse(res, onTextDelta);
 }
 

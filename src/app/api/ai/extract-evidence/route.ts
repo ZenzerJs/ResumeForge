@@ -7,6 +7,7 @@ import { extractEvidenceFromMaster, resolveServerProviderConfig } from "@/lib/ai
 import { persistDraftEvidenceFromExtract } from "@/lib/ai/evidence-persist";
 import { sanitizeError } from "@/lib/ai/redact";
 import { requireUserId } from "@/lib/security/auth-request";
+import { hashAiCacheKey, shareAiResponse } from "@/lib/ai/share-ai-response";
 
 export async function POST(request: Request) {
   try {
@@ -55,7 +56,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const gatewayResult = await extractEvidenceFromMaster(resolvedConfig, typstSource);
+    const extractKey = hashAiCacheKey([
+      "extract-evidence",
+      userId,
+      resolvedConfig.provider,
+      resolvedConfig.model ?? "",
+      resolvedConfig.baseUrl ?? "",
+      typstSource,
+    ]);
+    const gatewayResult = await shareAiResponse(extractKey, () =>
+      extractEvidenceFromMaster(resolvedConfig, typstSource)
+    );
 
     if (!gatewayResult.success || !gatewayResult.rawJson) {
       return NextResponse.json(

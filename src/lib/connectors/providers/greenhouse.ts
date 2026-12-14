@@ -1,8 +1,10 @@
 import { safeFetch } from "../http";
-import { filterInternshipListings } from "../internship-filter";
+import { filterInternshipListings, isInternshipOrCoopTitle } from "../internship-filter";
 import { sanitizeJobPayload } from "../sanitize";
 import { ConnectorClient, RawJobListing } from "../types";
 import { sanitizeError } from "@/lib/ai/redact";
+
+const BOARD_FETCH_CONCURRENCY = 5;
 
 export const GREENHOUSE_CURATED_BOARDS = [
   { slug: "relationalai", name: "RelationalAI" },
@@ -56,48 +58,70 @@ export class GreenhouseConnector implements ConnectorClient {
       ? GREENHOUSE_CURATED_BOARDS.filter((b) => params.boards!.includes(b.slug))
       : GREENHOUSE_CURATED_BOARDS;
 
-    const results: RawJobListing[] = [];
+    const includeAllRoles = params?.includeAllRoles === true;
+    const perBoardResults: RawJobListing[][] = new Array(targetBoards.length);
+    let nextBoardIdx = 0;
 
-    for (const board of targetBoards) {
-      try {
-        const url = `https://boards-api.greenhouse.io/v1/boards/${board.slug}/jobs?content=true`;
-        const res = await safeFetch(url);
-        if (!res.ok) continue;
+    const worker = async () => {
+      while (nextBoardIdx < targetBoards.length) {
+        const idx = nextBoardIdx++;
+        const board = targetBoards[idx];
+        const boardListings: RawJobListing[] = [];
+        try {
+          const url = `https://boards-api.greenhouse.io/v1/boards/${board.slug}/jobs?content=true`;
+          const res = await safeFetch(url);
+          if (!res.ok) {
+            perBoardResults[idx] = boardListings;
+            continue;
+          }
 
-        const data = await res.json();
-        if (!data || !Array.isArray(data.jobs)) continue;
+          const data = await res.json();
+          if (!data || !Array.isArray(data.jobs)) {
+            perBoardResults[idx] = boardListings;
+            continue;
+          }
 
-        for (const item of data.jobs) {
-          const location = item.location?.name || "Canada / Remote";
-          const { html, text } = sanitizeJobPayload(item.content || "");
-          const isRemote =
-            location.toLowerCase().includes("remote") ||
-            (item.title && item.title.toLowerCase().includes("remote"));
+          for (const item of data.jobs) {
+            const title = item.title || "Software Engineer";
+            if (!includeAllRoles && !isInternshipOrCoopTitle(title)) {
+              continue;
+            }
+            const location = item.location?.name || "Canada / Remote";
+            const { html, text } = sanitizeJobPayload(item.content || "");
+            const isRemote =
+              location.toLowerCase().includes("remote") ||
+              title.toLowerCase().includes("remote");
 
-          results.push({
-            externalId: `gh_${board.slug}_${item.id}`,
-            source: "greenhouse",
-            companyName: board.name,
-            title: item.title || "Software Engineer",
-            location,
-            isCanadianEligible: isCanadianOrRemote(location),
-            workplaceType: isRemote ? "remote" : "unspecified",
-            descriptionHtml: html || `<p>${item.title}</p>`,
-            descriptionPlain: text || item.title || "No description provided.",
-            applyUrl: item.absolute_url,
-            postedAt: item.updated_at ? new Date(item.updated_at) : null,
-            metadata: {
-              boardSlug: board.slug,
-              greenhouseJobId: item.id,
-              internalJobId: item.internal_job_id,
-            },
-          });
+            boardListings.push({
+              externalId: `gh_${board.slug}_${item.id}`,
+              source: "greenhouse",
+              companyName: board.name,
+              title,
+              location,
+              isCanadianEligible: isCanadianOrRemote(location),
+              workplaceType: isRemote ? "remote" : "unspecified",
+              descriptionHtml: html || `<p>${title}</p>`,
+              descriptionPlain: text || title || "No description provided.",
+              applyUrl: item.absolute_url,
+              postedAt: item.updated_at ? new Date(item.updated_at) : null,
+              metadata: {
+                boardSlug: board.slug,
+                greenhouseJobId: item.id,
+                internalJobId: item.internal_job_id,
+              },
+            });
+          }
+        } catch (err) {
+          // Continue to other boards if one fails
+          console.error(`[Greenhouse] Failed board ${board.slug}:`, sanitizeError(err));
         }
-      } catch (err) {
-        // Continue to other boards if one fails
-        console.error(`[Greenhouse] Failed board ${board.slug}:`, sanitizeError(err));
+        perBoardResults[idx] = boardListings;
       }
-    }
+    };
+
+    const concurrency = Math.min(BOARD_FETCH_CONCURRENCY, targetBoards.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    const results = perBoardResults.flat();
 
     return filterInternshipListings(results, { includeAllRoles: params?.includeAllRoles });
   }

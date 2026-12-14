@@ -531,12 +531,13 @@ export async function extractEvidenceFromMaster(
 
 /**
  * Multi-turn chat completion dispatcher.
- * Collects a full provider response (MVP). The chat API route emits SSE chunks.
+ * When `onTextDelta` is supplied, streams provider-native SSE tokens live as they arrive.
  */
 export async function sendChatCompletion(
   rawConfig: ProviderConfig,
   messages: ChatMessageInput[],
-  tools: unknown = []
+  tools: unknown = [],
+  onTextDelta?: (delta: string) => void
 ): Promise<ChatCompletionResult> {
   const parseResult = ProviderConfigSchema.safeParse(rawConfig);
   if (!parseResult.success) {
@@ -555,15 +556,15 @@ export async function sendChatCompletion(
   try {
     switch (resolvedConfig.provider) {
       case "openai":
-        return await chatOpenAI(resolvedConfig, effectiveMessages, effectiveTools);
+        return await chatOpenAI(resolvedConfig, effectiveMessages, effectiveTools, onTextDelta);
       case "anthropic":
-        return await chatAnthropic(resolvedConfig, effectiveMessages, effectiveTools);
+        return await chatAnthropic(resolvedConfig, effectiveMessages, effectiveTools, onTextDelta);
       case "gemini":
-        return await chatGemini(resolvedConfig, effectiveMessages, effectiveTools);
+        return await chatGemini(resolvedConfig, effectiveMessages, effectiveTools, onTextDelta);
       case "groq":
       case "ollama":
       case "custom":
-        return await chatCustom(resolvedConfig, effectiveMessages, effectiveTools);
+        return await chatCustom(resolvedConfig, effectiveMessages, effectiveTools, onTextDelta);
       default:
         throw new Error(`Unsupported AI provider for chat: ${resolvedConfig.provider}`);
     }

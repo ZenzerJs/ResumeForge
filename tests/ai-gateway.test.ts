@@ -546,7 +546,12 @@ describe("SIMP-02b shared completeText across providers", () => {
     expect(anthropicRes.success).toBe(true);
     const anthropicBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
     expect(anthropicBody.model).toBe("claude-sonnet-4-20250514");
-    expect(typeof anthropicBody.system).toBe("string");
+    expect(Array.isArray(anthropicBody.system)).toBe(true);
+    expect(anthropicBody.system[0]).toMatchObject({
+      type: "text",
+      cache_control: { type: "ephemeral" },
+    });
+    expect(typeof anthropicBody.system[0].text).toBe("string");
 
     const geminiRes = await generatePatchProposals({ ...baseInput, providerConfig: { provider: "gemini", apiKey: "AIzaSyTestKey123456" } });
     expect(geminiRes.success).toBe(true);

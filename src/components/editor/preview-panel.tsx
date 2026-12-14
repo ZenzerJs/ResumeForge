@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
@@ -532,16 +532,18 @@ export function PreviewPanel({
   const effectiveRequirements = extractedRequirements || EMPTY_EXTRACTED_REQUIREMENTS;
   const measuredPages = measurement?.source === source ? measurement.pages : undefined;
 
-  // Synchronous client-side Ember Ink ATS Grade computation for the docked Editor grade rail
+  // Deferred client-side Ember Ink ATS Grade computation for the docked Editor grade rail
+  const deferredSource = useDeferredValue(source);
   const liveAtsGrade = useMemo<AtsEvaluationResult | null>(() => {
-    if (!showDockedGrade || !hasHydratedSource) return null;
+    if (!showDockedGrade || !hasMounted || deferredSource.trim().length === 0) return null;
+    const deferredMeasuredPages = measurement?.source === deferredSource ? measurement.pages : undefined;
     return evaluateAtsScore(
-      source,
+      deferredSource,
       effectiveRequirements,
       roleProfile,
-      { measuredPages }
+      { measuredPages: deferredMeasuredPages }
     );
-  }, [effectiveRequirements, hasHydratedSource, measuredPages, roleProfile, showDockedGrade, source]);
+  }, [deferredSource, effectiveRequirements, hasMounted, measurement, roleProfile, showDockedGrade]);
 
   const dockedDisplayState = useMemo(
     () => (liveAtsGrade ? getAtsDisplayState(liveAtsGrade, effectiveRequirements, roleTitle) : null),

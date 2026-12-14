@@ -202,16 +202,30 @@ function findMatchingDelimiter(source: string, openIndex: number, openChar: stri
   return -1;
 }
 
+const DIRECTIVE_STICKY = /#(let|set|show|import)\b/y;
+const CALL_KEY_STICKY = /([a-zA-Z_][\w-]*)\s*:/y;
+const ENTRY_CALL_STICKY = /#(entry|resume-entry|project-entry|skill-line|skills-line|skill-row|skill-item|skill-entry|resume-skill)\s*\(/y;
+const LINK_CALL_STICKY = /#link\(\s*"((?:\\.|[^"\\])*)"\s*\)/y;
+const TYPST_IDENT_CALL_STICKY = /#([a-zA-Z_][\w.-]*)/y;
+const TRAILING_NEWLINE_STICKY = /[ \t]*\r?\n/y;
+
 function stripTypstDirectives(source: string): string {
-  let result = "";
+  const chunks: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   while (i < source.length) {
-    const atLineStart = i === 0 || /\s/.test(source[i - 1]);
-    const match = atLineStart ? source.slice(i).match(/^#(let|set|show|import)\b/) : null;
+    let match: RegExpExecArray | null = null;
+    if (source[i] === "#" && (i === 0 || /\s/.test(source[i - 1]))) {
+      DIRECTIVE_STICKY.lastIndex = i;
+      match = DIRECTIVE_STICKY.exec(source);
+    }
     if (!match) {
-      result += source[i];
       i++;
       continue;
+    }
+
+    if (i > chunkStart) {
+      chunks.push(source.slice(chunkStart, i));
     }
 
     let j = i + match[0].length;
@@ -249,8 +263,12 @@ function stripTypstDirectives(source: string): string {
       j++;
     }
     i = j;
+    chunkStart = j;
   }
-  return result;
+  if (chunkStart < source.length) {
+    chunks.push(source.slice(chunkStart));
+  }
+  return chunks.join("");
 }
 
 function readTypstArgValue(body: string, startIndex: number): { value: string; nextIndex: number } {
@@ -324,7 +342,8 @@ function extractTypstCallArgs(body: string): { named: Record<string, string>; po
     while (i < body.length && /[\s,]/.test(body[i])) i++;
     if (i >= body.length) break;
 
-    const keyMatch = body.slice(i).match(/^([a-zA-Z_][\w-]*)\s*:/);
+    CALL_KEY_STICKY.lastIndex = i;
+    const keyMatch = CALL_KEY_STICKY.exec(body);
     if (!keyMatch) {
       const parsed = readTypstArgValue(body, i);
       if (parsed.value) {
@@ -349,19 +368,17 @@ function formatTypstEntries(source: string): string {
   let current = source;
   for (let pass = 0; pass < 10; pass++) {
     let changed = false;
-    let result = "";
+    const chunks: string[] = [];
+    let chunkStart = 0;
     let i = 0;
     while (i < current.length) {
-      if (i > 0 && current[i - 1] === "\\") {
-        result += current[i];
+      if (current[i] !== "#" || (i > 0 && current[i - 1] === "\\")) {
         i++;
         continue;
       }
-      const callMatch = current
-        .slice(i)
-        .match(/^#(entry|resume-entry|project-entry|skill-line|skills-line|skill-row|skill-item|skill-entry|resume-skill)\s*\(/);
+      ENTRY_CALL_STICKY.lastIndex = i;
+      const callMatch = ENTRY_CALL_STICKY.exec(current);
       if (!callMatch) {
-        result += current[i];
         i++;
         continue;
       }
@@ -370,9 +387,12 @@ function formatTypstEntries(source: string): string {
       const openParen = i + callMatch[0].length - 1;
       const closeParen = findMatchingDelimiter(current, openParen, "(", ")");
       if (closeParen < 0) {
-        result += current[i];
         i++;
         continue;
+      }
+
+      if (i > chunkStart) {
+        chunks.push(current.slice(chunkStart, i));
       }
 
       const body = current.slice(openParen + 1, closeParen);
@@ -391,7 +411,7 @@ function formatTypstEntries(source: string): string {
         const right = [location, date].filter(Boolean).join(" | ");
         const header = [left, right].filter(Boolean).join(" | ");
         formatted = [header, details].filter(Boolean).join("\n");
-        result += formatted ? `${formatted}\n` : "";
+        if (formatted) chunks.push(`${formatted}\n`);
       } else if (fnName === "project-entry") {
         const title = named.title || "";
         const links = named.links || "";
@@ -401,7 +421,7 @@ function formatTypstEntries(source: string): string {
         const titlePart = [title, links].filter(Boolean).join(" | ");
         const header = [titlePart, stack, date].filter(Boolean).join(" | ");
         formatted = [header, details].filter(Boolean).join("\n");
-        result += formatted ? `${formatted}\n` : "";
+        if (formatted) chunks.push(`${formatted}\n`);
       } else {
         let trailingBody = "";
         let cursor = closeParen + 1;
@@ -427,34 +447,42 @@ function formatTypstEntries(source: string): string {
           "";
         formatted = category && items ? `${category}: ${items}` : [category, items].filter(Boolean).join(" ");
         if (formatted) {
-          const followedByNewline = /^[ \t]*\r?\n/.test(current.slice(endIndex));
-          result += followedByNewline ? formatted : `${formatted}\n`;
+          TRAILING_NEWLINE_STICKY.lastIndex = endIndex;
+          const followedByNewline = TRAILING_NEWLINE_STICKY.test(current);
+          chunks.push(followedByNewline ? formatted : `${formatted}\n`);
         }
       }
 
       changed = true;
       i = endIndex;
+      chunkStart = endIndex;
     }
-    current = result;
     if (!changed) break;
+    if (chunkStart < current.length) {
+      chunks.push(current.slice(chunkStart));
+    }
+    current = chunks.join("");
   }
   return current;
 }
 
 function formatTypstLinks(source: string): string {
-  let out = "";
+  const chunks: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   while (i < source.length) {
-    if (i > 0 && source[i - 1] === "\\") {
-      out += source[i];
+    if (source[i] !== "#" || (i > 0 && source[i - 1] === "\\")) {
       i++;
       continue;
     }
-    const match = source.slice(i).match(/^#link\(\s*"((?:\\.|[^"\\])*)"\s*\)/);
+    LINK_CALL_STICKY.lastIndex = i;
+    const match = LINK_CALL_STICKY.exec(source);
     if (!match) {
-      out += source[i];
       i++;
       continue;
+    }
+    if (i > chunkStart) {
+      chunks.push(source.slice(chunkStart, i));
     }
     const url = match[1].replace(/\\"/g, '"');
     let cursor = i + match[0].length;
@@ -469,32 +497,38 @@ function formatTypstLinks(source: string): string {
           .replace(/\\(.)/g, "$1")
           .replace(/\*+/g, "")
           .replace(/(?<![a-zA-Z0-9/])_+|_+(?![a-zA-Z0-9])/g, "");
-        out += formatPlaintextLink(url, label);
+        chunks.push(formatPlaintextLink(url, label));
         i = closeBracket + 1;
+        chunkStart = i;
         continue;
       }
     }
-    out += formatPlaintextLink(url);
+    chunks.push(formatPlaintextLink(url));
     i += match[0].length;
+    chunkStart = i;
   }
-  return out;
+  if (chunkStart === 0) return source;
+  if (chunkStart < source.length) {
+    chunks.push(source.slice(chunkStart));
+  }
+  return chunks.join("");
 }
 
 function unwrapTypstCallsWithBody(source: string): string {
   let current = source;
   for (let pass = 0; pass < 10; pass++) {
     let changed = false;
-    let out = "";
+    const chunks: string[] = [];
+    let chunkStart = 0;
     let i = 0;
     while (i < current.length) {
-      if (i > 0 && current[i - 1] === "\\") {
-        out += current[i];
+      if (current[i] !== "#" || (i > 0 && current[i - 1] === "\\")) {
         i++;
         continue;
       }
-      const match = current.slice(i).match(/^#([a-zA-Z_][\w.-]*)/);
+      TYPST_IDENT_CALL_STICKY.lastIndex = i;
+      const match = TYPST_IDENT_CALL_STICKY.exec(current);
       if (!match || match[1] === "link") {
-        out += current[i];
         i++;
         continue;
       }
@@ -505,7 +539,6 @@ function unwrapTypstCallsWithBody(source: string): string {
       if (current[cursor] === "(") {
         const closeParen = findMatchingDelimiter(current, cursor, "(", ")");
         if (closeParen < 0) {
-          out += current[i];
           i++;
           continue;
         }
@@ -517,17 +550,23 @@ function unwrapTypstCallsWithBody(source: string): string {
       if (current[cursor] === "[") {
         const closeBracket = findMatchingDelimiter(current, cursor, "[", "]");
         if (closeBracket >= 0) {
-          out += current.slice(cursor + 1, closeBracket);
+          if (i > chunkStart) {
+            chunks.push(current.slice(chunkStart, i));
+          }
+          chunks.push(current.slice(cursor + 1, closeBracket));
           i = closeBracket + 1;
+          chunkStart = i;
           changed = true;
           continue;
         }
       }
-      out += current[i];
       i++;
     }
-    current = out;
     if (!changed) break;
+    if (chunkStart < current.length) {
+      chunks.push(current.slice(chunkStart));
+    }
+    current = chunks.join("");
   }
   return current;
 }
@@ -577,19 +616,22 @@ function extractContentFromUnknownCallArgs(argBody: string): string {
 }
 
 function stripRemainingTypstCalls(source: string): string {
-  let out = "";
+  const chunks: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   while (i < source.length) {
-    if (i > 0 && source[i - 1] === "\\") {
-      out += source[i];
+    if (source[i] !== "#" || (i > 0 && source[i - 1] === "\\")) {
       i++;
       continue;
     }
-    const match = source.slice(i).match(/^#([a-zA-Z_][\w.-]*)/);
+    TYPST_IDENT_CALL_STICKY.lastIndex = i;
+    const match = TYPST_IDENT_CALL_STICKY.exec(source);
     if (!match) {
-      out += source[i];
       i++;
       continue;
+    }
+    if (i > chunkStart) {
+      chunks.push(source.slice(chunkStart, i));
     }
     let cursor = i + match[0].length;
     if (currentCharIsOpenParen(source, cursor)) {
@@ -600,15 +642,21 @@ function stripRemainingTypstCalls(source: string): string {
       if (closeParen >= 0) {
         const preserved = extractContentFromUnknownCallArgs(source.slice(cursor + 1, closeParen));
         if (preserved) {
-          out += `${preserved}\n`;
+          chunks.push(`${preserved}\n`);
         }
         i = closeParen + 1;
+        chunkStart = i;
         continue;
       }
     }
     i += match[0].length;
+    chunkStart = i;
   }
-  return out;
+  if (chunkStart === 0) return source;
+  if (chunkStart < source.length) {
+    chunks.push(source.slice(chunkStart));
+  }
+  return chunks.join("");
 }
 
 function currentCharIsOpenParen(source: string, idx: number): boolean {
@@ -808,21 +856,23 @@ export async function generateApplicationPackageZip(
 
   entries.push({ name: "application_summary.txt", content: summaryText });
 
-  // 6. Compute Cryptographic SHA-256 Checksums for Manifest
-  const artifacts: ManifestArtifact[] = [];
-  for (const entry of entries) {
-    if (!ALLOWED_ZIP_ENTRIES.has(entry.name)) {
-      throw new Error(`Forbidden zip entry name: ${entry.name}`);
-    }
-    const bytes = typeof entry.content === "string" ? new TextEncoder().encode(entry.content) : entry.content;
-    const sha256 = await computeSha256(bytes);
-    artifacts.push({
-      name: entry.name,
-      byteLength: bytes.length,
-      sha256,
-      mediaType: ENTRY_MEDIA_TYPES[entry.name] || "application/octet-stream",
-    });
-  }
+  // 6. Compute Cryptographic SHA-256 Checksums for Manifest in parallel
+  const textEncoder = new TextEncoder();
+  const artifacts: ManifestArtifact[] = await Promise.all(
+    entries.map(async (entry) => {
+      if (!ALLOWED_ZIP_ENTRIES.has(entry.name)) {
+        throw new Error(`Forbidden zip entry name: ${entry.name}`);
+      }
+      const bytes = typeof entry.content === "string" ? textEncoder.encode(entry.content) : entry.content;
+      const sha256 = await computeSha256(bytes);
+      return {
+        name: entry.name,
+        byteLength: bytes.length,
+        sha256,
+        mediaType: ENTRY_MEDIA_TYPES[entry.name] || "application/octet-stream",
+      };
+    })
+  );
 
   const manifest: ZipManifest = {
     schemaVersion: 1,

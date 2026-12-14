@@ -181,22 +181,29 @@ export function evaluateAtsScore(
   };
 }
 
+const TYPST_DIRECTIVE_STICKY = /#(let|set|show|import)\b/y;
+
 function stripTypstCommentsAndPreamble(source: string): string {
   const withoutComments = source
     .replace(/^\s*\/\/.*$/gm, "")
     .replace(/(?<!:)\s+\/\/.*$/gm, "");
 
-  let result = "";
+  const chunks: string[] = [];
+  let chunkStart = 0;
   let i = 0;
   while (i < withoutComments.length) {
-    const atLineStart = i === 0 || /\s/.test(withoutComments[i - 1]);
-    const match = atLineStart
-      ? withoutComments.slice(i).match(/^#(let|set|show|import)\b/)
-      : null;
+    let match: RegExpExecArray | null = null;
+    if (withoutComments[i] === "#" && (i === 0 || /\s/.test(withoutComments[i - 1]))) {
+      TYPST_DIRECTIVE_STICKY.lastIndex = i;
+      match = TYPST_DIRECTIVE_STICKY.exec(withoutComments);
+    }
     if (!match) {
-      result += withoutComments[i];
       i++;
       continue;
+    }
+
+    if (i > chunkStart) {
+      chunks.push(withoutComments.slice(chunkStart, i));
     }
 
     let j = i + match[0].length;
@@ -240,9 +247,14 @@ function stripTypstCommentsAndPreamble(source: string): string {
       j++;
     }
     i = j;
+    chunkStart = j;
   }
 
-  return result.trim();
+  if (chunkStart < withoutComments.length) {
+    chunks.push(withoutComments.slice(chunkStart));
+  }
+
+  return chunks.join("").trim();
 }
 
 const ENGINEERING_SPECIFICITY_PATTERNS: RegExp[] = [

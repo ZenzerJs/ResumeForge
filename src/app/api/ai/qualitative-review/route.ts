@@ -8,6 +8,9 @@ import { z } from "zod";
 import { requireUserId } from "@/lib/security/auth-request";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
+import { hashAiCacheKey, shareAiResponse } from "@/lib/ai/share-ai-response";
+
+const QUALITATIVE_REVIEW_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const QualitativeReviewApiInputSchema = z.object({
   providerConfig: ProviderConfigSchema,
@@ -35,6 +38,7 @@ const QualitativeReviewApiInputSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const demoMode = isDemoMode();
+    let cacheUserScope = "demo";
     if (demoMode) {
       if (!req.headers.get("origin") || !originAllowed(req)) {
         return NextResponse.json({ success: false, error: "Same-origin Origin header is required." }, { status: 403 });
@@ -46,6 +50,7 @@ export async function POST(req: NextRequest) {
     } else {
       const gated = await requireUserId(req);
       if (gated instanceof NextResponse) return gated;
+      cacheUserScope = gated;
     }
 
     const raw = await req.text();
@@ -84,13 +89,33 @@ export async function POST(req: NextRequest) {
       if (oversized) return NextResponse.json({ success: false, error: "Demo review input exceeds the supported size." }, { status: 413 });
     }
 
-    const gatewayResult = await generateQualitativeReview({
-      providerConfig: input.providerConfig,
-      typstContent: input.typstContent,
-      jobRequirements: input.jobRequirements,
-      rawDescription: input.rawDescription,
-      deterministicResult: input.deterministicResult as any,
-    });
+    const reviewCacheKey = hashAiCacheKey([
+      "qualitative-review",
+      cacheUserScope,
+      input.providerConfig.provider,
+      input.providerConfig.model ?? "",
+      input.providerConfig.baseUrl ?? "",
+      input.typstContent,
+      input.rawDescription ?? "",
+      input.jobRequirements,
+      input.deterministicResult,
+    ]);
+
+    const gatewayResult = await shareAiResponse(
+      reviewCacheKey,
+      () =>
+        generateQualitativeReview({
+          providerConfig: input.providerConfig,
+          typstContent: input.typstContent,
+          jobRequirements: input.jobRequirements,
+          rawDescription: input.rawDescription,
+          deterministicResult: input.deterministicResult as any,
+        }),
+      {
+        ttlMs: demoMode ? 0 : QUALITATIVE_REVIEW_CACHE_TTL_MS,
+        shouldCache: (res) => Boolean(res.success && res.rawJson),
+      }
+    );
 
     if (!gatewayResult.success || !gatewayResult.rawJson) {
       return NextResponse.json(
