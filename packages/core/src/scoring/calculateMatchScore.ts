@@ -1,6 +1,5 @@
 import {
   MatchScoreResult,
-  MatchScoreResultSchema,
   SkillEvidenceLink,
 } from "@packages/schema/matchScore";
 
@@ -203,64 +202,192 @@ export function resolveSkillMatch(
   };
 }
 
-/**
- * Deterministically calculates a 100-point explainable match score
- * strictly using the mathematical formula:
- * Composite = 0.50(CoreStack) + 0.20(Seniority) + 0.15(Tools) + 0.15(EvidenceCoverage)
- */
-export function calculateMatchScore(
-  job: JobRequirementInput,
-  candidate: CandidateEvidenceInput
-): MatchScoreResult {
+type VerifiedEvidenceRecord = {
+  evidenceId: string;
+  bulletId?: string;
+  evidenceTitle: string;
+};
+
+function resolveSkillMatchIndexed(
+  targetSkill: string,
+  verifiedEvidenceMap: Map<string, VerifiedEvidenceRecord>,
+  verifiedAliasMap: Map<string, { candidateSkill: string; record: VerifiedEvidenceRecord }>,
+  candidateRawSkills: Set<string>,
+  rawAliasMap: Map<string, string>
+): SkillEvidenceLink {
+  const normTarget = normalizeSkill(targetSkill);
+
+  // 1. Exact match in verified Evidence Bank
+  const exactRecord = verifiedEvidenceMap.get(normTarget);
+  if (exactRecord) {
+    return {
+      skill: targetSkill,
+      matchType: "exact",
+      matchedEvidenceId: exactRecord.evidenceId,
+      matchedBulletId: exactRecord.bulletId,
+      evidenceTitle: exactRecord.evidenceTitle,
+      verified: true,
+      notes: `Verified in Evidence Bank (${exactRecord.evidenceTitle})`,
+    };
+  }
+
+  // 2. Transitive alias match in verified Evidence Bank (O(1) pre-expanded lookup)
+  const verifiedAlias = verifiedAliasMap.get(normTarget);
+  if (verifiedAlias) {
+    return {
+      skill: targetSkill,
+      matchType: "alias",
+      matchedEvidenceId: verifiedAlias.record.evidenceId,
+      matchedBulletId: verifiedAlias.record.bulletId,
+      aliasChain: [verifiedAlias.candidateSkill, targetSkill],
+      evidenceTitle: verifiedAlias.record.evidenceTitle,
+      verified: true,
+      notes: `Inferred via ${verifiedAlias.candidateSkill} in Evidence Bank (${verifiedAlias.record.evidenceTitle})`,
+    };
+  }
+
+  // 3. Listed in raw skills but lacks Evidence Bank citation (ungrounded claim - penalized)
+  if (candidateRawSkills.has(normTarget)) {
+    return {
+      skill: targetSkill,
+      matchType: "exact",
+      verified: false,
+      notes: "Listed in resume skills but not backed by Evidence Bank project",
+    };
+  }
+
+  // 4. Alias in raw skills (O(1) pre-expanded lookup)
+  const rawAliasSource = rawAliasMap.get(normTarget);
+  if (rawAliasSource) {
+    return {
+      skill: targetSkill,
+      matchType: "alias",
+      aliasChain: [rawAliasSource, targetSkill],
+      verified: false,
+      notes: `Inferred via ${rawAliasSource} but unbacked by Evidence Bank citation`,
+    };
+  }
+
+  // 5. Missing requirement
+  return {
+    skill: targetSkill,
+    matchType: "missing",
+    verified: false,
+    notes: "Missing from both Evidence Bank and resume skills",
+  };
+}
+
+interface PreparedCandidateIndex {
+  verifiedMap: Map<string, VerifiedEvidenceRecord>;
+  verifiedAliasMap: Map<string, { candidateSkill: string; record: VerifiedEvidenceRecord }>;
+  rawSkillsSet: Set<string>;
+  rawAliasMap: Map<string, string>;
+  totalYoe: number;
+}
+
+function prepareCandidateIndex(candidate: CandidateEvidenceInput): PreparedCandidateIndex {
   const verifiedMap = extractEvidenceBankSkills(candidate);
-  const rawSkillsSet = new Set((candidate.skills || []).map(normalizeSkill));
+  const rawSkillsSet = new Set<string>();
+  const skills = candidate.skills;
+  if (skills) {
+    for (let i = 0; i < skills.length; i++) {
+      rawSkillsSet.add(normalizeSkill(skills[i]!));
+    }
+  }
+
+  const verifiedAliasMap = new Map<
+    string,
+    { candidateSkill: string; record: VerifiedEvidenceRecord }
+  >();
+  for (const [candidateSkill, record] of verifiedMap.entries()) {
+    const implied = FRAMEWORK_ALIAS_MAP[candidateSkill];
+    if (!implied) continue;
+    for (let i = 0; i < implied.length; i++) {
+      const target = implied[i]!;
+      if (!verifiedAliasMap.has(target)) {
+        verifiedAliasMap.set(target, { candidateSkill, record });
+      }
+    }
+  }
+
+  const rawAliasMap = new Map<string, string>();
+  for (const rawSkill of rawSkillsSet) {
+    const implied = FRAMEWORK_ALIAS_MAP[rawSkill];
+    if (!implied) continue;
+    for (let i = 0; i < implied.length; i++) {
+      const target = implied[i]!;
+      if (!rawAliasMap.has(target)) {
+        rawAliasMap.set(target, rawSkill);
+      }
+    }
+  }
+
+  return {
+    verifiedMap,
+    verifiedAliasMap,
+    rawSkillsSet,
+    rawAliasMap,
+    totalYoe: candidate.totalYoe ?? 0,
+  };
+}
+
+function scoreWithPreparedCandidate(
+  job: JobRequirementInput,
+  index: PreparedCandidateIndex
+): MatchScoreResult {
+  const { verifiedMap, verifiedAliasMap, rawSkillsSet, rawAliasMap, totalYoe: candYoe } = index;
 
   const explanationDerivation: string[] = [];
   const matchedSkills: SkillEvidenceLink[] = [];
+  const matchedSkillKeys = new Set<string>();
   const missingRequiredSkills: string[] = [];
+  const ungroundedSkillNames: string[] = [];
 
   // ----------------------------------------------------
   // 1. Core Stack Score (50% Weight)
   // ----------------------------------------------------
   const rawRequiredList = job.requiredSkills || [];
-  const seenRequired = new Set<string>();
-  const requiredList: string[] = [];
-  for (const r of rawRequiredList) {
-    const norm = normalizeSkill(r);
-    if (norm && !seenRequired.has(norm)) {
-      seenRequired.add(norm);
-      requiredList.push(r.trim());
+  const seenRelevant = new Set<string>();
+  let requiredCount = 0;
+  let earnedCore = 0;
+  let verifiedRelevantCount = 0;
+
+  for (let i = 0; i < rawRequiredList.length; i++) {
+    const r = rawRequiredList[i]!;
+    const trimmed = r.trim();
+    const norm = trimmed.toLowerCase();
+    if (!norm || seenRelevant.has(norm)) continue;
+    seenRelevant.add(norm);
+    requiredCount++;
+
+    const match = resolveSkillMatchIndexed(
+      trimmed,
+      verifiedMap,
+      verifiedAliasMap,
+      rawSkillsSet,
+      rawAliasMap
+    );
+    matchedSkills.push(match);
+    matchedSkillKeys.add(norm);
+
+    if (match.verified) {
+      verifiedRelevantCount++;
+      earnedCore += match.matchType === "exact" ? 1.0 : 0.85;
+    } else if (match.matchType !== "missing") {
+      earnedCore += 0.40;
+      ungroundedSkillNames.push(match.skill);
+    } else {
+      missingRequiredSkills.push(trimmed);
     }
   }
-  let coreStackPoints = 0;
 
-  if (requiredList.length === 0) {
-    coreStackPoints = 100;
-  } else {
-    let earnedCore = 0;
-    for (const req of requiredList) {
-      const match = resolveSkillMatch(req, verifiedMap, rawSkillsSet);
-      matchedSkills.push(match);
-
-      if (match.matchType === "exact" && match.verified) {
-        earnedCore += 1.0;
-      } else if (match.matchType === "alias" && match.verified) {
-        earnedCore += 0.85; // slight discount for framework alias
-      } else if (match.matchType !== "missing" && !match.verified) {
-        // Penalty: ungrounded skill lacks evidence backing
-        earnedCore += 0.40;
-      } else {
-        missingRequiredSkills.push(req);
-      }
-    }
-    coreStackPoints = Math.round((earnedCore / requiredList.length) * 100);
-  }
+  const coreStackPoints =
+    requiredCount === 0 ? 100 : Math.round((earnedCore / requiredCount) * 100);
 
   // ----------------------------------------------------
   // 2. Seniority Score (20% Weight)
   // ----------------------------------------------------
   const reqYoe = job.requiredYoe ?? 0;
-  const candYoe = candidate.totalYoe ?? 0;
   let seniorityScore = 100;
 
   if (reqYoe > 0) {
@@ -272,26 +399,39 @@ export function calculateMatchScore(
   }
 
   // ----------------------------------------------------
-  // 3. Tools Score (15% Weight)
+  // 3. Tools Score (15% Weight) — fused with Evidence Coverage
   // ----------------------------------------------------
-  const rawToolList = [...(job.tools || []), ...(job.preferredSkills || [])];
   const seenTools = new Set<string>();
-  const toolList: string[] = [];
-  for (const t of rawToolList) {
-    const norm = normalizeSkill(t);
-    if (norm && !seenTools.has(norm)) {
-      seenTools.add(norm);
-      toolList.push(t.trim());
-    }
-  }
-  let toolsScore = 100;
+  let toolCount = 0;
+  let earnedTools = 0;
 
-  if (toolList.length > 0) {
-    let earnedTools = 0;
-    for (const tool of toolList) {
-      const match = resolveSkillMatch(tool, verifiedMap, rawSkillsSet);
-      if (!matchedSkills.some((m) => m.skill.toLowerCase() === tool.toLowerCase())) {
+  const processToolSource = (src?: string[]) => {
+    if (!src) return;
+    for (let i = 0; i < src.length; i++) {
+      const t = src[i]!;
+      const trimmed = t.trim();
+      const norm = trimmed.toLowerCase();
+      if (!norm || seenTools.has(norm)) continue;
+      seenTools.add(norm);
+      toolCount++;
+
+      const match = resolveSkillMatchIndexed(
+        trimmed,
+        verifiedMap,
+        verifiedAliasMap,
+        rawSkillsSet,
+        rawAliasMap
+      );
+      if (!matchedSkillKeys.has(norm)) {
+        matchedSkillKeys.add(norm);
         matchedSkills.push(match);
+        if (!match.verified && match.matchType !== "missing") {
+          ungroundedSkillNames.push(match.skill);
+        }
+      }
+      if (!seenRelevant.has(norm)) {
+        seenRelevant.add(norm);
+        if (match.verified) verifiedRelevantCount++;
       }
 
       if (match.matchType === "exact" && match.verified) {
@@ -302,37 +442,22 @@ export function calculateMatchScore(
         earnedTools += 0.50;
       }
     }
-    toolsScore = Math.round((earnedTools / toolList.length) * 100);
-  }
+  };
+
+  processToolSource(job.tools);
+  processToolSource(job.preferredSkills);
+
+  const toolsScore =
+    toolCount > 0 ? Math.round((earnedTools / toolCount) * 100) : 100;
 
   // ----------------------------------------------------
   // 4. Evidence Coverage Score (15% Weight)
   // ----------------------------------------------------
-  const seenRelevant = new Set<string>();
-  const totalRelevantSkills: string[] = [];
-  for (const s of [...requiredList, ...toolList]) {
-    const norm = normalizeSkill(s);
-    if (norm && !seenRelevant.has(norm)) {
-      seenRelevant.add(norm);
-      totalRelevantSkills.push(s.trim());
-    }
-  }
-  let evidenceCoverageScore = 100;
-
-  if (totalRelevantSkills.length > 0) {
-    const verifiedCount = totalRelevantSkills.filter((s) => {
-      const norm = normalizeSkill(s);
-      if (verifiedMap.has(norm)) return true;
-      for (const [candSkill] of verifiedMap.entries()) {
-        if (FRAMEWORK_ALIAS_MAP[candSkill]?.includes(norm)) return true;
-      }
-      return false;
-    }).length;
-
-    evidenceCoverageScore = Math.round(
-      (verifiedCount / totalRelevantSkills.length) * 100
-    );
-  }
+  const totalRelevantCount = seenRelevant.size;
+  const evidenceCoverageScore =
+    totalRelevantCount > 0
+      ? Math.round((verifiedRelevantCount / totalRelevantCount) * 100)
+      : 100;
 
   // ----------------------------------------------------
   // 5. Composite Score Calculation
@@ -360,7 +485,7 @@ export function calculateMatchScore(
   const coverageContribution = (0.15 * evidenceCoverageScore).toFixed(1);
 
   explanationDerivation.push(
-    `+${coreContribution} pts (Core Stack: 50% weight) — ${coreStackPoints}/100 based on ${requiredList.length} required skills`
+    `+${coreContribution} pts (Core Stack: 50% weight) — ${coreStackPoints}/100 based on ${requiredCount} required skills`
   );
 
   if (reqYoe > 0) {
@@ -380,9 +505,9 @@ export function calculateMatchScore(
     );
   }
 
-  if (toolList.length > 0) {
+  if (toolCount > 0) {
     explanationDerivation.push(
-      `+${toolsContribution} pts (Tools & Preferred: 15% weight) — ${toolsScore}/100 across ${toolList.length} tools`
+      `+${toolsContribution} pts (Tools & Preferred: 15% weight) — ${toolsScore}/100 across ${toolCount} tools`
     );
   } else {
     explanationDerivation.push(
@@ -400,12 +525,9 @@ export function calculateMatchScore(
     );
   }
 
-  const ungroundedSkills = matchedSkills.filter(
-    (s) => s.matchType !== "missing" && !s.verified
-  );
-  if (ungroundedSkills.length > 0) {
+  if (ungroundedSkillNames.length > 0) {
     explanationDerivation.push(
-      `Penalty applied: ${ungroundedSkills.length} unverified skills lack Evidence Bank ID citations: ${ungroundedSkills.map((u) => u.skill).join(", ")}`
+      `Penalty applied: ${ungroundedSkillNames.length} unverified skills lack Evidence Bank ID citations: ${ungroundedSkillNames.join(", ")}`
     );
   }
 
@@ -413,18 +535,38 @@ export function calculateMatchScore(
     `Formula: 0.50(${coreStackPoints}) + 0.20(${seniorityScore}) + 0.15(${toolsScore}) + 0.15(${evidenceCoverageScore}) = ${compositeScore}%`
   );
 
-  const breakdown = {
-    coreStackScore: coreStackPoints,
-    seniorityScore,
-    toolsScore,
-    evidenceCoverageScore,
-  };
-
-  return MatchScoreResultSchema.parse({
+  return {
     compositeScore,
-    breakdown,
+    breakdown: {
+      coreStackScore: coreStackPoints,
+      seniorityScore,
+      toolsScore,
+      evidenceCoverageScore,
+    },
     matchedSkills,
     missingRequiredSkills,
     explanationDerivation,
-  });
+  };
+}
+
+/**
+ * Reusable evaluator that precomputes candidate Evidence Bank & alias indices once
+ * for batch scoring across many jobs.
+ */
+export function createMatchScoreEvaluator(candidate: CandidateEvidenceInput) {
+  const index = prepareCandidateIndex(candidate);
+  return (job: JobRequirementInput): MatchScoreResult =>
+    scoreWithPreparedCandidate(job, index);
+}
+
+/**
+ * Deterministically calculates a 100-point explainable match score
+ * strictly using the mathematical formula:
+ * Composite = 0.50(CoreStack) + 0.20(Seniority) + 0.15(Tools) + 0.15(EvidenceCoverage)
+ */
+export function calculateMatchScore(
+  job: JobRequirementInput,
+  candidate: CandidateEvidenceInput
+): MatchScoreResult {
+  return scoreWithPreparedCandidate(job, prepareCandidateIndex(candidate));
 }

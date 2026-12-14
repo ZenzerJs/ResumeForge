@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useDeferredValue } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -55,11 +55,17 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { clearDemoSamplesForPersonalResume, getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import {
+  fetchEvidenceCached,
+  fetchResumesCached,
+  invalidateResumesCache,
+} from "@/lib/client-cache";
+import {
   hasPendingGuestDraftInStorage,
   isCustomGuestDraftSource,
 } from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
 import { resolveDefaultEditorMode, createBlankResumeTypst } from "@/lib/editor/mode-utils";
+import { isResumeLayoutV2Enabled } from "@/lib/typst/resume-document";
 import {
   buildLibraryHref,
   normalizeEditorModeParam,
@@ -472,16 +478,14 @@ export function EditorWorkspace() {
         return;
       }
 
-      let resumesJson = prefetchedResumesJson ?? null;
-      const evidResPromise = fetch("/api/evidence").catch(() => null);
+      let resumesJson: unknown = prefetchedResumesJson ?? null;
+      const evidJsonPromise = fetchEvidenceCached<{ data?: Parameters<typeof extractResumeFacts>[1] }>().catch(() => null);
 
       if (!resumesJson) {
-        const resumesRes = await fetch("/api/resumes").catch(() => null);
-        resumesJson = resumesRes && resumesRes.ok ? await resumesRes.json().catch(() => null) : null;
+        resumesJson = await fetchResumesCached().catch(() => null);
       }
 
-      const evidRes = await evidResPromise;
-      const evidJson = evidRes && evidRes.ok ? await evidRes.json().catch(() => null) : null;
+      const evidJson = await evidJsonPromise;
 
       const resumesList = Array.isArray((resumesJson as { data?: unknown[] })?.data) ? (resumesJson as { data: Array<{ isMaster?: boolean; typstSource?: string }> }).data : [];
       const frozenMaster = resumesList.find((r) => r.isMaster && r.typstSource);
@@ -597,14 +601,19 @@ export function EditorWorkspace() {
         }
       }
 
-      // Priority 3: No param -> fetch canonical PostgreSQL master resume
-      const res = await fetch("/api/resumes");
-      const json = await res.json();
+      // Priority 3: No param -> fetch canonical PostgreSQL master resume & evidence in parallel
+      const [json] = await Promise.all([
+        fetchResumesCached<{
+          success?: boolean;
+          data?: Array<{ id: string; isMaster: boolean; title?: string; typstSource: string }>;
+        }>(),
+        fetchEvidenceCached().catch(() => null),
+      ]);
       // Share the response with loadFrozenMasterSnapshot to avoid a duplicate fetch
       void loadFrozenMasterSnapshot(json && Array.isArray(json.data) ? json : { data: [] });
-      if (res.ok && json.success && Array.isArray(json.data) && json.data.length > 0) {
+      if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
         if (!current()) return;
-        const master = json.data.find((r: { isMaster: boolean }) => r.isMaster) || json.data[0];
+        const master = json.data.find((r) => r.isMaster) || json.data[0];
         setSource(master.typstSource);
         setDocMetadata({
           type: master.isMaster ? "MASTER_RESUME" : "LOCAL_FALLBACK",
@@ -654,16 +663,25 @@ export function EditorWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoadingDocument]);
 
+  const baselineSourceRef = useRef<string>(baselineSource);
+  baselineSourceRef.current = baselineSource;
+
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (source !== baselineSource) {
+      if (sourceRef.current !== baselineSourceRef.current) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [source, baselineSource]);
+  }, []);
+
+  useEffect(() => {
+    void import("@/lib/typst/compiler").then(({ warmupTypstCompiler }) => {
+      warmupTypstCompiler();
+    });
+  }, []);
 
   useEffect(() => {
     void loadCanonicalDocument();
@@ -695,11 +713,14 @@ export function EditorWorkspace() {
 
   const compileGeneration = useRef(0);
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const uiTimers = useRef<number[]>([]);
+  const uiTimers = useRef<Set<number>>(new Set());
 
   const scheduleUiTimer = (fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    uiTimers.current.push(id);
+    const id = window.setTimeout(() => {
+      uiTimers.current.delete(id);
+      fn();
+    }, ms);
+    uiTimers.current.add(id);
   };
 
   useEffect(() => {
@@ -717,11 +738,21 @@ export function EditorWorkspace() {
         }
       }
       for (const id of timers) window.clearTimeout(id);
+      timers.clear();
     };
   }, []);
 
+  const hasCompiledInitialRef = useRef(false);
+
   const runCompile = useCallback(async (codeToCompile: string) => {
     if (!codeToCompile || codeToCompile.trim().length === 0) return;
+    if (isResumeLayoutV2Enabled() && codeToCompile.includes("// ResumeForge layout v2")) {
+      compileGeneration.current += 1;
+      setIsCompiling(false);
+      setSvg(null);
+      setError(null);
+      return;
+    }
     const generation = ++compileGeneration.current;
     setIsCompiling(true);
 
@@ -746,9 +777,19 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     if (!source) return;
+    if (isResumeLayoutV2Enabled() && source.includes("// ResumeForge layout v2")) {
+      compileGeneration.current += 1;
+      hasCompiledInitialRef.current = true;
+      setIsCompiling(false);
+      setSvg(null);
+      setError(null);
+      return;
+    }
+    const delayMs = hasCompiledInitialRef.current ? COMPILE_DEBOUNCE_MS : 0;
     const timer = window.setTimeout(() => {
+      hasCompiledInitialRef.current = true;
       void runCompile(source);
-    }, COMPILE_DEBOUNCE_MS);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [source, runCompile]);
 
@@ -756,10 +797,8 @@ export function EditorWorkspace() {
   const isSavingShortcutRef = useRef<boolean>(false);
   const shortcutToastTimerRef = useRef<number | null>(null);
   const sourceRef = useRef<string>(source);
-
-  useEffect(() => {
-    sourceRef.current = source;
-  }, [source]);
+  sourceRef.current = source;
+  const deferredSource = useDeferredValue(source);
 
   const handleShortcutSave = useCallback(async () => {
     const currentSource = sourceRef.current;
@@ -803,11 +842,12 @@ export function EditorWorkspace() {
 
     if (typeof window !== "undefined") {
       const timerId = window.setTimeout(() => {
+        uiTimers.current.delete(timerId);
         shortcutToastTimerRef.current = null;
         setShowShortcutSaveToast(false);
       }, 2200);
       shortcutToastTimerRef.current = timerId;
-      uiTimers.current.push(timerId);
+      uiTimers.current.add(timerId);
     }
   }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam]);
 
@@ -931,9 +971,27 @@ export function EditorWorkspace() {
 
   const [pendingResetTemplate, setPendingResetTemplate] = useState<boolean>(false);
 
-  const handleResetTemplate = () => {
+  const handleResetTemplate = useCallback(() => {
     setPendingResetTemplate(true);
-  };
+  }, []);
+
+  const handleCloseAiSheet = useCallback(() => {
+    setIsAiSheetOpen(false);
+  }, []);
+
+  const handleDismissRepair = useCallback(() => {
+    setRepairContext(null);
+  }, []);
+
+  const handleApplyLayout = useCallback(
+    (nextSource: string, expectedBaseSource?: string) => {
+      if (expectedBaseSource !== undefined && sourceRef.current !== expectedBaseSource) {
+        return;
+      }
+      handleSourceChange(nextSource);
+    },
+    [handleSourceChange],
+  );
 
   const performResetTemplate = async () => {
     setPendingResetTemplate(false);
@@ -1070,6 +1128,7 @@ export function EditorWorkspace() {
       const json = await res.json().catch(() => null);
 
       if (res.ok && json?.success) {
+        invalidateResumesCache();
         setSaveSuccess(true);
         setSource(cleanMasterSource);
         setBaselineSource(cleanMasterSource);
@@ -1140,6 +1199,7 @@ export function EditorWorkspace() {
       const json = await res.json();
 
       if (res.ok && json.success) {
+        invalidateResumesCache();
         const restoredSource = json.data.typstSource;
         setSource(restoredSource);
         setBaselineSource(restoredSource);
@@ -1910,7 +1970,8 @@ export function EditorWorkspace() {
           <PreviewPanel
             svg={svg}
             error={error}
-            source={source}
+            source={deferredSource}
+            liveSourceRef={sourceRef}
             isCompiling={isCompiling}
             masterFacts={masterFacts}
             extractedRequirements={activeJobContext?.extractedRequirements}
@@ -1919,9 +1980,9 @@ export function EditorWorkspace() {
               docMetadata.type === "MASTER_RESUME" ||
               (docMetadata.type === "LOCAL_FALLBACK" &&
                 !hasAiPatchedBuffer &&
-                !isDocumentPatched(source))
+                !isDocumentPatched(deferredSource))
             }
-            onApplyLayout={handleSourceChange}
+            onApplyLayout={handleApplyLayout}
             onResetTemplate={handleResetTemplate}
             onTriggerRepair={handleTriggerRepair}
           />,
@@ -1930,7 +1991,7 @@ export function EditorWorkspace() {
       {hosts &&
         createPortal(
           <AiSidebar
-            source={source}
+            source={deferredSource}
             isPublicDemo={isDemoMode}
             onApplyToBuffer={handleApplyRepair}
             isCollapsed={isXlDesktop ? (isAiPoppedOut ? false : isAiCollapsed) : false}
@@ -1941,11 +2002,11 @@ export function EditorWorkspace() {
               isXlDesktop && !isAiPoppedOut
                 ? toggleAiSidebarCollapse
                 : isDesktop && !isXlDesktop
-                  ? () => setIsAiSheetOpen(false)
+                  ? handleCloseAiSheet
                   : undefined
             }
             repairContext={repairContext}
-            onDismissRepair={() => setRepairContext(null)}
+            onDismissRepair={handleDismissRepair}
             onModeChange={setAiMode}
             onRequestExpand={handleExpandAiPanel}
           />,

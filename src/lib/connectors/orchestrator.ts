@@ -18,10 +18,37 @@ import { JobSource as PrismaJobSource, Prisma, WorkplaceType as PrismaWorkplaceT
 import { ParsedIngestedRequirementsSchema } from "@/lib/jd-parser/types";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
+import { computeJobDerivedColumns } from "@/lib/db/jobs";
 import { serializeRequirementsWithMeta } from "@/lib/db/jobs";
 import { upsertApplication } from "@/lib/db/applications";
 import { sanitizeError } from "@/lib/ai/redact";
 import { computeIngestedJobEnrichment } from "./enrichment";
+
+function deepJsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null || typeof a !== typeof b) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepJsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    if (Array.isArray(b)) return false;
+    const objA = a as Record<string, unknown>;
+    const objB = b as Record<string, unknown>;
+    const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+    const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) {
+      if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+      if (!deepJsonEqual(objA[key], objB[key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 export const CONNECTORS: Record<SourceConnector, ConnectorClient> = {
   greenhouse: new GreenhouseConnector(),
@@ -92,11 +119,19 @@ export async function syncSingleConnector(
             select: {
               id: true,
               fingerprint: true,
+              title: true,
               postedAt: true,
               createdAt: true,
               description: true,
+              descriptionHtml: true,
               location: true,
               workplaceType: true,
+              isCanadianEligible: true,
+              applyUrl: true,
+              salaryMin: true,
+              salaryMax: true,
+              salaryCurrency: true,
+              rawMetadata: true,
               parsedRequirements: true,
             },
           })
@@ -125,6 +160,39 @@ export async function syncSingleConnector(
         : null;
 
       if (existing) {
+        const nextPostedAt =
+          item.postedAt &&
+          item.postedAt <= now &&
+          (!existing.postedAt || item.postedAt.getTime() > new Date(existing.postedAt).getTime())
+            ? item.postedAt
+            : existing.postedAt ?? null;
+        const nextSalaryCurrency = item.compensation?.currency || "CAD";
+        const postedAtChanged =
+          (nextPostedAt ? new Date(nextPostedAt).getTime() : null) !==
+          (existing.postedAt ? new Date(existing.postedAt).getTime() : null);
+
+        const nextRawMetadata = (item.metadata || {}) as Prisma.InputJsonValue;
+        const rawMetadataChanged = !deepJsonEqual(existing.rawMetadata ?? {}, nextRawMetadata);
+
+        const hasChanged =
+          needsEnrichment ||
+          existing.title !== item.title ||
+          existing.location !== item.location ||
+          existing.workplaceType !== nextWorkplaceType ||
+          existing.isCanadianEligible !== item.isCanadianEligible ||
+          existing.description !== item.descriptionPlain ||
+          existing.descriptionHtml !== item.descriptionHtml ||
+          existing.applyUrl !== item.applyUrl ||
+          postedAtChanged ||
+          (existing.salaryMin ?? undefined) !== item.compensation?.min ||
+          (existing.salaryMax ?? undefined) !== item.compensation?.max ||
+          (existing.salaryCurrency ?? "CAD") !== nextSalaryCurrency ||
+          rawMetadataChanged;
+
+        if (!hasChanged) {
+          continue;
+        }
+
         toUpdate.push(
           prisma.ingestedJob.update({
             where: { fingerprint },
@@ -136,15 +204,10 @@ export async function syncSingleConnector(
               description: item.descriptionPlain,
               descriptionHtml: item.descriptionHtml,
               applyUrl: item.applyUrl,
-              postedAt:
-                item.postedAt &&
-                item.postedAt <= now &&
-                (!existing.postedAt || item.postedAt.getTime() > new Date(existing.postedAt).getTime())
-                  ? item.postedAt
-                  : existing.postedAt ?? null,
+              postedAt: nextPostedAt,
               salaryMin: item.compensation?.min,
               salaryMax: item.compensation?.max,
-              salaryCurrency: item.compensation?.currency || "CAD",
+              salaryCurrency: nextSalaryCurrency,
               rawMetadata: (item.metadata || {}) as Prisma.InputJsonValue,
               ...(enrichment
                 ? {
@@ -321,6 +384,13 @@ export async function promoteIngestedJobToTrackedJob(
         : null;
 
     if (!targetJob) {
+      const notesStr = notesParts.join(" | ");
+      const derived = computeJobDerivedColumns({
+        company: ingested.companyName,
+        roleTitle: ingested.title,
+        rawDescription: ingested.description,
+        notes: notesStr,
+      });
       targetJob = await tx.job.create({
         data: {
           userId: null,
@@ -330,7 +400,12 @@ export async function promoteIngestedJobToTrackedJob(
           extractedRequirements: extractedRequirementsJson,
           source: ingested.source.toLowerCase(),
           status: "SAVED",
-          notes: notesParts.join(" | "),
+          notes: notesStr,
+          ...derived,
+          ...(ingested.postedAt ? { postedAt: ingested.postedAt } : {}),
+          ...(ingested.workplaceType && ingested.workplaceType !== "UNSPECIFIED"
+            ? { workplaceType: ingested.workplaceType }
+            : {}),
         },
       });
 

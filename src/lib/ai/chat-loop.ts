@@ -85,49 +85,52 @@ export async function executeChatToolRoundStructured(opts: {
   userId?: string | null;
   emit: (chunk: ChatStreamChunk) => void;
 }): Promise<ExecutedToolResult[]> {
-  const results: ExecutedToolResult[] = [];
+  const prepared = opts.toolCalls.map((call) => ({
+    call,
+    id: call.id || crypto.randomUUID(),
+  }));
 
-  for (const call of opts.toolCalls) {
-    const id = call.id || crypto.randomUUID();
+  for (const { call, id } of prepared) {
     opts.emit({ type: "tool_start", id, name: call.name });
+  }
 
-    if (!isChatAllowlistedTool(call.name)) {
-      const denied = {
-        success: false,
-        error: `Tool "${call.name}" is not available in chat mode. Use the Tailor tab for resume mutations.`,
-      };
-      opts.emit({ type: "tool_result", id, name: call.name, data: denied });
-      results.push({
+  return Promise.all(
+    prepared.map(async ({ call, id }): Promise<ExecutedToolResult> => {
+      if (!isChatAllowlistedTool(call.name)) {
+        const denied = {
+          success: false,
+          error: `Tool "${call.name}" is not available in chat mode. Use the Tailor tab for resume mutations.`,
+        };
+        opts.emit({ type: "tool_result", id, name: call.name, data: denied });
+        return {
+          toolCallId: id,
+          providerCallId: call.providerCallId,
+          name: call.name,
+          result: denied,
+          serialized: serializeToolPayload(denied),
+          isError: true,
+        };
+      }
+
+      const args = hydrateChatToolArgs(call.name, parseToolArguments(call.arguments), opts.context);
+      const executed = await executeServerTool(call.name, args, opts.userId ?? undefined);
+      opts.emit({ type: "tool_result", id, name: call.name, data: executed });
+      const isError = Boolean(
+        executed &&
+          typeof executed === "object" &&
+          "success" in executed &&
+          (executed as { success?: unknown }).success === false
+      );
+      return {
         toolCallId: id,
         providerCallId: call.providerCallId,
         name: call.name,
-        result: denied,
-        serialized: serializeToolPayload(denied),
-        isError: true,
-      });
-      continue;
-    }
-
-    const args = hydrateChatToolArgs(call.name, parseToolArguments(call.arguments), opts.context);
-    const executed = await executeServerTool(call.name, args, opts.userId ?? undefined);
-    opts.emit({ type: "tool_result", id, name: call.name, data: executed });
-    const isError = Boolean(
-      executed &&
-        typeof executed === "object" &&
-        "success" in executed &&
-        (executed as { success?: unknown }).success === false
-    );
-    results.push({
-      toolCallId: id,
-      providerCallId: call.providerCallId,
-      name: call.name,
-      result: executed,
-      serialized: serializeToolPayload(executed),
-      isError,
-    });
-  }
-
-  return results;
+        result: executed,
+        serialized: serializeToolPayload(executed),
+        isError,
+      };
+    })
+  );
 }
 
 export async function executeChatToolRound(opts: {

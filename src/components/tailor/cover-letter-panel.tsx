@@ -17,6 +17,7 @@ import type { CoverLetterResponse } from "@/lib/ai/cover-letter-schema";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import { fetchDemoConfig } from "@/components/auth/session-user";
+import { fetchResumesCached } from "@/lib/client-cache";
 import { downloadBlob } from "@/lib/utils";
 import { extractCandidateNameFromTypst, replacePlaceholderSignature } from "@/lib/export/resume-text";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -118,11 +119,12 @@ export function CoverLetterPanel({
             setResolvedCandidateName(fromProp);
           } else {
             try {
-              const resumesRes = await fetch("/api/resumes");
-              if (!cancelled && resumesRes.ok) {
-                const resumesJson = await resumesRes.json();
+              const resumesJson = await fetchResumesCached<{
+                data?: Array<{ isMaster?: boolean; typstSource?: string }>;
+              }>();
+              if (!cancelled) {
                 const resumes = Array.isArray(resumesJson?.data) ? resumesJson.data : [];
-                const master = resumes.find((r: { isMaster?: boolean }) => r?.isMaster) ?? resumes[0];
+                const master = resumes.find((r) => r?.isMaster) ?? resumes[0];
                 const extracted = extractCandidateNameFromTypst(master?.typstSource);
                 if (extracted) setResolvedCandidateName(extracted);
               }

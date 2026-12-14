@@ -44,26 +44,54 @@ export function createSuggestionPreviewCaches(): SuggestionPreviewCaches {
   };
 }
 
+function revokeReviewPageUrls(
+  pages: ReadonlyArray<string> | null | undefined,
+) {
+  if (
+    !pages ||
+    typeof URL === "undefined" ||
+    typeof URL.revokeObjectURL !== "function"
+  ) {
+    return;
+  }
+  for (const url of pages) {
+    if (url && url.startsWith("blob:")) {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
 function setBoundedCache<T>(
   cache: Map<string, T>,
   key: string,
   value: T,
   maxEntries: number,
   isPinned: (entryKey: string) => boolean,
+  onEvict?: (evicted: T) => void,
 ) {
-  if (cache.has(key)) cache.delete(key);
+  if (cache.has(key)) {
+    const existing = cache.get(key);
+    cache.delete(key);
+    if (existing !== undefined && existing !== value) {
+      onEvict?.(existing);
+    }
+  }
   cache.set(key, value);
   if (cache.size <= maxEntries) return;
   for (const existingKey of cache.keys()) {
     if (cache.size <= maxEntries) break;
     if (existingKey !== key && !isPinned(existingKey)) {
+      const evicted = cache.get(existingKey);
       cache.delete(existingKey);
+      if (evicted !== undefined) onEvict?.(evicted);
     }
   }
   while (cache.size > maxEntries) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined || oldest === key) break;
+    const evicted = cache.get(oldest);
     cache.delete(oldest);
+    if (evicted !== undefined) onEvict?.(evicted);
   }
 }
 
@@ -96,6 +124,9 @@ export async function resolveSuggestionPreview(params: {
 
   if (caches.batchKey !== batchKey) {
     caches.batchKey = batchKey;
+    for (const cached of caches.sources.values()) {
+      revokeReviewPageUrls(cached.pages);
+    }
     caches.sources.clear();
     caches.probes.clear();
   }
@@ -169,13 +200,17 @@ export async function resolveSuggestionPreview(params: {
       }
       return;
     }
-    if (isCancelled()) return;
+    if (isCancelled()) {
+      revokeReviewPageUrls(rendered.pages);
+      return;
+    }
     setBoundedCache(
       caches.sources,
       source,
       rendered,
       MAX_SOURCE_CACHE_ENTRIES,
       isSourcePinned,
+      (evicted) => revokeReviewPageUrls(evicted.pages),
     );
     if (pendingAnchors.length === 0) {
       onUpdate({
@@ -384,6 +419,17 @@ export function SuggestionPreview({
         })
       : null;
   const detailRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const caches = cachesRef.current;
+    return () => {
+      if (!caches) return;
+      for (const cached of caches.sources.values()) {
+        revokeReviewPageUrls(cached.pages);
+      }
+      caches.sources.clear();
+      caches.probes.clear();
+    };
+  }, []);
   React.useEffect(() => {
     if (selected) detailRef.current?.scrollIntoView({ block: "nearest" });
   }, [selected]);

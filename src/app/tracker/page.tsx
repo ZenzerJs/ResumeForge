@@ -1,5 +1,8 @@
+import { Suspense } from "react";
 import { TrackerFeed } from "@/components/tracker/tracker-feed";
-
+import { PageSkeleton } from "@/components/design-system/page-skeleton";
+import { WorkspaceCacheSeeder } from "@/components/workspace/workspace-cache-seeder";
+import { prefetchResumesAndEvidence } from "@/lib/workspace/server-prefetch";
 import { buildPageMetadata } from "@/lib/seo/metadata";
 
 export const metadata = buildPageMetadata({
@@ -9,6 +12,19 @@ export const metadata = buildPageMetadata({
   noIndex: true,
 });
 
+async function TrackerPageContent() {
+  const entries = await prefetchResumesAndEvidence();
+  return (
+    <WorkspaceCacheSeeder entries={entries}>
+      <TrackerFeed />
+    </WorkspaceCacheSeeder>
+  );
+}
+
 export default function TrackerPage() {
-  return <TrackerFeed />;
+  return (
+    <Suspense fallback={<PageSkeleton variant="tracker" />}>
+      <TrackerPageContent />
+    </Suspense>
+  );
 }

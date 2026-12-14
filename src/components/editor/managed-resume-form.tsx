@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Undo2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { InlineLink } from "@/lib/typst/inline-content";
@@ -510,7 +510,15 @@ const SINGLE_LINE_BLOCK_KINDS = new Set([
 ]);
 const LIVE_COMMIT_DEBOUNCE_MS = 200;
 
-export function ManagedResumeForm({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function ManagedResumeForm({
+  value,
+  onChange,
+  parsedManaged,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  parsedManaged?: ReturnType<typeof parseManagedResume>;
+}) {
   const baseId = useId();
   const [preset, setPreset] = useState<Preset>("professional");
   const [pendingPresetApply, setPendingPresetApply] = useState<{
@@ -546,8 +554,18 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
     setErrors({});
   }, [value]);
 
-  const managed = parseManagedResume(value);
-  if (!managed) {
+  const fallbackManaged = useMemo(
+    () => (parsedManaged !== undefined ? null : parseManagedResume(value)),
+    [parsedManaged, value],
+  );
+  const managed = parsedManaged !== undefined ? parsedManaged : fallbackManaged;
+
+  const formFields = useMemo(
+    () => (managed ? buildManagedFormFields(managed.document, managed.links) : null),
+    [managed],
+  );
+
+  if (!managed || !formFields) {
     return (
       <div role="status" className="p-6 text-sm text-foreground">
         This source has changed outside the form. Use Typst Code to preserve those changes.
@@ -556,7 +574,7 @@ export function ManagedResumeForm({ value, onChange }: { value: string; onChange
   }
 
   const { document: doc, profile, links, prefix } = managed;
-  const { headerFields, sectionGroups } = buildManagedFormFields(doc, links);
+  const { headerFields, sectionGroups } = formFields;
 
   const occurrences = (labels: string[]) => {
     const result: { start: number; end: number; context: string; label: string }[] = [];

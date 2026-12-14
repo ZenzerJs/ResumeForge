@@ -43,12 +43,34 @@ export async function POST(req: NextRequest) {
     let roleTitle = input.roleTitle;
     let rawDescription = "";
 
-    if (input.variantId) {
-      const variant = await prisma.resumeVariant.findFirst({
-        where: { id: input.variantId, ...(userId ? { masterResume: { userId } } : { id: "__guest__" }) },
-        include: { job: true },
-      });
+    const shouldFetchVariant = Boolean(input.variantId);
+    const shouldFetchJob =
+      Boolean(input.jobId) &&
+      !input.extractedRequirements?.requiredSkills.length &&
+      !input.extractedRequirements?.preferredSkills.length;
+    const shouldFetchMaster = Boolean(input.useMasterResume && userId);
+    const shouldFetchEvidence = Boolean(input.includeEvidenceBank && userId);
 
+    const [variant, job, master, evidenceItems] = await Promise.all([
+      shouldFetchVariant
+        ? prisma.resumeVariant.findFirst({
+            where: {
+              id: input.variantId!,
+              ...(userId ? { masterResume: { userId } } : { id: "__guest__" }),
+            },
+            include: { job: true },
+          })
+        : Promise.resolve(null),
+      shouldFetchJob
+        ? prisma.job.findFirst({
+            where: { id: input.jobId!, ...sharedOrSelfJobWhere(userId) },
+          })
+        : Promise.resolve(null),
+      shouldFetchMaster ? getMasterResume(userId!) : Promise.resolve(null),
+      shouldFetchEvidence ? getEvidenceItems("active", userId!) : Promise.resolve([]),
+    ]);
+
+    if (shouldFetchVariant) {
       if (!variant) {
         return NextResponse.json(
           { success: false, error: `ResumeVariant not found: ${input.variantId}` },
@@ -73,29 +95,21 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (input.jobId && !requirements.requiredSkills.length && !requirements.preferredSkills.length) {
-      const job = await prisma.job.findFirst({
-        where: { id: input.jobId, ...sharedOrSelfJobWhere(userId) },
-      });
-      if (job) {
-        if (!roleTitle) roleTitle = job.roleTitle || undefined;
-        rawDescription = job.rawDescription || "";
-        if (job.extractedRequirements) {
-          try {
-            requirements = JSON.parse(job.extractedRequirements);
-          } catch {
-            // keep defaults
-          }
+    if (job && !requirements.requiredSkills.length && !requirements.preferredSkills.length) {
+      if (!roleTitle) roleTitle = job.roleTitle || undefined;
+      rawDescription = job.rawDescription || "";
+      if (job.extractedRequirements) {
+        try {
+          requirements = JSON.parse(job.extractedRequirements);
+        } catch {
+          // keep defaults
         }
       }
     }
 
     // Prefer the saved master resume when explicitly requested.
-    if (input.useMasterResume) {
-      const master = userId ? await getMasterResume(userId) : null;
-      if (master?.typstSource?.trim()) {
-        typstContent = master.typstSource;
-      }
+    if (input.useMasterResume && master?.typstSource?.trim()) {
+      typstContent = master.typstSource;
     }
 
     if (!typstContent.trim()) {
@@ -109,7 +123,6 @@ export async function POST(req: NextRequest) {
     }
 
     if (input.includeEvidenceBank) {
-      const evidenceItems = userId ? await getEvidenceItems(undefined, userId) : [];
       typstContent = augmentTypstWithEvidenceBank(typstContent, evidenceItems);
     }
 

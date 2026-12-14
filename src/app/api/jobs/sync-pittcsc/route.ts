@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { parsePittCSCMarkdown } from "@/lib/ingestion/pittcsc-parser";
 import { sanitizeError } from "@/lib/ai/redact";
 import { isSafeHref } from "@/lib/security/safe-fetch";
-import { initialPostingDate, stablePostingDate } from "@/lib/jobs/expiry";
+import { initialPostingDate, postingTime, stablePostingDate } from "@/lib/jobs/expiry";
 
 export async function POST(req: Request) {
   try {
@@ -59,6 +59,7 @@ export async function POST(req: Request) {
       location: string;
       applyUrl: string;
       datePosted: string | null;
+      datePostedAt: Date | null;
       jobType: string;
       isClosed: boolean;
     }> = [];
@@ -68,6 +69,13 @@ export async function POST(req: Request) {
       const applyUrl = isSafeHref(job.applyUrl) ? job.applyUrl : "";
       const existing = existingByExternalId.get(job.externalId);
       if (existing) {
+        const nextDatePosted = stablePostingDate(
+          existing.datePosted,
+          job.datePosted,
+          existing.createdAt,
+          capturedAt,
+        );
+        const postedMs = postingTime(nextDatePosted, existing.createdAt, capturedAt);
         toUpdate.push(
           prisma.discoveredJob.update({
             where: { externalId: job.externalId },
@@ -76,25 +84,24 @@ export async function POST(req: Request) {
               roleTitle: job.roleTitle,
               location: job.location,
               applyUrl,
-              datePosted: stablePostingDate(
-                existing.datePosted,
-                job.datePosted,
-                existing.createdAt,
-                capturedAt,
-              ),
+              datePosted: nextDatePosted,
+              datePostedAt: Number.isFinite(postedMs) ? new Date(postedMs) : null,
               isClosed: job.isClosed,
               updatedAt: capturedAt,
             },
           }),
         );
       } else {
+        const nextDatePosted = initialPostingDate(job.datePosted, capturedAt);
+        const postedMs = postingTime(nextDatePosted, capturedAt, capturedAt);
         toCreate.push({
           externalId: job.externalId,
           company: job.company,
           roleTitle: job.roleTitle,
           location: job.location,
           applyUrl,
-          datePosted: initialPostingDate(job.datePosted, capturedAt),
+          datePosted: nextDatePosted,
+          datePostedAt: Number.isFinite(postedMs) ? new Date(postedMs) : null,
           jobType,
           isClosed: job.isClosed,
         });

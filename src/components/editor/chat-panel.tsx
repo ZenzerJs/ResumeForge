@@ -508,6 +508,10 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
             assembled += chunk.content;
             setStreamingContent(assembled);
           } else if (chunk.type === "tool_start") {
+            if (assembled) {
+              assembled = "";
+              setStreamingContent("");
+            }
             tools.push({
               id: chunk.id,
               name: chunk.name,

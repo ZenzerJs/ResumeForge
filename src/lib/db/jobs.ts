@@ -1,6 +1,7 @@
-import { Prisma } from "@prisma/client";
-import { isBoardEligible, jobMaxAgeDays } from "@/lib/jobs/expiry";
+import { Prisma, type WorkplaceType } from "@prisma/client";
+import { isBoardEligible, jobMaxAgeDays, postingTime } from "@/lib/jobs/expiry";
 import { prisma } from "@/lib/prisma";
+import { findFtsMatchingJobIds } from "@/lib/db/search-fts";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import {
   CURRENT_REQUIREMENTS_PARSER_VERSION,
@@ -18,14 +19,10 @@ import {
   extractPostingDateFromNotes,
   extractSalaryFromNotes,
   isPlaceholderDescription,
-  matchesWorkplaceFilter,
   type WorkplaceFilter,
 } from "@/lib/ingestion/helpers";
-import {
-  filterByPostedWithin,
-  type PostedWithin,
-} from "@/lib/jobs/posted-within";
-import { collapseDuplicateTrackerJobs } from "@/lib/jobs/posting-identity";
+import { type PostedWithin } from "@/lib/jobs/posted-within";
+import { collapseDuplicateTrackerJobs, extractRequisitionUrl } from "@/lib/jobs/posting-identity";
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
 
@@ -66,10 +63,75 @@ export interface UpdateJobInput {
 
 import { normalizeCompany } from "@/lib/company";
 
+const WITHIN_DAYS: Record<Exclude<PostedWithin, "all">, number> = {
+  "1d": 1,
+  "3d": 3,
+  "7d": 7,
+  "30d": 30,
+};
+
+export function inferJobWorkplaceType(notes?: string | null): WorkplaceType {
+  const loc = extractLocationFromNotes(notes).toLowerCase();
+  const hay = `${loc} ${(notes ?? "").toLowerCase()}`;
+  if (/\bremote\b/.test(hay)) return "REMOTE";
+  if (/\bhybrid\b/.test(hay)) return "HYBRID";
+  if (loc.length > 0) return "ON_SITE";
+  return "UNSPECIFIED";
+}
+
+export function computeJobDedupeKey(
+  company?: string | null,
+  roleTitle?: string | null,
+  notes?: string | null
+): string | null {
+  const reqUrl = extractRequisitionUrl(extractApplyUrlFromNotes(notes));
+  if (reqUrl) return `req:${reqUrl}`;
+  const normCompany = (company ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const normTitle = (roleTitle ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (normCompany && normTitle) return `ct:${normCompany}::${normTitle}`;
+  return null;
+}
+
+export function computeJobDerivedColumns(input: {
+  company?: string | null;
+  roleTitle?: string | null;
+  rawDescription?: string | null;
+  notes?: string | null;
+  createdAt?: Date;
+  now?: Date;
+}) {
+  const now = input.now ?? new Date();
+  const capturedAt = input.createdAt ?? now;
+  const rawPosted = extractPostingDateFromNotes(input.notes)?.trim() || null;
+  const cleanedPosted = rawPosted && !/^apply$/i.test(rawPosted) ? rawPosted : null;
+  return {
+    postedAt: postingTime(cleanedPosted, capturedAt, now),
+    workplaceType: inferJobWorkplaceType(input.notes),
+    isPlaceholder: isPlaceholderDescription(input.rawDescription),
+    salaryLabel: extractSalaryFromNotes(input.notes, input.rawDescription),
+    dedupeKey: computeJobDedupeKey(input.company, input.roleTitle, input.notes),
+  };
+}
+
 export async function createJob(input: CreateJobInput) {
+  const derived = computeJobDerivedColumns({
+    company: input.company,
+    roleTitle: input.roleTitle,
+    rawDescription: input.rawDescription,
+    notes: input.notes,
+  });
+
   const reqsJson = input.extractedRequirements
     ? serializeRequirementsWithMeta(input.extractedRequirements, "manual")
-    : !isPlaceholderDescription(input.rawDescription)
+    : !derived.isPlaceholder
       ? serializeRequirementsWithMeta(parseJobDescription(input.rawDescription), "auto")
       : JSON.stringify({ requiredSkills: [], preferredSkills: [], domainTerms: [] });
 
@@ -99,6 +161,7 @@ export async function createJob(input: CreateJobInput) {
       notes: input.notes || null,
       userId: input.userId ?? null,
       dossierId,
+      ...derived,
     },
     include: {
       variants: {
@@ -110,16 +173,20 @@ export async function createJob(input: CreateJobInput) {
     },
   });
 
-  const reqState = parseRequirementsState(job.extractedRequirements, job.rawDescription, job.extractFailure);
-  const isPlaceholder = isPlaceholderDescription(job.rawDescription);
+  const reqState = parseRequirementsState(
+    job.extractedRequirements,
+    job.rawDescription,
+    job.extractFailure,
+    derived.isPlaceholder
+  );
 
   return {
     ...job,
     extractedRequirements: reqState.extractedRequirements,
     requirementsStatus: reqState.requirementsStatus,
     requirementsSource: reqState.requirementsSource,
-    isPlaceholder,
-    hasFullDescription: !isPlaceholder,
+    isPlaceholder: derived.isPlaceholder,
+    hasFullDescription: !derived.isPlaceholder,
   };
 }
 
@@ -141,6 +208,25 @@ export async function updateJob(
   if (input.roleTitle !== undefined) dataToUpdate.roleTitle = input.roleTitle;
   if (input.notes !== undefined) dataToUpdate.notes = input.notes;
   if (input.rawDescription !== undefined) dataToUpdate.rawDescription = input.rawDescription;
+  if (
+    input.company !== undefined ||
+    input.roleTitle !== undefined ||
+    input.notes !== undefined ||
+    input.rawDescription !== undefined
+  ) {
+    const derived = computeJobDerivedColumns({
+      company: input.company !== undefined ? input.company : existing.company,
+      roleTitle: input.roleTitle !== undefined ? input.roleTitle : existing.roleTitle,
+      rawDescription: input.rawDescription !== undefined ? input.rawDescription : existing.rawDescription,
+      notes: input.notes !== undefined ? input.notes : existing.notes,
+      createdAt: existing.createdAt,
+    });
+    dataToUpdate.postedAt = derived.postedAt;
+    dataToUpdate.workplaceType = derived.workplaceType;
+    dataToUpdate.isPlaceholder = derived.isPlaceholder;
+    dataToUpdate.salaryLabel = derived.salaryLabel;
+    dataToUpdate.dedupeKey = derived.dedupeKey;
+  }
   if (input.extractedRequirements !== undefined) {
     dataToUpdate.extractedRequirements = serializeRequirementsWithMeta(
       input.extractedRequirements,
@@ -281,58 +367,120 @@ export async function getJobsList(query: JobListQuery = {}) {
     };
   }
 
-  const where: Prisma.JobWhereInput = {
-    AND: [
-      sharedOrSelfJobWhere(query.userId),
-      ...(query.scope === "tracked" && query.userId
-        ? [
-            {
-              OR: [
-                { userId: query.userId },
-                { applications: { some: { userId: query.userId } } },
-                { variants: { some: { masterResume: { userId: query.userId } } } },
-                {
-                  coverLetters: {
-                    some: {
-                      OR: [
-                        { userId: query.userId },
-                        { variant: { masterResume: { userId: query.userId } } },
-                      ],
-                    },
-                  },
-                },
-                { patchProposalBatches: { some: { userId: query.userId } } },
-              ],
-            } satisfies Prisma.JobWhereInput,
-          ]
-        : []),
+  const personalHistoryWhere = (uid: string): Prisma.JobWhereInput => ({
+    OR: [
+      { userId: uid },
+      { applications: { some: { userId: uid } } },
+      { variants: { some: { masterResume: { userId: uid } } } },
+      {
+        coverLetters: {
+          some: {
+            OR: [
+              { userId: uid },
+              { variant: { masterResume: { userId: uid } } },
+            ],
+          },
+        },
+      },
+      { patchProposalBatches: { some: { userId: uid } } },
+    ],
+  });
+
+  const now = new Date();
+  const postedWithin = query.postedWithin ?? "all";
+  const workplace = query.workplace ?? "all";
+  const expiryCutoff = new Date(now.getTime() - jobMaxAgeDays() * 86_400_000);
+  const notExpiredFilter: Prisma.JobWhereInput = {
+    OR: [
+      { postedAt: { gte: expiryCutoff } },
+      { AND: [{ postedAt: null }, { createdAt: { gte: expiryCutoff } }] },
     ],
   };
 
-  if (query.q?.trim()) {
-    const q = query.q.trim();
-    where.OR = [
-      { company: { contains: q, mode: "insensitive" } },
-      { roleTitle: { contains: q, mode: "insensitive" } },
-      { notes: { contains: q, mode: "insensitive" } },
-      { rawDescription: { contains: q, mode: "insensitive" } },
-    ];
+  const andFilters: Prisma.JobWhereInput[] = [sharedOrSelfJobWhere(query.userId)];
+
+  if (query.scope === "tracked" && query.userId) {
+    andFilters.push(personalHistoryWhere(query.userId));
+  } else if (query.userId) {
+    andFilters.push({ OR: [personalHistoryWhere(query.userId), notExpiredFilter] });
+  } else {
+    andFilters.push(notExpiredFilter);
   }
 
-  if (query.location?.trim()) {
-    const loc = query.location.trim();
-    const locationFilter: Prisma.JobWhereInput = {
+  const trimmedQ = query.q?.trim();
+  const trimmedLoc = query.location?.trim();
+
+  const qFtsIds = trimmedQ
+    ? await findFtsMatchingJobIds(trimmedQ, { userId: query.userId ?? undefined })
+    : null;
+
+  if (trimmedQ) {
+    const qOr: Prisma.JobWhereInput[] = [
+      { company: { contains: trimmedQ, mode: "insensitive" } },
+      { roleTitle: { contains: trimmedQ, mode: "insensitive" } },
+      { notes: { contains: trimmedQ, mode: "insensitive" } },
+    ];
+    if (qFtsIds !== null) {
+      if (qFtsIds.length > 0) {
+        qOr.push({ id: { in: qFtsIds } });
+      }
+    } else {
+      qOr.push({ rawDescription: { contains: trimmedQ, mode: "insensitive" } });
+    }
+    andFilters.push({ OR: qOr });
+  }
+
+  if (trimmedLoc) {
+    // Location matches notes metadata and rawDescription (never company or roleTitle,
+    // avoiding city-in-company false positives while still matching pasted jobs).
+    andFilters.push({
       OR: [
-        { notes: { contains: loc, mode: "insensitive" } },
-        { rawDescription: { contains: loc, mode: "insensitive" } },
+        { notes: { contains: trimmedLoc, mode: "insensitive" } },
+        { rawDescription: { contains: trimmedLoc, mode: "insensitive" } },
       ],
-    };
-    const existingAnd = where.AND
-      ? Array.isArray(where.AND)
-        ? where.AND
-        : [where.AND]
-      : [];
-    where.AND = [...existingAnd, locationFilter];
+    });
+  }
+
+  if (postedWithin !== "all") {
+    const withinCutoff = new Date(now.getTime() - WITHIN_DAYS[postedWithin] * 86_400_000);
+    andFilters.push({
+      OR: [
+        { postedAt: { gte: withinCutoff } },
+        { AND: [{ postedAt: null }, { createdAt: { gte: withinCutoff } }] },
+      ],
+    });
+  }
+
+  if (workplace !== "all") {
+    if (workplace === "remote") {
+      andFilters.push({
+        OR: [
+          { workplaceType: "REMOTE" },
+          { notes: { contains: "remote", mode: "insensitive" } },
+        ],
+      });
+    } else if (workplace === "hybrid") {
+      andFilters.push({
+        OR: [
+          { workplaceType: "HYBRID" },
+          { notes: { contains: "hybrid", mode: "insensitive" } },
+        ],
+      });
+    } else if (workplace === "onsite") {
+      andFilters.push({
+        OR: [
+          { workplaceType: "ON_SITE" },
+          {
+            AND: [
+              { workplaceType: "UNSPECIFIED" },
+              { notes: { contains: "Location:", mode: "insensitive" } },
+              { NOT: { notes: { contains: "remote", mode: "insensitive" } } },
+              { NOT: { notes: { contains: "hybrid", mode: "insensitive" } } },
+            ],
+          },
+        ],
+      });
+    }
   }
 
   const rawStatus = query.status;
@@ -348,7 +496,7 @@ export async function getJobsList(query: JobListQuery = {}) {
     const includesSaved = statuses.includes("SAVED");
     if (!query.userId) {
       if (!includesSaved) {
-        where.id = "__none__";
+        andFilters.push({ id: "__none__" });
       }
     } else {
       const statusCondition: Prisma.JobWhereInput = !includesSaved
@@ -379,140 +527,141 @@ export async function getJobsList(query: JobListQuery = {}) {
               },
             ],
           };
-      const existingAnd = where.AND
-        ? Array.isArray(where.AND)
-          ? where.AND
-          : [where.AND]
-        : [];
-      where.AND = [...existingAnd, statusCondition];
+      andFilters.push(statusCondition);
     }
   }
 
-  const now = new Date();
-  const postedWithin = query.postedWithin ?? "all";
-  const workplace = query.workplace ?? "all";
+  const where: Prisma.JobWhereInput = { AND: andFilters };
   const start = (page - 1) * limit;
-  let cursor: string | undefined;
-  type RawJobRow = Omit<
-    Prisma.JobGetPayload<{ include: typeof jobListInclude }>,
-    "normalized" | "formattedJd"
-  > & {
-    patchProposalBatches?: { id: string }[];
-  };
-  type EligibleJobEntry = ReturnType<typeof withViewerOutcome<RawJobRow>> & {
-    applications: RawJobRow["applications"];
-    rawDescription: string;
-    extractedRequirements: string;
-    patchProposalBatches?: { id: string }[];
-  };
-  const eligible: EligibleJobEntry[] = [];
 
-  for (;;) {
-    const jobs = await prisma.job.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: 500,
-      omit: {
-        normalized: true,
-        formattedJd: true,
+  // Phase 1: Fetch lightweight dedupe & ranking keys across matching rows (no rawDescription,
+  // normalized, formattedJd, or full relation payloads) so cross-page deduplication, totals,
+  // and proposal-batch history ranking stay 100% exact.
+  const lightweightRows = await prisma.job.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      userId: true,
+      company: true,
+      roleTitle: true,
+      source: true,
+      notes: true,
+      isPlaceholder: true,
+      createdAt: true,
+      extractedRequirements: true,
+      applications: {
+        where: query.userId ? { userId: query.userId } : { id: "__none__" },
+        select: { status: true, appliedAt: true, variantId: true },
       },
-      include: {
-        ...jobIncludeForViewer(query.userId),
-        patchProposalBatches: {
-          where: query.userId ? { userId: query.userId } : { id: "__none__" },
-          select: { id: true },
-        },
+      variants: {
+        where: query.userId ? { masterResume: { userId: query.userId } } : { id: "__none__" },
+        select: { id: true },
       },
-    });
+      coverLetters: {
+        where: query.userId
+          ? {
+              OR: [
+                { userId: query.userId },
+                { variant: { masterResume: { userId: query.userId } } },
+              ],
+            }
+          : { id: "__none__" },
+        select: { id: true },
+      },
+      patchProposalBatches: {
+        where: query.userId ? { userId: query.userId } : { id: "__none__" },
+        select: { id: true },
+      },
+    },
+  });
 
-    for (const job of jobs) {
-      const hasPersonalHistory = Boolean(
-        query.userId && (
-          job.userId === query.userId ||
-          job.applications?.length ||
-          job.variants?.length ||
-          job.coverLetters?.length ||
-          ("patchProposalBatches" in job &&
-            Array.isArray(job.patchProposalBatches) &&
-            job.patchProposalBatches.length)
-        )
-      );
-      const posted = extractPostingDateFromNotes(job.notes)?.trim() || null;
-      const cleanedPosted = posted && !/^apply$/i.test(posted) ? posted : null;
-      if (query.scope === "tracked" && !hasPersonalHistory) continue;
-      if (!hasPersonalHistory && !isBoardEligible(cleanedPosted, job.createdAt, now)) continue;
+  const allCandidates = lightweightRows.map((job) => ({
+    ...withViewerOutcome(job, query.userId),
+    applications: job.applications ?? [],
+  }));
 
-      const item = withViewerOutcome(job, query.userId);
-      const statuses = (Array.isArray(rawStatus) ? rawStatus : [rawStatus]).filter(
-        (status) => (status as string) !== "ALL"
-      );
-      if (!isAllStatus && !statuses.includes(item.status)) continue;
-      if (postedWithin !== "all" &&
-          filterByPostedWithin([item], postedWithin, () => cleanedPosted, () => job.createdAt, now).length === 0) continue;
-      if (workplace !== "all" && !matchesWorkplaceFilter(job.notes, workplace)) continue;
-
-      eligible.push({
-        ...(item as ReturnType<typeof withViewerOutcome<RawJobRow>>),
-        applications: job.applications ?? [],
-        rawDescription: job.rawDescription,
-        extractedRequirements: job.extractedRequirements,
-        patchProposalBatches:
-          "patchProposalBatches" in job && Array.isArray(job.patchProposalBatches)
-            ? job.patchProposalBatches
-            : undefined,
-      });
+  const allDeduped = collapseDuplicateTrackerJobs(allCandidates);
+  const total = allDeduped.length;
+  let appliedCount = 0;
+  let interviewingCount = 0;
+  for (const job of allDeduped) {
+    if (job.status === "APPLIED" || job.status === "INTERVIEWING" || job.status === "OFFER") {
+      appliedCount += 1;
     }
-    if (jobs.length < 500) break;
-    cursor = jobs[jobs.length - 1].id;
+    if (job.status === "INTERVIEWING") {
+      interviewingCount += 1;
+    }
   }
 
-  const deduped = collapseDuplicateTrackerJobs(eligible);
-  const total = deduped.length;
-  let applied = 0;
-  let interviewing = 0;
+  const pageSlice = allDeduped.slice(start, start + limit);
+  const pageIds = pageSlice.map((job) => job.id);
+
+  // Phase 2: Hydrate full list-view relations ONLY for the current page (<= limit rows),
+  // still omitting rawDescription, normalized, and formattedJd.
+  const hydratedRows =
+    pageIds.length > 0
+      ? await prisma.job.findMany({
+          where: { id: { in: pageIds } },
+          omit: {
+            rawDescription: true,
+            normalized: true,
+            formattedJd: true,
+          },
+          include: jobIncludeForViewer(query.userId),
+        })
+      : [];
+
+  const hydratedById = new Map(hydratedRows.map((row) => [row.id, row]));
+  const deduped = pageIds
+    .map((id) => hydratedById.get(id))
+    .filter((row): row is (typeof hydratedRows)[number] => Boolean(row))
+    .map((job) => ({
+      ...withViewerOutcome(job, query.userId),
+      applications: job.applications ?? [],
+    }));
+
+  const data: Array<
+    Omit<
+      Prisma.JobGetPayload<{ include: typeof jobListInclude }>,
+      "applications" | "extractedRequirements" | "status" | "rawDescription" | "normalized" | "formattedJd"
+    > & {
+      status: JobStatus;
+      appliedAt: Date | null;
+      appliedVariantId: string | null;
+      extractedRequirements: JobRequirements;
+      requirementsStatus: RequirementsExtractionStatus;
+      requirementsSource: JobRequirementsSource;
+      isPlaceholder: boolean;
+      hasFullDescription: boolean;
+      salaryLabel: string | null;
+    }
+  > = [];
+
   for (const entry of deduped) {
-    if (entry.status === "APPLIED" || entry.status === "INTERVIEWING" || entry.status === "OFFER") {
-      applied++;
-    }
-    if (entry.status === "INTERVIEWING") {
-      interviewing++;
-    }
-  }
-
-  const data: Array<Omit<Prisma.JobGetPayload<{ include: typeof jobListInclude }>, "applications" | "extractedRequirements" | "status" | "rawDescription" | "normalized" | "formattedJd"> & {
-    status: JobStatus;
-    appliedAt: Date | null;
-    appliedVariantId: string | null;
-    extractedRequirements: JobRequirements;
-    requirementsStatus: RequirementsExtractionStatus;
-    requirementsSource: JobRequirementsSource;
-    isPlaceholder: boolean;
-    hasFullDescription: boolean;
-    salaryLabel: string | null;
-  }> = [];
-
-  for (const entry of deduped.slice(start, start + limit)) {
-    // The scoped proposal lookup and heavy JD JSON blobs must not leak into board list responses.
     const {
-      patchProposalBatches: _internal,
       applications: _applications,
+      rawDescription: _rawDescription,
       normalized: _normalized,
       formattedJd: _formattedJd,
-      rawDescription,
       extractedRequirements,
       ...visible
-    } = entry as EligibleJobEntry & { normalized?: unknown; formattedJd?: unknown };
-    void _internal;
+    } = entry as typeof entry & {
+      rawDescription?: string;
+      normalized?: unknown;
+      formattedJd?: unknown;
+    };
     void _applications;
+    void _rawDescription;
     void _normalized;
     void _formattedJd;
+    const isPlaceholder = Boolean(entry.isPlaceholder);
     const reqState = parseRequirementsState(
       extractedRequirements,
-      rawDescription,
-      entry.extractFailure
+      undefined,
+      entry.extractFailure,
+      isPlaceholder
     );
-    const isPlaceholder = isPlaceholderDescription(rawDescription);
     data.push({
       ...visible,
       extractedRequirements: reqState.extractedRequirements,
@@ -520,7 +669,7 @@ export async function getJobsList(query: JobListQuery = {}) {
       requirementsSource: reqState.requirementsSource,
       isPlaceholder,
       hasFullDescription: !isPlaceholder,
-      salaryLabel: extractSalaryFromNotes(entry.notes, rawDescription),
+      salaryLabel: entry.salaryLabel ?? extractSalaryFromNotes(entry.notes, null),
     });
   }
 
@@ -531,7 +680,7 @@ export async function getJobsList(query: JobListQuery = {}) {
       limit,
       total,
       totalPages: Math.max(1, Math.ceil(total / limit)),
-      counts: { applied, interviewing },
+      counts: { applied: appliedCount, interviewing: interviewingCount },
     },
   };
 }
@@ -691,7 +840,8 @@ export function isManuallyEditedRequirements(jsonStr: string): boolean {
 export function parseRequirementsState(
   jsonStr: string,
   rawDescription?: string | null,
-  extractFailure?: string | null
+  extractFailure?: string | null,
+  isPlaceholderOverride?: boolean
 ): {
   extractedRequirements: JobRequirements;
   requirementsStatus: RequirementsExtractionStatus;
@@ -705,7 +855,10 @@ export function parseRequirementsState(
       extractedRequirements.preferredSkills.length +
       extractedRequirements.domainTerms.length >
     0;
-  const isPlaceholder = isPlaceholderDescription(rawDescription);
+  const isPlaceholder =
+    isPlaceholderOverride !== undefined
+      ? isPlaceholderOverride
+      : isPlaceholderDescription(rawDescription);
   const requirementsSource: JobRequirementsSource = meta
     ? meta.source
     : hasAny

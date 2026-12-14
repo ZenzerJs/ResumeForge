@@ -8,6 +8,7 @@ import {
 import { sanitizeError } from "../redact";
 import { safeFetch } from "@/lib/security/safe-fetch";
 import { isServerManagedLocalConfig, resolveProviderCredentialsWithHostPolicy } from "./credentials";
+import { consumeSseStream, isEventStreamResponse } from "./sse";
 
 function resolveCustomCredentials(config: ProviderConfig) {
   const isServerManagedOllama =
@@ -103,6 +104,86 @@ export function toOpenAIChatMessages(messages: ChatMessageInput[]): Array<Record
   });
 }
 
+export type ChatTextDeltaCallback = (delta: string) => void;
+
+/**
+ * Parses an OpenAI-compatible SSE stream into a ChatCompletionResult while emitting text deltas live.
+ */
+export async function parseOpenAICompatibleChatResponse(
+  res: Response,
+  onTextDelta?: ChatTextDeltaCallback
+): Promise<ChatCompletionResult> {
+  if (onTextDelta && res.body && isEventStreamResponse(res)) {
+    let content = "";
+    const toolCallAcc = new Map<number, { id: string; name: string; arguments: string }>();
+
+    await consumeSseStream(res.body, ({ data }) => {
+      const trimmed = data.trim();
+      if (!trimmed || trimmed === "[DONE]") return;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+      const delta = parsed?.choices?.[0]?.delta;
+      if (!delta) return;
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        content += delta.content;
+        onTextDelta(delta.content);
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = typeof tc.index === "number" ? tc.index : 0;
+          let entry = toolCallAcc.get(idx);
+          if (!entry) {
+            entry = { id: tc.id || crypto.randomUUID(), name: "", arguments: "" };
+            toolCallAcc.set(idx, entry);
+          } else if (tc.id) {
+            entry.id = tc.id;
+          }
+          if (typeof tc.function?.name === "string") {
+            entry.name += tc.function.name;
+          }
+          if (typeof tc.function?.arguments === "string") {
+            entry.arguments += tc.function.arguments;
+          }
+        }
+      }
+    });
+
+    const toolCalls: ChatToolCall[] = Array.from(toolCallAcc.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([, tc]) => ({
+        id: tc.id,
+        name: tc.name || "unknown",
+        arguments: tc.arguments || "{}",
+      }));
+
+    return { content, toolCalls };
+  }
+
+  const data = await res.json();
+  const choice = data.choices?.[0]?.message;
+  const content = choice?.content || "";
+  const rawToolCalls = choice?.tool_calls || [];
+
+  if (onTextDelta && content) {
+    onTextDelta(content);
+  }
+
+  return {
+    content,
+    toolCalls: rawToolCalls.map((tc: any) => ({
+      id: tc.id || crypto.randomUUID(),
+      name: tc.function?.name || tc.name || "unknown",
+      arguments: typeof tc.function?.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {}),
+    })),
+  };
+}
+
 /**
  * Multi-turn chat completion via a Custom OpenAI-compatible endpoint.
  * Supports function/tool calling in OpenAI format.
@@ -111,6 +192,7 @@ export async function chatCustom(
   config: ProviderConfig,
   messages: ChatMessageInput[],
   tools: any[],
+  onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveCustomCredentials(config);
   const model = config.model?.trim() || "default";
@@ -122,7 +204,12 @@ export async function chatCustom(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
 
-  const body: any = { model, messages: toOpenAIChatMessages(messages), temperature: 0.4 };
+  const body: any = {
+    model,
+    messages: toOpenAIChatMessages(messages),
+    temperature: 0.4,
+    ...(onTextDelta ? { stream: true } : {}),
+  };
   if (tools.length > 0) {
     body.tools = tools;
     body.tool_choice = "auto";
@@ -145,19 +232,7 @@ export async function chatCustom(
     throw new Error(sanitizeError(`Custom endpoint chat failed (${res.status}): ${errBody}`));
   }
 
-  const data = await res.json();
-  const choice = data.choices?.[0]?.message;
-  const content = choice?.content || "";
-  const rawToolCalls = choice?.tool_calls || [];
-
-  return {
-    content,
-    toolCalls: rawToolCalls.map((tc: any) => ({
-      id: tc.id || crypto.randomUUID(),
-      name: tc.function?.name || tc.name || "unknown",
-      arguments: typeof tc.function?.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {}),
-    })),
-  };
+  return parseOpenAICompatibleChatResponse(res, onTextDelta);
 }
 
 /**

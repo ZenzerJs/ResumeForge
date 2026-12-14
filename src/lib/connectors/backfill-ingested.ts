@@ -47,6 +47,8 @@ export async function backfillIngestedJobs(
     scanned += batch.length;
     lastId = batch[batch.length - 1].id;
 
+    const pendingUpdates: Array<ReturnType<typeof prisma.ingestedJob.updateMany>> = [];
+
     for (const row of batch) {
       if (ParsedIngestedRequirementsSchema.safeParse(row.parsedRequirements).success) continue;
       pending += 1;
@@ -57,27 +59,39 @@ export async function backfillIngestedJobs(
         location: row.location,
       });
 
-      // Guard against concurrent connector ingestion changing the row mid-backfill.
-      const result = await prisma.ingestedJob.updateMany({
-        where: {
-          id: row.id,
-          description: row.description,
-          location: row.location,
-          workplaceType: row.workplaceType,
-          updatedAt: row.updatedAt,
-        },
-        data: {
-          lat: enrichment.lat,
-          lng: enrichment.lng,
-          cityNorm: enrichment.cityNorm,
-          parsedRequirements: enrichment.parsedRequirements as unknown as Prisma.InputJsonValue,
-        },
-      });
+      // Guard against concurrent connector ingestion changing the row mid-backfill
+      // without comparing multi-KB description text in the SQL WHERE clause.
+      pendingUpdates.push(
+        prisma.ingestedJob.updateMany({
+          where: {
+            id: row.id,
+            location: row.location,
+            workplaceType: row.workplaceType,
+            updatedAt: row.updatedAt,
+          },
+          data: {
+            lat: enrichment.lat,
+            lng: enrichment.lng,
+            cityNorm: enrichment.cityNorm,
+            parsedRequirements: enrichment.parsedRequirements as unknown as Prisma.InputJsonValue,
+          },
+        })
+      );
+    }
 
-      if (result.count === 1) {
-        updated += 1;
-      } else {
-        skippedRace += 1;
+    const UPDATE_BATCH_SIZE = 50;
+    for (let i = 0; i < pendingUpdates.length; i += UPDATE_BATCH_SIZE) {
+      const chunk = pendingUpdates.slice(i, i + UPDATE_BATCH_SIZE);
+      const results =
+        typeof prisma.$transaction === "function"
+          ? await prisma.$transaction(chunk)
+          : await Promise.all(chunk);
+      for (const result of results) {
+        if (result.count === 1) {
+          updated += 1;
+        } else {
+          skippedRace += 1;
+        }
       }
     }
 

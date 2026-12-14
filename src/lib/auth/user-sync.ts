@@ -4,6 +4,7 @@ import { normalizeEmail } from "@/lib/security/passwords";
 import { USERNAME_MAX, USERNAME_MIN, UsernameSchema } from "@/lib/security/usernames";
 import { isDemoMode } from "@/lib/demo-mode";
 import { SEED_SAMPLE_EVIDENCE_IDS } from "@/lib/seed-sample-ids";
+import { invalidateSessionVersionCache } from "@/lib/security/auth-request";
 
 type UserDb = Pick<PrismaClient, "user">;
 
@@ -198,4 +199,5 @@ export async function syncPasswordChangeToLegacyUser(
       },
     })
     .catch(() => undefined);
+  invalidateSessionVersionCache(userId);
 }

@@ -215,7 +215,12 @@ function sanitizeElementTree(doc: Document, root: Element): void {
   }
 }
 
+const SCRIPT_OR_STYLE_TAG_RE = /<(?:[A-Za-z_][A-Za-z0-9._-]*:)?(?:script|style)(?=[\s>/])/i;
+
 function stripRawScriptAndStyleBlocks(raw: string): string {
+  if (!SCRIPT_OR_STYLE_TAG_RE.test(raw)) {
+    return raw;
+  }
   const out: string[] = [];
   let cursor = 0;
 
@@ -327,6 +332,21 @@ function stripRawScriptAndStyleBlocks(raw: string): string {
   return out.join("");
 }
 
+let cachedDomParser: DOMParser | null = null;
+let cachedXmlSerializer: XMLSerializer | null = null;
+
+function getDefaultDomParser(): DOMParser | null {
+  if (typeof DOMParser === "undefined") return null;
+  if (!cachedDomParser) cachedDomParser = new DOMParser();
+  return cachedDomParser;
+}
+
+function getDefaultXmlSerializer(): XMLSerializer | null {
+  if (typeof XMLSerializer === "undefined") return null;
+  if (!cachedXmlSerializer) cachedXmlSerializer = new XMLSerializer();
+  return cachedXmlSerializer;
+}
+
 export function sanitizeTypstSvg(
   rawSvg: string,
   options?: { domParser?: DOMParser; xmlSerializer?: XMLSerializer }
@@ -335,10 +355,8 @@ export function sanitizeTypstSvg(
     return { ok: false, error: "Preview SVG is empty." };
   }
 
-  const parser =
-    options?.domParser ?? (typeof DOMParser !== "undefined" ? new DOMParser() : null);
-  const serializer =
-    options?.xmlSerializer ?? (typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null);
+  const parser = options?.domParser ?? getDefaultDomParser();
+  const serializer = options?.xmlSerializer ?? getDefaultXmlSerializer();
 
   if (!parser || !serializer) {
     return {

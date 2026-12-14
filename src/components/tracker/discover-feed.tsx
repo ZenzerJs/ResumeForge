@@ -36,6 +36,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { fetchEvidenceCached } from "@/lib/client-cache";
 import { isSafeHref } from "@/lib/security/safe-url";
 import { type PostedWithin } from "@/lib/jobs/posted-within";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -348,10 +349,12 @@ export function DiscoverFeed() {
       try {
         const demoConfig = await fetchDemoConfig();
         if (!demoConfig?.demoMode) {
-          const res = await fetch("/api/evidence");
-          const json = await readJsonSafe(res);
-          if (res.ok && json?.success && Array.isArray(json.data)) {
-            for (const item of json.data as Array<{ tags?: string[] }>) {
+          const json = await fetchEvidenceCached<{
+            success?: boolean;
+            data?: Array<{ tags?: string[] }>;
+          }>();
+          if (json?.success && Array.isArray(json.data)) {
+            for (const item of json.data) {
               if (Array.isArray(item.tags)) {
                 item.tags.forEach((t: string) => skillSet.add(t.toLowerCase()));
               }
@@ -391,7 +394,6 @@ export function DiscoverFeed() {
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   const fetchIngestedJobs = useCallback(async () => {
-    if (!skillsInitialized) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
@@ -489,7 +491,6 @@ export function DiscoverFeed() {
     canadianOnly,
     postedWithin,
     evidenceChecked,
-    skillsInitialized,
     hasEvidence,
     clientSkills.length,
   ]);
@@ -1234,7 +1235,7 @@ export function DiscoverFeed() {
               return (
                 <div
                   key={j.id}
-                  className="flex flex-col justify-between gap-4 rounded-xl surface-raised card-lift p-4"
+                  className="cv-card flex flex-col justify-between gap-4 rounded-xl surface-raised card-lift p-4"
                   data-testid={`job-card-${j.id}`}
                 >
                   <div className="min-w-0 flex flex-col gap-2">

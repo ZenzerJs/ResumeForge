@@ -75,6 +75,7 @@ model EvidenceItem {
   @@index([userId])
   @@index([userId, status])
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, updatedAt(sort: Desc)])
 }
 
 model Bullet {
@@ -109,6 +110,11 @@ model Job {
   normalized            Json?
   formattedJd           Json?
   extractFailure        String?
+  postedAt              DateTime?
+  workplaceType         WorkplaceType   @default(UNSPECIFIED)
+  isPlaceholder         Boolean         @default(false)
+  salaryLabel           String?
+  dedupeKey             String?
   createdAt             DateTime        @default(now())
 
   variants              ResumeVariant[]
@@ -121,6 +127,10 @@ model Job {
 
   @@index([userId])
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, status, createdAt(sort: Desc)])
+  @@index([postedAt(sort: Desc), createdAt(sort: Desc)])
+  @@index([workplaceType])
+  @@index([dedupeKey])
   @@index([dossierId])
 }
 
@@ -213,6 +223,8 @@ model ResumeVariant {
   applications    JobApplication[]
 
   @@index([masterResumeId])
+  @@index([masterResumeId, createdAt(sort: Desc)])
+  @@index([masterResumeId, updatedAt(sort: Desc)])
   @@index([jobId])
 }
 
@@ -232,6 +244,7 @@ model JobApplication {
 
   @@unique([userId, jobId])
   @@index([userId, status])
+  @@index([jobId])
 }
 
 model ApplicationEvent {
@@ -263,6 +276,7 @@ model Patch {
   citations         PatchCitation[]
 
   @@index([variantId])
+  @@index([variantId, createdAt(sort: Asc)])
 }
 
 // Additive normalized citation storage. Legacy evidenceCitations remains readable.
@@ -344,6 +358,7 @@ model DiscoveredJob {
   location          String
   applyUrl          String
   datePosted        String?
+  datePostedAt      DateTime?
   jobType           String   @default("Internship") // Internship | Co-op | Full-time
   extractedKeywords String   @default("[]") // JSON array of extracted stack tags
   isClosed          Boolean  @default(false)
@@ -353,6 +368,7 @@ model DiscoveredJob {
   @@index([company])
   @@index([isClosed])
   @@index([isClosed, createdAt(sort: Desc)])
+  @@index([isClosed, datePostedAt(sort: Desc), createdAt(sort: Desc)])
 }
 
 // Task 7.9: Master Resume Overwrite Pre-Save Snapshot History
