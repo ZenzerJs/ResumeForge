@@ -194,7 +194,7 @@ export function LandingShowcase({
                   id="im1"
                   width="2048"
                   height="2048"
-                  href=".avif"
+                  href="/landing/hero-1.webp"
                 />
               </g>
               <g id="layer-3-document-2-bottom-right" className="part p2">
@@ -203,7 +203,7 @@ export function LandingShowcase({
                   id="im2"
                   width="2048"
                   height="2048"
-                  href=".avif"
+                  href="/landing/hero-2.webp"
                 />
               </g>
               <g id="layer-4-document-1-front-center" className="part p3">
@@ -212,7 +212,7 @@ export function LandingShowcase({
                   id="im3"
                   width="2048"
                   height="2048"
-                  href=".avif"
+                  href="/landing/hero-3.webp"
                 />
               </g>
               <g id="layer-5-paperclip" className="part p4">
@@ -221,7 +221,7 @@ export function LandingShowcase({
                   id="im4"
                   width="2048"
                   height="2048"
-                  href=".avif"
+                  href="/landing/hero-4.webp"
                 />
               </g>
               <g id="layer-6-annotation-sheet" className="part p5">
@@ -230,7 +230,7 @@ export function LandingShowcase({
                   id="im5"
                   width="2048"
                   height="2048"
-                  href=".avif"
+                  href="/landing/hero-5.webp"
                 />
               </g>
               <g filter="url(#heroCast)" opacity=".47">
@@ -271,43 +271,43 @@ export function LandingShowcase({
                   id="asset0"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-6.webp"
                 />
                 <image
                   id="asset1"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-7.webp"
                 />
                 <image
                   id="asset2"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-8.webp"
                 />
                 <image
                   id="asset3"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-9.webp"
                 />
                 <image
                   id="asset4"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-10.webp"
                 />
                 <image
                   id="asset5"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-11.webp"
                 />
                 <image
                   id="asset6"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/folder-12.webp"
                 />
                 <clipPath id="pocket">
                   <path d="M50 -100H1850L1670 1450 420 1735Z" />
@@ -761,37 +761,37 @@ export function LandingShowcase({
                   id="scan0"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-13.webp"
                 />
                 <image
                   id="scan1"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-14.webp"
                 />
                 <image
                   id="scan2"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-15.webp"
                 />
                 <image
                   id="scan3"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-16.webp"
                 />
                 <image
                   id="scan4"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-17.webp"
                 />
                 <image
                   id="scan5"
                   width="2048"
                   height="2048"
-                  data-src=".avif"
+                  data-src="/landing/match-18.webp"
                 />
                 <clipPath id="optics">
                   <ellipse rx="246" ry="235" />
