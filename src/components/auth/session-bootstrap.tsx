@@ -72,6 +72,7 @@ export function SessionBootstrap({
       const pending = revalidateSessionOnFocus();
       if (!pending) return;
       void pending.then((next) => {
+        if (next.error) return;
         const prevId = previous?.data?.id ?? null;
         const nextId = next.data?.id ?? null;
         const prevGuest = Boolean(previous?.guest);
