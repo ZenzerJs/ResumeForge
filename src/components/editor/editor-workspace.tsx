@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useDeferredValue } from "react";
+import { PaperNavigation } from "./paper-navigation";
+import type { PaperTarget } from "@/lib/editor/paper-targets";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -34,6 +36,8 @@ import {
   Briefcase,
   RotateCcw,
   Undo2,
+  Redo2,
+  LayoutTemplate,
   X,
   MoreHorizontal,
 } from "lucide-react";
@@ -64,7 +68,8 @@ import {
   isCustomGuestDraftSource,
 } from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
-import { resolveDefaultEditorMode, createBlankResumeTypst } from "@/lib/editor/mode-utils";
+import { resolveDefaultEditorMode, createBlankResumeTypst, parseTypstToStructuredModel, serializeStructuredModelToTypst, legacyFormToResumeDocument } from "@/lib/editor/mode-utils";
+import { defaultDesign } from "@/lib/editor/resume-design";
 import { isResumeLayoutV2Enabled } from "@/lib/typst/resume-document";
 import {
   buildLibraryHref,
@@ -73,7 +78,7 @@ import {
   type ApplicationAccountScope,
 } from "@/lib/tailor/application-context";
 
-const STORAGE_KEY = "resumeforge_typst_source";
+import { exampleSource, examples } from "@/lib/editor/examples";
 const COMPILE_DEBOUNCE_MS = 400;
 const SOURCE_PERSIST_MS = 500;
 
@@ -180,11 +185,16 @@ export function EditorWorkspace() {
   const variantIdParam = searchParams.get("variantId");
   const resumeIdParam = searchParams.get("resumeId");
 
+  const requested = searchParams.get("example");
+  const example = !variantIdParam && !resumeIdParam && requested && Object.hasOwn(examples, requested)
+    ? requested as keyof typeof examples : null;
+  const storageKey = example ? "resumeforge_editor_example_" + example : "resumeforge_typst_source";
   const [source, setSource] = useState<string>("");
   const [baselineSource, setBaselineSource] = useState<string>("");
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; line?: number; column?: number } | null>(null);
   const [isCompiling, setIsCompiling] = useState<boolean>(false);
+  const [paperTarget, setPaperTarget] = useState<PaperTarget | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspacePanelTab>("editor");
   const modeParam = normalizeEditorModeParam(searchParams.get("mode"));
   const hasExplicitModeRef = useRef<boolean>(modeParam !== null);
@@ -193,6 +203,7 @@ export function EditorWorkspace() {
     modeParam === "code" ? "code" : "visual"
   );
   const handleEditorModeChange = useCallback((nextMode: "code" | "visual") => {
+    if(nextMode==="code")setPaperTarget(null);
     hasExplicitModeRef.current = true;
     setEditorMode(nextMode);
   }, []);
@@ -444,14 +455,14 @@ export function EditorWorkspace() {
     try {
       const res = await fetch("/templates/starter-resume.typ");
       if (res.ok) {
-        const text = await res.text();
-        if (process.env.NEXT_PUBLIC_RESUME_LAYOUT_V2 === "true") {
-          const [{ parseTypstToStructuredModel, legacyFormToResumeDocument }, { renderResumeDocument }] = await Promise.all([
-            import("@/lib/editor/mode-utils"), import("@/lib/typst/resume-document"),
-          ]);
-          return renderResumeDocument(legacyFormToResumeDocument(parseTypstToStructuredModel(text)));
+        const starter = parseTypstToStructuredModel(await res.text());
+        starter.design = defaultDesign;
+        starter.fontSize = "10.5pt";
+        if (isResumeLayoutV2Enabled()) {
+          const { renderResumeDocument } = await import("@/lib/typst/resume-document");
+          return renderResumeDocument(legacyFormToResumeDocument(starter));
         }
-        return text;
+        return serializeStructuredModelToTypst(starter);
       }
     } catch {
       // Fallback
@@ -505,6 +516,7 @@ export function EditorWorkspace() {
     const generation = ++loadGeneration.current;
     const current = () => generation === loadGeneration.current;
     hasResolvedDocModeRef.current = false;
+    setPaperTarget(null);
     setIsLoadingDocument(true);
     setDocumentError(null);
     const persistedAiPatched =
@@ -516,12 +528,19 @@ export function EditorWorkspace() {
       if (current()) {
         setIsDemoMode(Boolean(demoConfig?.demoMode));
       }
+      if (!current()) return;
+      if (example) {
+        setSource(localStorage.getItem(storageKey) || exampleSource(example));
+        setDocMetadata({type:"LOCAL_FALLBACK", title:examples[example]});
+        setIsLoadingDocument(false);
+        return;
+      }
       if (demoConfig?.demoMode) {
         initializeDemoSamples();
-        const personalSource = localStorage.getItem(STORAGE_KEY);
+        const personalSource = localStorage.getItem(storageKey);
         if (personalSource?.trim()) clearDemoSamplesForPersonalResume(personalSource);
         await loadFrozenMasterSnapshot();
-        const localSource = localStorage.getItem(STORAGE_KEY);
+        const localSource = localStorage.getItem(storageKey);
         if (current()) {
           if (localSource?.trim()) {
             setSource(localSource);
@@ -534,7 +553,7 @@ export function EditorWorkspace() {
             if (!current()) return;
             setSource(starter);
             setDocMetadata({ type: "LOCAL_FALLBACK", title: "Local Draft" });
-            localStorage.setItem(STORAGE_KEY, starter);
+            localStorage.setItem(storageKey, starter);
             localStorage.setItem("resumeforge_has_guest_draft", "true");
           }
           setIsLoadingDocument(false);
@@ -623,7 +642,7 @@ export function EditorWorkspace() {
 
         // Sync localStorage with DB master content only when no un-migrated guest draft is pending
         if (typeof window !== "undefined" && !hasPendingGuestDraftInStorage(localStorage)) {
-          localStorage.setItem(STORAGE_KEY, master.typstSource);
+          localStorage.setItem(storageKey, master.typstSource);
           localStorage.setItem("resumeforge_draft_migrated", "true");
           localStorage.removeItem("resumeforge_has_guest_draft");
         }
@@ -636,7 +655,7 @@ export function EditorWorkspace() {
 
     if (!current()) return;
     // Priority 4: Fallback to localStorage or starter template only when no DB record exists
-    const savedLocal = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+    const savedLocal = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
     if (savedLocal && savedLocal.trim().length > 0) {
       setSource(savedLocal);
       setDocMetadata({
@@ -654,7 +673,7 @@ export function EditorWorkspace() {
     }
 
     setIsLoadingDocument(false);
-  }, [variantIdParam, resumeIdParam, loadStarterTemplate, loadFrozenMasterSnapshot]);
+  }, [example, storageKey, variantIdParam, resumeIdParam, loadStarterTemplate, loadFrozenMasterSnapshot]);
 
   useEffect(() => {
     if (isLoadingDocument) return;
@@ -731,7 +750,7 @@ export function EditorWorkspace() {
         persistTimer.current = null;
         if (typeof window !== "undefined" && sourceRef.current) {
           try {
-            localStorage.setItem(STORAGE_KEY, sourceRef.current);
+            localStorage.setItem(storageKey, sourceRef.current);
           } catch {
             // Storage is optional.
           }
@@ -740,7 +759,7 @@ export function EditorWorkspace() {
       for (const id of timers) window.clearTimeout(id);
       timers.clear();
     };
-  }, []);
+  }, [storageKey]);
 
   const hasCompiledInitialRef = useRef(false);
 
@@ -812,7 +831,7 @@ export function EditorWorkspace() {
 
     if (typeof window !== "undefined") {
       if (!isEditingVariant) {
-        localStorage.setItem(STORAGE_KEY, currentSource);
+        localStorage.setItem(storageKey, currentSource);
       }
       if (shortcutToastTimerRef.current !== null) {
         window.clearTimeout(shortcutToastTimerRef.current);
@@ -849,7 +868,7 @@ export function EditorWorkspace() {
       shortcutToastTimerRef.current = timerId;
       uiTimers.current.add(timerId);
     }
-  }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam]);
+  }, [accountScope.userId, docMetadata.id, docMetadata.type, isDemoMode, runCompile, variantIdParam, storageKey]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -864,10 +883,21 @@ export function EditorWorkspace() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleShortcutSave]);
 
+  const history = useRef({ past: [] as string[], future: [] as string[], current: "" });
   const handleSourceChange = useCallback(
     (newVal: string) => {
+      if (newVal === sourceRef.current) return;
+      const stack = history.current;
+      if (stack.current !== sourceRef.current) stack.past = [];
+      stack.past = [...stack.past.slice(-39),sourceRef.current];
+      stack.future = [];
+      stack.current = newVal;
       setSource(newVal);
       if (typeof window === "undefined") return;
+      if (example) {
+        try { localStorage.setItem(storageKey,newVal); } catch { setDocumentError("Could not save this example in your browser."); }
+        return;
+      }
       clearDemoSamplesForPersonalResume(newVal);
       if (!accountScope.demoMode && accountScope.scopeResolved && !accountScope.userId) {
         if (isCustomGuestDraftSource(newVal)) {
@@ -879,13 +909,26 @@ export function EditorWorkspace() {
       if (persistTimer.current) clearTimeout(persistTimer.current);
       persistTimer.current = setTimeout(() => {
         persistTimer.current = null;
-        localStorage.setItem(STORAGE_KEY, newVal);
+        localStorage.setItem(storageKey, newVal);
       }, SOURCE_PERSIST_MS);
     },
-    [accountScope.demoMode, accountScope.scopeResolved, accountScope.userId]
+    [accountScope.demoMode, accountScope.scopeResolved, accountScope.userId, example, storageKey]
   );
 
+  const travel = (back: boolean) => {
+    const {past,future,current} = history.current;
+    const next = (back ? past : future).at(-1);
+    if (current !== sourceRef.current || next === undefined) return;
+    handleSourceChange(next);
+    history.current = {
+      current:next,
+      past:back ? past.slice(0,-1) : [...past,current],
+      future:back ? [...future,current] : future.slice(0,-1),
+    };
+  };
+
   const handleStartBlankResume = useCallback(() => {
+    history.current = { past: [], future: [], current: "" };
     const blankSource = createBlankResumeTypst();
     setHasAiPatchedBuffer(false);
     if (typeof window !== "undefined") {
@@ -898,7 +941,7 @@ export function EditorWorkspace() {
         clearTimeout(persistTimer.current);
         persistTimer.current = null;
       }
-      localStorage.setItem(STORAGE_KEY, blankSource);
+      localStorage.setItem(storageKey, blankSource);
       localStorage.removeItem("resumeforge_has_guest_draft");
     }
     setDocMetadata({
@@ -910,7 +953,7 @@ export function EditorWorkspace() {
     setBaselineSource(blankSource);
     setSvg(null);
     setError(null);
-  }, []);
+  }, [storageKey]);
 
   const handleExpandAiPanel = useCallback(() => {
     if (isXlDesktopRef.current && isAiCollapsedRef.current && !isAiPoppedOutRef.current) {
@@ -1096,7 +1139,7 @@ export function EditorWorkspace() {
           isDemo ? "resumeforge_demo_master_facts" : "resumeforge_guest_master_facts",
           JSON.stringify(facts)
         );
-        localStorage.setItem(STORAGE_KEY, cleanMasterSource);
+        localStorage.setItem(storageKey, cleanMasterSource);
         localStorage.setItem("resumeforge_has_guest_draft", "true");
         setMasterFacts(facts);
         setSource(cleanMasterSource);
@@ -1204,7 +1247,7 @@ export function EditorWorkspace() {
         setSource(restoredSource);
         setBaselineSource(restoredSource);
         if (typeof window !== "undefined") {
-          localStorage.setItem(STORAGE_KEY, restoredSource);
+          localStorage.setItem(storageKey, restoredSource);
         }
         setLastSnapshotId(null);
         setUndoSuccess(true);
@@ -1285,7 +1328,7 @@ export function EditorWorkspace() {
             {docMetadata.type === "MASTER_RESUME" && (
               <span
                 data-testid="doc-badge-master"
-                className="text-xs font-semibold px-2 py-0.5 rounded bg-elevated text-foreground border border-primary/40 flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap"
+                className="flex min-w-0 max-w-full items-center gap-2 text-[15px] font-semibold text-foreground [&_svg]:text-primary [&_svg]:size-4"
               >
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
                 <span className="truncate max-w-[180px] sm:max-w-none">Master Resume</span>
@@ -1294,7 +1337,7 @@ export function EditorWorkspace() {
             {docMetadata.type === "RESUME_VARIANT" && (
               <span
                 data-testid="doc-badge-variant"
-                className="text-xs font-semibold px-2 py-0.5 rounded bg-elevated text-foreground border border-status-info/40 flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap"
+                className="flex min-w-0 max-w-full items-center gap-2 text-[15px] font-semibold text-foreground [&_svg]:text-primary [&_svg]:size-4"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-status-info" />
                 <span className="truncate max-w-[180px] sm:max-w-none">
@@ -1305,7 +1348,7 @@ export function EditorWorkspace() {
             {docMetadata.type === "LOCAL_FALLBACK" && (
               <span
                 data-testid="doc-badge-fallback"
-                className="text-xs font-semibold px-2 py-0.5 rounded bg-elevated text-text-secondary border border-outline/70 flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap"
+                className="flex min-w-0 max-w-full items-center gap-2 text-[15px] font-semibold text-foreground [&_svg]:text-primary [&_svg]:size-4"
               >
                 <FileText className="h-3.5 w-3.5 shrink-0 text-text-muted" />
                 <span className="truncate max-w-[180px] sm:max-w-none">{docMetadata.title}</span>
@@ -1325,7 +1368,7 @@ export function EditorWorkspace() {
                   }
                   if (typeof window !== "undefined" && sourceRef.current) {
                     try {
-                      localStorage.setItem(STORAGE_KEY, sourceRef.current);
+                      localStorage.setItem(storageKey, sourceRef.current);
                     } catch {
                       // Storage is optional.
                     }
@@ -1362,6 +1405,7 @@ export function EditorWorkspace() {
                 </span>
               </div>
             )}
+            {example ? <Link className="text-sm font-semibold text-primary" href="/editor">Back to draft</Link> : <>
             <Button
               type="button"
               size="sm"
@@ -1441,7 +1485,7 @@ export function EditorWorkspace() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
+            </>}
             <Button
               ref={aiToolbarButtonRef}
               type="button"
@@ -1670,7 +1714,7 @@ export function EditorWorkspace() {
       />
 
       {/* Main Workspace Body */}
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-canvas px-1.5 pb-1.5 pt-0">
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-canvas">
         {/* Desktop Resizable Layout (2-pane at >= lg, 3-pane at >= xl) vs Mobile/Tablet Tabbed View (< lg) */}
         {isDesktop ? (
           hosts ? (
@@ -1929,21 +1973,12 @@ export function EditorWorkspace() {
       {hosts &&
         createPortal(
           <div className="flex h-full min-h-0 flex-col">
-            {showSampleResumeBanner && (
+            {showSampleResumeBanner && !example && (
               <div
                 data-testid="sample-resume-banner"
-                className="flex shrink-0 items-center justify-between gap-2 border-x border-t border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-foreground"
+                className="order-last flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2 text-xs text-foreground"
               >
-                <span className="flex min-w-0 items-center gap-1.5 truncate">
-                  <FileText className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="truncate">
-                    <strong className="font-semibold text-primary">Sample Resume Loaded</strong>
-                    <span className="hidden sm:inline text-text-secondary">
-                      {" "}
-                      — Fictional placeholder example.
-                    </span>
-                  </span>
-                </span>
+                <span className="text-text-secondary">Fictional sample</span>
                 <button
                   type="button"
                   onClick={handleStartBlankResume}
@@ -1954,13 +1989,32 @@ export function EditorWorkspace() {
                 </button>
               </div>
             )}
+            <div className="order-1 flex items-center justify-between gap-1 border-t border-hairline bg-panel px-4 py-2">
+              <DropdownMenu>
+                <DropdownMenuTrigger className="inline-flex items-center gap-2 py-2 text-sm font-semibold text-primary"><LayoutTemplate size={16}/> Try examples</DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {Object.entries(examples).map(([key,title])=><DropdownMenuItem asChild key={key}>
+                    <a href={"/editor?example="+key} target="_blank" rel="noopener noreferrer">{title}</a>
+                  </DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {example && <button type="button" className="text-sm text-text-secondary" onClick={()=>handleSourceChange(exampleSource(example))}>Reset sample</button>}
+              {editorMode === "visual" && <div className="flex gap-1">
+                {([["Undo",Undo2,"past"],["Redo",Redo2,"future"]] as const).map(([name,Icon,dir]) =>
+                  <button type="button" key={name} title={name} aria-label={name} className="p-2 text-text-secondary hover:text-primary disabled:opacity-30"
+                    disabled={history.current.current!==source || !history.current[dir].length}
+                    onClick={()=>travel(dir==="past")}><Icon size={17}/></button>)}
+              </div>}
+            </div>
             <div className="min-h-0 flex-1">
+              <PaperNavigation.Provider value={paperTarget}>
               <CodeEditor
                 value={source}
                 onChange={handleSourceChange}
                 mode={editorMode}
                 onModeChange={handleEditorModeChange}
               />
+              </PaperNavigation.Provider>
             </div>
           </div>,
           hosts.code
@@ -1968,6 +2022,11 @@ export function EditorWorkspace() {
       {hosts &&
         createPortal(
           <PreviewPanel
+            onEditTarget={target => {
+              handleEditorModeChange("visual");
+              setActiveTab("editor");
+              setPaperTarget({...target});
+            }}
             svg={svg}
             error={error}
             source={deferredSource}

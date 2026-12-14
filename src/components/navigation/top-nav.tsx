@@ -388,7 +388,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
         className="hidden lg:flex flex-1 items-center justify-center gap-1 xl:gap-2 text-body-dense"
         aria-label="Primary navigation"
       >
-        {PRIMARY_NAV_LINKS.map(({ href, label }) => {
+        {PRIMARY_NAV_LINKS.map(({ href, label, icon: Icon }) => {
           const isActive = currentPath === href || currentPath.startsWith(`${href}/`);
           const resolvedHref = href === "/tailor" ? tailorHref : href;
           return (
@@ -398,12 +398,13 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
               title={label}
               aria-current={isActive ? "page" : undefined}
               className={`text-body-dense ${cn(
-                "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                compact ? "flex items-center gap-2 px-2 h-12 border-b-2 border-transparent font-semibold hover:text-foreground" : "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                 isActive
-                  ? "bg-primary/10 text-primary border-primary/30 font-semibold"
+                  ? compact ? "text-primary border-b-primary" : "bg-primary/10 text-primary border-primary/30 font-semibold"
                   : "text-muted-foreground hover:text-foreground"
               )}`}
             >
+              {compact && <Icon className="hidden xl:block size-4" aria-hidden />}
               {label}
             </Link>
           );

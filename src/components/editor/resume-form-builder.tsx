@@ -1,23 +1,19 @@
 "use client";
 
-import React, { useState, useEffect, useId, useRef, useCallback } from "react";
+import React, { useState, useEffect, useId, useRef } from "react";
 import {
   User,
   Briefcase,
   GraduationCap,
   FolderKanban,
   Wrench,
-  SlidersHorizontal,
   Plus,
   Trash2,
-  Sparkles,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Undo2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { StudioPanel, type Layout } from "./studio-panel";
+import { layouts, defaultDesign, type SectionKey } from "@/lib/editor/resume-design";
 import {
   createBlankResumeTypst,
   isResumeSourceSafeForForm,
@@ -52,21 +48,6 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
   const [activeSection, setActiveSection] = useState<
     "contact" | "experience" | "education" | "projects" | "skills"
   >("contact");
-  const [mobileFormattingOpen, setMobileFormattingOpen] = useState(false);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const sectionTabsRef = useRef<HTMLDivElement>(null);
-  const SECTION_IDS = ["contact", "experience", "education", "projects", "skills"] as const;
-  const { tablistRef: sectionRovingRef, getTabProps: getSectionTabProps } = useRovingTablist(
-    SECTION_IDS.indexOf(activeSection)
-  );
-  const setSectionTabsRefs = useCallback(
-    (node: HTMLDivElement | null) => {
-      sectionTabsRef.current = node;
-      (sectionRovingRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
-    },
-    [sectionRovingRef]
-  );
   const lastCommittedValueRef = useRef<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<
     | { kind: "entry"; listKey: "experience" | "education" | "projects"; id: string; label: string }
@@ -75,29 +56,6 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
     | null
   >(null);
   const [undoDeleteState, setUndoDeleteState] = useState<{ label: string; previousModel: StructuredResumeModel } | null>(null);
-
-  const updateSectionTabOverflow = useCallback(() => {
-    const el = sectionTabsRef.current;
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(maxScroll - el.scrollLeft > 2);
-  }, []);
-
-  useEffect(() => {
-    updateSectionTabOverflow();
-    const el = sectionTabsRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => updateSectionTabOverflow());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [
-    updateSectionTabOverflow,
-    model.experience.length,
-    model.education.length,
-    model.projects.length,
-    model.skills.length,
-  ]);
 
   // Re-sync if external source changes substantially (e.g. template reset or AI patch applied)
   useEffect(() => {
@@ -118,6 +76,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
     isResumeSourceSafeForForm(value);
   const commitModel = (next: StructuredResumeModel) => {
     if (!safeToEdit) return;
+    next = { ...next, design: next.design ?? defaultDesign };
     const nextTypst = serializeStructuredModelToTypst(next);
     lastCommittedValueRef.current = nextTypst;
     setModel(next);
@@ -208,6 +167,13 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
     setPendingDelete(null);
   };
 
+  const order = model.order ?? [...layouts.experience];
+  const layout = (Object.keys(layouts) as Layout[]).find(key => layouts[key].join() === order.join());
+  const labels = {experience: "Experience", projects: "Projects", skills: "Skills", education: "Education"};
+  const optional = (key: SectionKey) => key === "skills"
+    ? !model.skills.some(row => row.category.trim() || row.items.trim())
+    : !model[key].some(row => [row.title, row.role, row.location, row.date, ...row.bullets].some(text => text.trim()));
+
   if (!safeToEdit) return (
     <div data-testid="resume-form-builder-unavailable" className="p-6 text-sm text-foreground" role="status">
       This source cannot be safely edited in the form without losing content. Use Typst Code to edit it.
@@ -219,42 +185,20 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
       data-testid="resume-form-builder"
       className="flex h-full flex-col overflow-hidden bg-panel text-foreground"
     >
-      {/* Formatting Quick Controls Bar (compact disclosure on <sm, inline on >=sm) */}
-      <div className="border-b border-outline/70 bg-canvas px-3 py-1.5 sm:px-4 sm:py-2 text-xs">
-        <button
-          type="button"
-          onClick={() => setMobileFormattingOpen((prev) => !prev)}
-          aria-expanded={mobileFormattingOpen}
-          aria-controls={`${formId}-formatting-controls`}
-          data-testid="form-builder-formatting-toggle"
-          className="flex w-full items-center justify-between gap-2 py-0.5 text-xs font-semibold text-text-secondary sm:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>Formatting</span>
-            <span className="font-mono text-text-muted font-normal">
-              ({model.fontSize} · {model.marginPreset})
-            </span>
-          </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 text-text-muted transition-transform ${
-              mobileFormattingOpen ? "rotate-180" : ""
-            }`}
-            aria-hidden="true"
-          />
-        </button>
-
-        <div
-          id={`${formId}-formatting-controls`}
-          className={`${
-            mobileFormattingOpen ? "flex pt-2" : "hidden"
-          } sm:flex sm:pt-0 flex-wrap items-center justify-between gap-2`}
-        >
-          <div className="hidden sm:flex items-center gap-2 text-text-secondary font-semibold">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>Formatting:</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
+      <StudioPanel
+        active={activeSection}
+        select={id => setActiveSection(id as typeof activeSection)}
+        sections={[{id:"contact", label:"Personal details"}, ...order.map(id => ({id,label:labels[id], optional:optional(id)}))]}
+        layout={layout}
+        design={model.design}
+        onDesign={design => commitModel({...model,design})}
+        onLayout={key => commitModel({...model, order:[...layouts[key]]})}
+        move={(from,to) => {
+          const next = [...order];
+          next.splice(to,0,...next.splice(from,1));
+          commitModel({...model, order:next});
+        }}
+        formatting={<div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5 text-xs text-text-muted font-mono">
               <span>Font Size</span>
               <select
@@ -274,7 +218,9 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 <option value="9pt">9.0 pt (Default)</option>
                 <option value="9.5pt">9.5 pt (Readable)</option>
                 <option value="10pt">10.0 pt (Large)</option>
-                <option value="10.5pt">10.5 pt (Executive)</option>
+                <option value="10.5pt">10.5 pt</option>
+                <option value="11pt">11 pt</option>
+                <option value="12pt">12 pt</option>
               </select>
             </label>
 
@@ -298,80 +244,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 <option value="spacious">Spacious (1.5 cm)</option>
               </select>
             </label>
-          </div>
-        </div>
-      </div>
-
-      {/* Section Navigation Pills — wraps cleanly on <640px mobile so Skills is never clipped */}
-      <div className="relative border-b border-outline/70 bg-panel">
-        {canScrollLeft && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none hidden sm:flex absolute inset-y-0 left-0 z-10 w-6 items-center justify-start bg-gradient-to-r from-panel via-panel/90 to-transparent pl-1 text-text-muted"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </div>
-        )}
-        <div
-          ref={setSectionTabsRefs}
-          onScroll={updateSectionTabOverflow}
-          role="tablist"
-          aria-label="Resume sections"
-          className="flex flex-wrap sm:flex-nowrap items-center gap-1 sm:overflow-x-auto px-2.5 py-1.5"
-        >
-          {[
-            { id: "contact", label: "Contact", title: "Contact & Summary", count: null, icon: User },
-            { id: "experience", label: "Experience", title: "Experience", count: model.experience.length, icon: Briefcase },
-            { id: "education", label: "Education", title: "Education", count: model.education.length, icon: GraduationCap },
-            { id: "projects", label: "Projects", title: "Projects", count: model.projects.length, icon: FolderKanban },
-            { id: "skills", label: "Skills", title: "Skills", count: model.skills.length, icon: Wrench },
-          ].map((tab, tabIdx) => {
-            const Icon = tab.icon;
-            const active = activeSection === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`form-builder-tab-${tab.id}`}
-                aria-controls={`form-builder-panel-${tab.id}`}
-                {...getSectionTabProps(tabIdx)}
-                aria-selected={active}
-                title={tab.title}
-                onClick={() => setActiveSection(tab.id as typeof activeSection)}
-                data-testid={`form-builder-tab-${tab.id}`}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2.5 py-1.5 sm:px-2 sm:py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  active
-                    ? "bg-primary/15 border border-primary/50 text-primary"
-                    : "border border-transparent text-text-secondary hover:bg-elevated hover:text-foreground"
-                }`}
-              >
-                <Icon className="hidden 2xl:inline h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{tab.label}</span>
-                {tab.count !== null && (
-                  <span className="font-mono text-xs tabular-nums opacity-75">{tab.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        {canScrollRight && (
-          <div
-            aria-hidden="true"
-            data-testid="section-tabs-scroll-indicator"
-            className="pointer-events-none hidden sm:flex absolute inset-y-0 right-0 z-10 w-7 items-center justify-end bg-gradient-to-l from-panel via-panel/90 to-transparent pr-1 text-text-muted"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </div>
-        )}
-      </div>
-
-      {/* Form Content Area */}
-      <div
-        role="tabpanel"
-        id={`form-builder-panel-${activeSection}`}
-        aria-labelledby={`form-builder-tab-${activeSection}`}
-        className="flex-1 overflow-y-auto p-4 space-y-4"
+          </div>}
       >
         {undoDeleteState && (
           <div
@@ -406,10 +279,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
         )}
         {activeSection === "contact" && (
           <div className="space-y-4" data-testid="form-section-contact">
-            <div className="rounded-[10px] border border-outline/70 bg-canvas/50 p-4 space-y-3">
-              <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-primary">
-                Candidate Header &amp; Contact Info
-              </h3>
+            <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor={`${formId}-fullname`} className="block text-xs font-mono text-text-muted mb-1">Full Name</label>
@@ -423,6 +293,11 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     data-testid="form-input-fullname"
                     className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   />
+                </div>
+                <div>
+                  <label htmlFor={`${formId}-headline`} className="block mb-1">Professional title</label>
+                  <input id={`${formId}-headline`} name="headline" className="block w-full" value={model.headline ?? ""}
+                    onChange={e=>commitModel({...model,headline:e.target.value})} />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-location`} className="block text-xs font-mono text-text-muted mb-1">Location</label>
@@ -494,12 +369,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
               </div>
             </div>
 
-            <div className="rounded-[10px] border border-outline/70 bg-canvas/50 p-4 space-y-2">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label htmlFor={`${formId}-summary`} className="text-xs font-mono font-semibold uppercase tracking-wider text-primary">
-                  Professional Summary (Optional)
+                  Summary (optional)
                 </label>
-                <span className="text-xs font-mono text-text-muted">Renders above Experience</span>
+
               </div>
               <textarea
                 id={`${formId}-summary`}
@@ -793,7 +668,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
             </div>
           </div>
         )}
-      </div>
+      </StudioPanel>
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
@@ -818,14 +693,6 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
         onConfirm={confirmPendingDelete}
       />
 
-      {/* Footer Sync Indicator */}
-      <div className="flex items-center justify-between border-t border-outline/70 bg-canvas px-4 py-2 text-xs text-text-muted font-mono">
-        <span className="flex items-center gap-1.5 text-status-success-soft">
-          <Sparkles className="h-3 w-3" aria-hidden="true" />
-          Live-synced with Typst WASM Preview
-        </span>
-        <span>Switch to Typst Code anytime for advanced layout control</span>
-      </div>
     </div>
   );
 }

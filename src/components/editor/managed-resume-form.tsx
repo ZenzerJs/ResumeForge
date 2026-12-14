@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { StudioPanel, type Layout } from "./studio-panel";
+import { layouts, defaultDesign } from "@/lib/editor/resume-design";
 import { Undo2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { InlineLink } from "@/lib/typst/inline-content";
@@ -520,6 +522,7 @@ export function ManagedResumeForm({
   parsedManaged?: ReturnType<typeof parseManagedResume>;
 }) {
   const baseId = useId();
+  const [active, setActive] = useState("header");
   const [preset, setPreset] = useState<Preset>("professional");
   const [pendingPresetApply, setPendingPresetApply] = useState<{
     preset: Preset;
@@ -771,14 +774,38 @@ export function ManagedResumeForm({
     );
   };
 
-  const scrollToSection = (elementId: string) => {
-    const target = document.getElementById(elementId);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const ordered = (key: Layout) => {
+    const rank = (title: string) => {
+      if (/summary|profile/i.test(title)) return -1;
+      const index = layouts[key].findIndex(word => title.toLowerCase().includes(word.replace(/s$/, "")));
+      return index < 0 ? 4 : index;
+    };
+    return [...doc.sections].sort((a,b) => rank(a.heading.text) - rank(b.heading.text));
   };
+  const layout = (Object.keys(layouts) as Layout[]).find(key =>
+    ordered(key).every((section,i) => section === doc.sections[i]));
+  const change = (next: ResumeDocument) => {
+    if (Object.keys(errors).length) return;
+    onChange(prefix + renderResumeDocument(next,profile,links));
+  };
+  const current = sectionGroups.find(group => String(group.sectionIndex) === active);
 
   return (
-    <div data-testid="managed-resume-form" className="h-full space-y-5 overflow-auto bg-panel p-4 text-foreground">
-      <div className="flex flex-wrap items-center gap-2">
+    <div data-testid="managed-resume-form" className="h-full bg-panel text-foreground">
+      <StudioPanel active={current ? active : "header"} select={setActive}
+        sections={[{id:"header",label:"Personal details", content:<div className="space-y-3">{headerFields.map(field=>renderField(field))}</div>}, ...sectionGroups.map(group => ({
+          id:String(group.sectionIndex), label:group.headingField.block.text,
+          content:<div className="space-y-3">{[group.headingField,...group.blockFields].map(field=>renderField(field))}</div>
+        }))]}
+        design={doc.design} layout={layout}
+        onDesign={design => change({...doc,design})}
+        onLayout={key => change({...doc,design:doc.design ?? defaultDesign,sections:ordered(key)})}
+        move={(from,to) => {
+          const sections = [...doc.sections];
+          sections.splice(to,0,...sections.splice(from,1));
+          change({...doc,sections});
+        }}
+        formatting={<div className="flex flex-wrap items-center gap-2">
         <label htmlFor="resume-preset" className="text-xs text-text-secondary">
           Section order
         </label>
@@ -800,33 +827,8 @@ export function ManagedResumeForm({
         >
           Apply to draft
         </button>
-      </div>
-
-      {/* Section Jump Pills */}
-      <nav
-        aria-label="Jump to resume section"
-        data-testid="managed-form-section-pills"
-        className="flex flex-wrap items-center gap-1.5"
+      </div>}
       >
-        <button
-          type="button"
-          onClick={() => scrollToSection(`${baseId}-section-header`)}
-          className="rounded-full border border-outline/70 bg-inset px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Header
-        </button>
-        {sectionGroups.map(({ sectionIndex, headingField }) => (
-          <button
-            key={`jump-${sectionIndex}`}
-            type="button"
-            onClick={() => scrollToSection(`${baseId}-section-${sectionIndex}`)}
-            className="rounded-full border border-outline/70 bg-inset px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {headingField.block.text.trim() || `Section ${sectionIndex + 1}`}
-          </button>
-        ))}
-      </nav>
-
       {undoRemoveState && (
         <div
           role="status"
@@ -923,19 +925,8 @@ export function ManagedResumeForm({
           })}
         </section>
       )}
-      <div id={`${baseId}-section-header`} className="space-y-3 border-t border-outline/60 pt-4 scroll-mt-4">
-        {headerFields.map((field) => renderField(field))}
-      </div>
-      {sectionGroups.map(({ sectionIndex, headingField, blockFields }) => (
-        <section
-          key={`section-${sectionIndex}`}
-          id={`${baseId}-section-${sectionIndex}`}
-          className="space-y-3 border-t border-outline/60 pt-4 scroll-mt-4"
-        >
-          {renderField(headingField)}
-          {blockFields.map((field) => renderField(field))}
-        </section>
-      ))}
+
+      </StudioPanel>
       <ConfirmDialog
         open={Boolean(pendingRemoveField)}
         onOpenChange={(open) => {

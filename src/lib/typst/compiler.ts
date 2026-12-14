@@ -647,6 +647,11 @@ export async function renderTypstReview(
   options?: CompileRequestOptions,
 ) {
   const pdf = await compileTypstToPdf(source, options);
+  return readPdfReview(pdf,renderPages);
+}
+
+/** Reuse the already measured preview bytes for navigation. */
+export async function readPdfReview(pdf:Uint8Array, renderPages=false) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });

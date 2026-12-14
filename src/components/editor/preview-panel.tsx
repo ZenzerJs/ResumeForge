@@ -2,8 +2,10 @@
 
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
+import styles from "./studio.module.css";
+import { paperTargets, type PaperTarget } from "@/lib/editor/paper-targets";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
-import { Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
+import { Plus, Minus, Maximize, Minimize, Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
 import { cn, downloadBlob } from "@/lib/utils";
 import { assertCanExport } from "@/lib/guardrail/policy";
@@ -99,6 +101,7 @@ export function formatTypstDiagnosticMessage(rawMessage: string): string {
 }
 
 interface PreviewPanelProps {
+  onEditTarget?: (target:PaperTarget)=>void;
   svg: string | null;
   error: { message: string; line?: number; column?: number } | null;
   source: string;
@@ -123,6 +126,7 @@ interface PreviewPanelProps {
 }
 
 export const PreviewPanel = React.memo(function PreviewPanel({
+  onEditTarget,
   svg,
   error,
   source,
@@ -594,7 +598,54 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   const [roleProfile, setRoleProfile] = useState<RoleProfile>("Backend");
   const showGrade = gradeView === "full";
   const showDockedGrade = gradeView === "summary";
+  const clip = <svg aria-hidden="true" viewBox="472 390 154 289" className="pointer-events-none absolute left-[4.7%] top-[-1.3%] z-10 w-[6.8%] rotate-4 drop-shadow-md"><image width="2048" height="2048" href="/landing/match-15.avif" /></svg>;
   const [previewView, setPreviewView] = useState<"fit" | "actual">("fit");
+  const [navigation, setNavigation] = useState<{source:string;targets:ReturnType<typeof paperTargets>}|null>(null);
+  const editable = Boolean(onEditTarget);
+  useEffect(()=>{
+    if (!measurement || !editable || measurement.source !== source) return;
+    let cancelled = false;
+    void import("@/lib/typst/compiler")
+      .then(({readPdfReview})=>readPdfReview(measurement.pdf))
+      .then(({items})=>{
+        if(!cancelled)setNavigation({source,targets:paperTargets(source,items)});
+      }).catch(()=>{if(!cancelled)setNavigation(null);});
+    return ()=>{cancelled=true;};
+  }, [measurement, source, editable]);
+
+  function editOverlay(page?: number) {
+    if (!onEditTarget || !measurement || navigation?.source !== source || isCompiling || error) return null;
+    const pages = page === undefined ? measurement.pages : 1;
+    return navigation.targets.map((target,index)=>{
+      if(page !== undefined && page !== target.page) return null;
+      const offset = page === undefined ? target.page*100 : 0;
+      return <button key={index} type="button" aria-label={"Edit "+target.label}
+        className={styles.paperEdit} style={{top:(offset+target.top)/pages+"%", height:target.height/pages+"%"}}
+        onClick={()=>{
+          if (getLiveSource() !== source) return;
+          setFocused(false);
+          onEditTarget(target);
+        }}/>;
+    });
+  }
+  const [manualWidth, setManualWidth] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [sheetWidth, setSheetWidth] = useState(0);
+  const paperWidth = manualWidth ?? (previewView === "actual" ? 816 : undefined);
+  const sheetStyle = {width: paperWidth ?? "min(100%,clamp(320px,calc(77cqh - 2px),816px))"};
+  useEffect(() => {
+    const sheet = scrollContainerRef.current?.querySelector<HTMLElement>("[data-paper]");
+    if (!sheet) return;
+    const observer = new ResizeObserver(() => setSheetWidth(sheet.offsetWidth));
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [svg, sanitizedSvg, measurement, showGrade, v2]);
+  useEffect(() => {
+    if (!focused) return;
+    const exit = (event: KeyboardEvent) => { if (event.key === "Escape") setFocused(false); };
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, [focused]);
   const [statusNeedsOwnRow, setStatusNeedsOwnRow] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const leftToolbarGroupRef = useRef<HTMLDivElement>(null);
@@ -864,12 +915,12 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-inset">
+    <div className={cn("flex h-full flex-col overflow-hidden border-l border-hairline bg-inset",focused && "fixed inset-0 z-50")}>
       {/* 32px Pane Toolbar on lg+, compact multi-row status bar on narrow screens */}
       <div
         ref={toolbarRef}
         data-testid="preview-pane-toolbar"
-        className="flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-outline/70 bg-panel px-2.5 py-1 text-xs text-text-secondary lg:h-8 lg:flex-nowrap lg:py-0 lg:overflow-hidden"
+        className={cn(styles.previewTools,"flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-outline/70 bg-panel px-3 py-1 text-xs text-text-secondary lg:h-8 lg:flex-nowrap lg:py-0 lg:overflow-hidden")}
       >
         <div
           ref={leftToolbarGroupRef}
@@ -891,6 +942,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           >
             Preview
           </button>
+          {!v2 && navigation?.source === source && navigation.targets.length>0 && <span className="hidden xl:inline text-text-secondary">· Click a section to edit</span>}
           {effectiveIsCompiling && !effectiveError && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />}
         </div>
 
@@ -954,14 +1006,14 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         >
           <button
             type="button"
-            onClick={() => setPreviewView((v) => (v === "fit" ? "actual" : "fit"))}
+            onClick={() => {setManualWidth(null); setPreviewView((v) => (v === "fit" ? "actual" : "fit"));}}
             data-testid="preview-view-toggle-btn"
-            aria-label={previewView === "fit" ? "Fit width preview zoom" : "100% preview zoom"}
+            aria-label={previewView === "fit" ? "Show actual size" : "Fit page"}
             aria-pressed={previewView === "actual"}
             className="inline-flex h-7 lg:h-6 items-center rounded border border-outline/70 bg-elevated px-1.5 sm:px-2 text-xs font-mono tabular-nums text-text-secondary hover:bg-muted hover:text-foreground transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            title="Toggle preview zoom (Fit pane width or 100% actual size)"
+            title="Toggle preview zoom (Fit page or 100% actual size)"
           >
-            {previewView === "fit" ? "Fit width" : "100%"}
+            {previewView === "fit" ? "Actual size" : "Fit page"}
           </button>
 
           <button
@@ -1075,14 +1127,11 @@ export const PreviewPanel = React.memo(function PreviewPanel({
       </div>
 
       {/* Main Preview Body: Paper Stage + Docked Ember Ink ATS Grade Column */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
         <div
           ref={scrollContainerRef}
-          className="relative flex-1 min-w-0 min-h-0 overflow-auto bg-deep px-4 pb-8 pt-3 sm:px-6 sm:pt-4 lg:pt-2 flex flex-col items-center"
-          style={{
-            backgroundImage:
-              "radial-gradient(520px 280px at 50% 0%, rgb(var(--accent-action) / 0.06), transparent 70%)",
-          }}
+          style={{backgroundColor:"#1c1816",backgroundImage:"radial-gradient(#d2a77b20 0.7px,transparent 0.9px),radial-gradient(ellipse at top,#302722,transparent 80%)",backgroundSize:"15px 15px,100% 100%"}}
+          className="relative flex-1 min-w-0 min-h-0 overflow-auto px-4 pb-[68px] pt-3 sm:px-6 lg:pt-2 flex flex-col [align-items:safe_center] [container-type:size]"
         >
         {/* Task 9.5: Dark ATS Grade Overlay Breakdown */}
         {showGrade && (
@@ -1124,7 +1173,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         {effectiveError && (
           <div
             data-testid="typst-error-banner"
-            className="w-full max-w-[850px] mb-3 rounded-[10px] border border-status-danger/60 bg-panel p-3 text-xs text-foreground"
+            className="w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)] mb-3 rounded-[10px] border border-status-danger/60 bg-panel p-3 text-xs text-foreground"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="h-4 w-4 text-status-danger shrink-0 mt-0.5" />
@@ -1187,7 +1236,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         {exportError && (
           <div
             data-testid="export-error-recovery-banner"
-            className="w-full max-w-[850px] mb-3 rounded-[10px] border border-status-warning/60 bg-panel p-3 text-xs text-foreground space-y-2"
+            className="w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)] mb-3 rounded-[10px] border border-status-warning/60 bg-panel p-3 text-xs text-foreground space-y-2"
           >
             <div className="flex items-center justify-between gap-3">
               <p className="font-semibold text-status-warning">
@@ -1230,9 +1279,10 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         {/* White Paper Sheet Preview Container (1px edge + 1 restrained shadow) */}
         {v2 && measurement ? (
           <div
-            className={previewView === "actual" ? "w-[816px] shrink-0 space-y-5" : "w-full max-w-[850px] space-y-5"}
+            className="relative shrink-0 space-y-5" data-paper="" style={sheetStyle}
             data-testid="layout-page-preview"
           >
+            {clip}
             {Array.from({ length: measurement.pages }, (_, index) => {
               const pageNumber = index + 1;
               const renderedImage =
@@ -1245,8 +1295,9 @@ export const PreviewPanel = React.memo(function PreviewPanel({
                     if (el) pageSlotRefs.current.set(pageNumber, el);
                     else pageSlotRefs.current.delete(pageNumber);
                   }}
-                  className="overflow-hidden border border-hairline bg-paper text-paper-ink shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
+                  className="relative overflow-hidden border border-hairline bg-paper text-paper-ink shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
                 >
+                  {renderedImage && editOverlay(index)}
                   {/* Browser-rendered pages reflect the same PDF bytes used for export. */}
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -1267,7 +1318,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
             <div
               data-testid="typst-preview-sanitize-error"
               role="alert"
-              className="w-full max-w-[850px] rounded-[10px] border border-status-danger/60 bg-panel p-4 text-xs text-foreground"
+              className="w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)] rounded-[10px] border border-status-danger/60 bg-panel p-4 text-xs text-foreground"
             >
               <p className="font-semibold text-status-danger">Unsafe or invalid preview blocked</p>
               <p className="mt-1 text-text-secondary">{sanitizedSvg.error}</p>
@@ -1275,8 +1326,10 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           ) : sanitizedSvg?.raw === svg && sanitizedSvg.clean ? (
             <div
               data-testid="typst-paper-sheet"
-              className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} rounded-[2px] bg-paper text-paper-ink p-4 sm:p-8 border border-hairline shadow-[0_4px_16px_rgba(0,0,0,0.45)]`}
+              data-paper="" style={sheetStyle} className={`shrink-0 relative rounded-[2px] bg-paper text-paper-ink border border-hairline shadow-[0_4px_16px_rgba(0,0,0,0.45)]`}
             >
+              {clip}
+              {editOverlay()}
               <div
                 data-testid="typst-preview-svg"
                 className="typst-preview-svg w-full overflow-hidden [&_svg]:w-full [&_svg]:h-auto [&_svg]:max-w-full"
@@ -1284,7 +1337,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
               />
             </div>
           ) : (
-            <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
+            <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
               <Loader2 className="h-6 w-6 animate-spin mb-2 text-primary" />
               <p className="text-xs">Verifying SVG preview…</p>
             </div>
@@ -1300,13 +1353,23 @@ export const PreviewPanel = React.memo(function PreviewPanel({
             </p>
           </div>
         ) : (
-          <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[850px]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
+          <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
             <Loader2 className="h-8 w-8 animate-spin mb-2 text-primary" />
             <p className="text-xs">Initializing Typst WASM compiler…</p>
           </div>
         )}
         </div>
 
+        {!showGrade && !showDockedGrade && sheetWidth > 0 && (
+          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[#59483a] bg-panel px-2 py-1 text-[13px] font-semibold shadow-xl [&_button]:grid [&_button]:size-9 [&_button]:place-items-center [&_button]:rounded-md [&_button:hover]:bg-elevated">
+            {measurement && <span className="whitespace-nowrap border-r border-outline px-2">{measurement.pages} {measurement.pages === 1 ? "page" : "pages"}</span>}
+            <button type="button" aria-label="Zoom out" onClick={()=>setManualWidth(Math.max(240,sheetWidth-82))}><Minus size={16}/></button>
+            <span className="tabular-nums">{Math.round(sheetWidth / 8.16)}%</span>
+            <button type="button" aria-label="Zoom in" onClick={()=>setManualWidth(Math.min(1632,sheetWidth+82))}><Plus size={16}/></button>
+            <button type="button" onClick={()=>{setManualWidth(null);setPreviewView("fit")}}>Fit</button>
+            <button type="button" aria-label={focused ? "Exit focus" : "Focus preview"} onClick={()=>setFocused(!focused)}>{focused ? <Minimize size={16}/> : <Maximize size={16}/>}</button>
+          </div>
+        )}
         {/* Docked Right-Hand ATS Grade Column matching palette-lab.html#ember Section 03 */}
         {showDockedGrade && (
           <aside
