@@ -164,8 +164,13 @@ test("RF-09-2 sign-out clears both tabs and Back cannot restore Alice after Ben 
   expect(await visibleData(other)).not.toContain(alice.user.username);
   // Revisit the actual pre-logout Editor history entry.
   await page.goBack(); // Login
+  await expect(page).toHaveURL(url => url.pathname === "/login");
+  await expect(page.getByTestId("login-email-input")).toBeVisible();
   await page.goBack(); // Home
+  await expect(page).toHaveURL(url => url.pathname === "/");
+  await expect(page.getByTitle(ben.user.username)).toBeVisible();
   await page.goBack(); // Alice's Editor
+  await expect(page).toHaveURL(url => url.pathname === "/editor");
   await expect(await showSource(page)).toContainText("BenRF09Source");
   expect(await visibleData(page)).not.toContain(alice.user.username);
   expect(await other.evaluate(key => localStorage.getItem(key), guestKey)).toBe(source(guestMarker));
