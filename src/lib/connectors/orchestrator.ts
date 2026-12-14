@@ -104,6 +104,7 @@ export async function syncSingleConnector(
               salaryMin: true,
               salaryMax: true,
               salaryCurrency: true,
+              rawMetadata: true,
               parsedRequirements: true,
             },
           })
@@ -143,6 +144,10 @@ export async function syncSingleConnector(
           (nextPostedAt ? new Date(nextPostedAt).getTime() : null) !==
           (existing.postedAt ? new Date(existing.postedAt).getTime() : null);
 
+        const nextRawMetadata = (item.metadata || {}) as Prisma.InputJsonValue;
+        const rawMetadataChanged =
+          JSON.stringify(existing.rawMetadata ?? {}) !== JSON.stringify(nextRawMetadata);
+
         const hasChanged =
           needsEnrichment ||
           existing.title !== item.title ||
@@ -155,7 +160,8 @@ export async function syncSingleConnector(
           postedAtChanged ||
           (existing.salaryMin ?? undefined) !== item.compensation?.min ||
           (existing.salaryMax ?? undefined) !== item.compensation?.max ||
-          (existing.salaryCurrency ?? "CAD") !== nextSalaryCurrency;
+          (existing.salaryCurrency ?? "CAD") !== nextSalaryCurrency ||
+          rawMetadataChanged;
 
         if (!hasChanged) {
           continue;
