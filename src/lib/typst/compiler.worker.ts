@@ -72,8 +72,13 @@ const UNESCAPED_MATH_PATTERN = /\$[^$]+\$/;
 export function needsExtendedFonts(source: string): boolean {
   if (EXTENDED_FONT_FAMILY_PATTERN.test(source)) return true;
   if (SEMIBOLD_WEIGHT_PATTERN.test(source)) return true;
-  const withoutEscapedDollars = source.replace(/\\\$/g, "");
-  return UNESCAPED_MATH_PATTERN.test(withoutEscapedDollars);
+  // Strip line comments, double-quoted Typst strings (where `$` is literal text, not math),
+  // and escaped `\$` currency signs before checking for inline or multiline math equations.
+  const markupOnly = source
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/\/\/[^\n]*/g, "")
+    .replace(/\\\$/g, "");
+  return UNESCAPED_MATH_PATTERN.test(markupOnly);
 }
 
 interface WorkerGlobalLike {
