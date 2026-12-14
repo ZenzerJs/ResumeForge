@@ -301,6 +301,32 @@ export async function updateEvidenceItem(
     if (input.status !== undefined) updateData.status = input.status;
     if (input.tags !== undefined) updateData.tags = JSON.stringify(input.tags);
 
+    const needsBulletSync =
+      input.bullets !== undefined ||
+      (input.status === "verified" && input.bullets === undefined);
+
+    if (Object.keys(updateData).length > 0 && !needsBulletSync) {
+      const updatedDirect = await tx.evidenceItem.update({
+        where: { id },
+        data: updateData,
+        include: {
+          bullets: {
+            orderBy: { orderIndex: "asc" },
+          },
+        },
+      });
+      await invalidateOpenProposalBatches(tx, existing.userId ?? userId);
+      return {
+        ...updatedDirect,
+        tags: parseJsonArray(updatedDirect.tags),
+        bullets: updatedDirect.bullets.map((b) => ({
+          ...b,
+          technologies: parseJsonArray(b.technologies),
+          roleAffinity: parseJsonArray(b.roleAffinity),
+        })),
+      };
+    }
+
     if (Object.keys(updateData).length > 0) {
       await tx.evidenceItem.update({
         where: { id },
@@ -336,21 +362,38 @@ export async function updateEvidenceItem(
 
       const reuseCount = Math.min(existingBullets.length, input.bullets.length);
       if (reuseCount > 0) {
-        await Promise.all(
-          Array.from({ length: reuseCount }, (_, i) => {
-            const b = input.bullets![i];
-            return tx.bullet.update({
-              where: { id: existingBullets[i].id },
-              data: {
-                text: b.text,
-                technologies: JSON.stringify(b.technologies || []),
-                roleAffinity: JSON.stringify(b.roleAffinity || []),
-                verified: b.verified ?? true,
-                orderIndex: b.orderIndex ?? i,
-              },
-            });
-          })
-        );
+        const changedUpdates: Array<ReturnType<typeof tx.bullet.update>> = [];
+        for (let i = 0; i < reuseCount; i++) {
+          const prev = existingBullets[i];
+          const next = input.bullets![i];
+          const nextTech = JSON.stringify(next.technologies || []);
+          const nextAffinity = JSON.stringify(next.roleAffinity || []);
+          const nextVerified = next.verified ?? true;
+          const nextOrder = next.orderIndex ?? i;
+          if (
+            prev.text !== next.text ||
+            prev.technologies !== nextTech ||
+            prev.roleAffinity !== nextAffinity ||
+            prev.verified !== nextVerified ||
+            prev.orderIndex !== nextOrder
+          ) {
+            changedUpdates.push(
+              tx.bullet.update({
+                where: { id: prev.id },
+                data: {
+                  text: next.text,
+                  technologies: nextTech,
+                  roleAffinity: nextAffinity,
+                  verified: nextVerified,
+                  orderIndex: nextOrder,
+                },
+              })
+            );
+          }
+        }
+        if (changedUpdates.length > 0) {
+          await Promise.all(changedUpdates);
+        }
       }
 
       if (input.bullets.length > existingBullets.length) {
