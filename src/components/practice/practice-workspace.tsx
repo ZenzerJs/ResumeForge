@@ -1,13 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Briefcase, Sparkles } from "lucide-react";
 import { ALL_QUESTIONS, COMPANY_LOGOS } from "@/lib/interview/questionDatabase";
 import { AppShell } from "@/components/design-system/app-shell";
-import { PageHeader } from "@/components/design-system/page-header";
-import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
+import { WorkspaceArt } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
@@ -168,7 +167,7 @@ export function PracticeWorkspace() {
   const [trackedJobs, setTrackedJobs] = useState<TrackedJobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
 
-  const handleFilteredCountChange = useCallback((_filteredCount: number) => {}, []);
+  const [track, setTrack] = useState("all");
 
   useEffect(() => {
     const tab = searchParams.get("tab");
@@ -275,18 +274,24 @@ export function PracticeWorkspace() {
   };
 
   return (
-    <AppShell variant="quiet" layout={mainTab === "runner" ? "workspace" : "page"}>
+    <AppShell variant="practice" layout={mainTab === "runner" ? "workspace" : "page"}>
       <div className="flex min-h-0 flex-1 flex-col text-rf-cloud">
         {mainTab === "questions" ? (
           <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-8 space-y-4">
-            <PageHeader
-              title={<>Interview <em>Prep</em></>}
-              description="Core algorithmic patterns, system design, and online assessments. Open a problem in the code runner when you want to write it."
-              actions={<StudioSpotArt variant="practice-empty" size={76} className="hidden sm:block" />}
-            />
+            <header className="relative flex items-center justify-between gap-2 border-b border-hairline pb-5">
+              <div>
+                <h1 className="studio-title text-4xl font-bold tracking-[-0.05em] sm:text-5xl lg:text-6xl">Interview <em>Prep</em></h1>
+                <p className="mt-2 max-w-xl text-sm leading-relaxed text-text-secondary sm:text-base">
+                  Core algorithmic patterns, system design, and online assessments.
+                </p>
+              </div>
+              <div className="relative flex h-24 w-20 shrink-0 items-center justify-center sm:h-32 sm:w-56" aria-hidden="true">
+                <div className="absolute w-[135%] sm:w-52"><WorkspaceArt scene="notebook" track={track} /></div>
+              </div>
+            </header>
 
             {/* Contextual Tracked Job Selector */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl surface-raised px-4 py-3">
+            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
               <div className="flex items-center gap-2.5">
                 <Briefcase className="h-4 w-4 text-primary shrink-0" />
                 <div>
@@ -294,10 +299,10 @@ export function PracticeWorkspace() {
                     htmlFor="practice-job-context-select"
                     className="block text-xs font-semibold text-foreground"
                   >
-                    Target Role Context
+                    Target role
                   </label>
                   <p className="text-sm text-text-secondary">
-                    Select a tracked job to focus interview questions and behavioral rubrics on your target role.
+                    Choose a tracked job to see relevant company questions.
                   </p>
                 </div>
               </div>
@@ -307,7 +312,7 @@ export function PracticeWorkspace() {
                 data-testid="practice-job-context-select"
                 value={selectedJobId}
                 onChange={(e) => handleSelectJobChange(e.target.value)}
-                className="min-h-11 sm:h-9 w-full sm:w-auto sm:min-w-[220px] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 text-base sm:text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="min-h-11 sm:h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 text-base sm:text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <option value="">General Prep (All Roles)</option>
                 {trackedJobs.map((job) => (
@@ -321,7 +326,7 @@ export function PracticeWorkspace() {
             {selectedJob && (
               <div
                 data-testid="practice-target-job-banner"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-primary/10 px-4 py-3 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 border-l-2 border-[#eab58b] px-4 py-2 text-xs"
               >
                 <div className="flex items-start gap-2 text-foreground min-w-0">
                   <Sparkles className="h-4 w-4 text-primary shrink-0 mt-0.5" />
@@ -381,7 +386,7 @@ export function PracticeWorkspace() {
             tabs[next]?.click();
           }}
           className={cn(
-            "flex items-center gap-1.5 py-1.5 px-4 md:px-8 overflow-x-auto scrollbar-none",
+            "flex items-center gap-5 px-4 md:px-8 overflow-x-auto scrollbar-none",
             mainTab === "questions" && "mx-auto w-full max-w-6xl"
           )}
           data-testid="practice-main-tabs"
@@ -393,7 +398,7 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "questions" ? 0 : -1}
             onClick={() => openTab("questions")}
             data-testid="tab-technical-questions"
-            className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs font-medium transition-colors"
+            className="min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none border-b-2 border-transparent aria-selected:border-[#eab58b] aria-selected:text-[#eab58b] text-sm font-medium transition-colors"
           >
             Questions
           </button>
@@ -404,7 +409,7 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "runner" ? 0 : -1}
             onClick={() => openTab("runner")}
             data-testid="tab-code-runner"
-            className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs font-medium transition-colors"
+            className="min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none border-b-2 border-transparent aria-selected:border-[#eab58b] aria-selected:text-[#eab58b] text-sm font-medium transition-colors"
           >
             Code Runner
           </button>
@@ -424,10 +429,10 @@ export function PracticeWorkspace() {
         </div>
 
         {mainTab === "questions" ? (
-          <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">
+          <div className="mx-auto w-full max-w-6xl px-4 py-4 md:px-8">
             <InterviewHub
               targetCompany={selectedJob?.company}
-              onFilteredCountChange={handleFilteredCountChange}
+              onTrackChange={setTrack}
               onSolveInRunner={(slug) => {
                 const params = new URLSearchParams(searchParams.toString());
                 params.set("tab", "runner");

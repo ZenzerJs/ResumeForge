@@ -11,9 +11,9 @@ const jobs = Array.from({ length: 60 }, (_, i) => ({
   postedAt: null, salaryMin: 100000, salaryMax: 140000, salaryCurrency: "CAD", createdAt: "2026-01-01T00:00:00.000Z", trackedJob: null,
 }));
 const trackerJobs = Array.from({ length: 20 }, (_, i) => ({ id: `tracked-${i}`, company: "Example Studio", roleTitle: `Tracked Engineer ${i}`, source: "pasted", status: "SAVED", createdAt: "2026-01-01T00:00:00.000Z", notes: "", rawDescription: "Synthetic description", extractedRequirements: { requiredSkills: [], preferredSkills: [], domainTerms: [] }, variants: [], coverLetters: [] }));
-async function mocks(page: Page) {
+async function mocks(page: Page, localJobs: object[] = trackerJobs) {
   const requests: string[] = [];
-  await page.addInitScript((list) => { localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list)); }, trackerJobs);
+  await page.addInitScript((list) => { localStorage.setItem("resumeforge_guest_jobs", JSON.stringify(list)); }, localJobs);
   await page.route("**/api/**", async route => {
     const req = route.request(); const url = new URL(req.url());
     requests.push(`${req.method()} ${url.pathname}${url.search}`);
@@ -176,5 +176,23 @@ test("application views keep a single heading and show stage-specific content", 
     } else {
       await expect(page.getByTestId("tracker-job-list")).toContainText("Tracked Engineer");
     }
+  }
+});
+
+test("saved applications tolerate older bullet records without changing them", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const evidence = JSON.stringify([{
+    id: "project", type: "project", title: "Dashboard", tags: [], verifiedSummary: "",
+    status: "verified", bullets: [{ id: "first", text: "Built with TypeScript", verified: true }],
+  }]);
+  await page.addInitScript(value => localStorage.setItem("resumeforge_guest_evidence", value), evidence);
+  const job = { ...trackerJobs[0], extractedRequirements: {
+    requiredSkills: ["TypeScript"], preferredSkills: [], domainTerms: [],
+  } };
+  await mocks(page, [job]);
+  for (const path of ["/tracker", "/tracker/saved"]) {
+    await page.goto(path);
+    await expect(page.getByTestId("tracker-required-evidence-coverage")).toContainText("1/1");
+    expect(await page.evaluate(() => localStorage.getItem("resumeforge_guest_evidence"))).toBe(evidence);
   }
 });

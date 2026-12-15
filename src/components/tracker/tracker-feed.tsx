@@ -25,7 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus } from "@/components/design-system/loading-status";
 import {
   TrackerSubNav,
   TrackerRefreshButton,
@@ -1448,7 +1448,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
   return (
     <AppShell variant="tracker">
       <div className="jobsBoard jobsWorkspace">
-        <JobsMast title={view.title} description={view.description}>
+        <JobsMast scene={saved ? "portfolio" : undefined} title={view.title} description={view.description}>
           <span>{hasActiveFilters ? "Matches" : view.label}</span>
           <strong>{isLoading ? "..." : totalJobs.toLocaleString("en-US")}</strong>
         </JobsMast>
@@ -1937,39 +1937,10 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         {/* List pane — independent scroll */}
         <div className="flex min-h-0 w-full flex-col lg:border-r border-hairline lg:w-[400px] lg:shrink-0">
           <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-28" data-testid="tracker-job-list">
-            {isLoading && (
-              <div className="space-y-0 p-0">
-                {[...Array(6)].map((_, i) => (
-                  <div
-                    key={i}
-                    className="flex gap-3 surface-raised border-x-0 border-t-0 border-b border-hairline px-4 py-3.5"
-                  >
-                    <Skeleton className="h-9 w-9 rounded-full shrink-0" />
-                    <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1.5 flex-1 min-w-0">
-                          <Skeleton className="h-3.5 w-44 max-w-full" />
-                          <Skeleton className="h-3 w-32" />
-                        </div>
-                        <Skeleton className="h-5 w-20 rounded-full shrink-0" />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Skeleton className="h-3 w-20" />
-                        <Skeleton className="h-3 w-24" />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Skeleton className="h-7 w-24 rounded-[6px]" />
-                        <Skeleton className="h-7 w-7 rounded-[6px]" />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
+            {isLoading && <LoadingStatus label="Loading applications" />}
             {!isLoading && pageJobs.length === 0 && (
               <div className="flex flex-col items-center justify-center gap-4 px-4 py-20 text-center">
-                <StudioSpotArt variant="tracker-empty" size={112} />
+                <StudioSpotArt variant={hasActiveFilters ? "search" : saved ? "bookmark" : applied ? "plane" : "tracker-empty"} size={112} />
                 {hasActiveFilters && (
                   <>
                     <div>
@@ -2053,7 +2024,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           className="hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex"
           data-testid="tracker-job-detail"
         >
-          {selectedJob ? (
+          {isLoading && !selectedJob ? null : selectedJob ? (
             <JobDetailPane
               job={selectedJob}
               isSavingNotes={Boolean(isSavingNotes[selectedJob.id])}

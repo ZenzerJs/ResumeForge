@@ -1,0 +1,27 @@
+.art {
+  width: 100%;
+  flex: none;
+  overflow: visible;
+  filter: drop-shadow(0 5px 6px #0005);
+}
+.pen, .lift { filter: drop-shadow(-14px 18px 12px #28120866); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar, .tab {
+    transform-box: fill-box;
+    transform-origin: bottom left;
+    animation: rise 480ms ease-out backwards;
+  }
+  .tab { animation-name: slide; }
+  .ink { stroke-dasharray: 1; animation: draw 850ms 180ms ease-out backwards; }
+  .lift { animation: lift 680ms ease-in-out; }
+  .pen { animation: write 960ms ease-in-out; }
+}
+@keyframes slide { from { transform: translateX(-38px); opacity: 0; } }
+@keyframes rise { from { transform: scaleY(0); } }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+@keyframes lift { 45% { transform: translate(30px,-110px); filter: drop-shadow(-50px 100px 42px #28120888); } }
+@keyframes write {
+  0%, 30% { transform: translate(-220px,-130px); }
+  75% { transform: translate(-30px,-168px); }
+}

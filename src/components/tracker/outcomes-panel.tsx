@@ -3,9 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/design-system/app-shell";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { JobsMast } from "./jobs-mast";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus } from "@/components/design-system/loading-status";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 
 export interface OutcomePayload {
@@ -111,7 +112,7 @@ export function OutcomesPanel() {
   return (
     <AppShell variant="tracker" layout="page">
       <div className="jobsBoard">
-        <JobsMast title={<>Pipeline <em>Outcomes</em></>} description="See where applications stand and which resumes lead to interviews.">
+        <JobsMast scene="report" title={<>Pipeline <em>Outcomes</em></>} description="See where applications stand and which resumes lead to interviews.">
           <span>Tracked</span>
           <strong>{data ? totalTracked : failed ? "–" : "..."}</strong>
         </JobsMast>
@@ -162,14 +163,11 @@ export function OutcomesPanel() {
           </div>
         )}
 
-        {!data && !failed && (
-          <div className="space-y-5 py-8" aria-busy="true" aria-label="Loading pipeline outcomes">
-            {FUNNEL.map(stage => <Skeleton key={stage} className="h-5 w-full" />)}
-          </div>
-        )}
+        {!data && !failed && <LoadingStatus label="Loading outcomes" />}
 
         {data && totalTracked === 0 && (
           <div className="jobsEmpty jobsBlank">
+            <StudioSpotArt variant="ruler" />
             <h2 className="font-serif text-3xl text-foreground">No applications yet</h2>
             <p>Save your first job to see it here. Update its stage as you hear back.</p>
             <Link href="/tracker/feed" className="rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">Discover jobs</Link>

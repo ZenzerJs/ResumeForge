@@ -25,6 +25,7 @@ export type AtmosphereVariant =
   | "tailor"
   | "library"
   | "discover"
+  | "practice"
   | "settings"
   | "quiet";
 
@@ -42,7 +43,7 @@ interface AppShellProps {
   hideNav?: boolean;
 }
 
-function GuestBanner({ inline = false }: { inline?: boolean }) {
+function GuestBanner({ inline = false, inFlow = false }: { inline?: boolean; inFlow?: boolean }) {
   const { initialSession, initialDemoConfig } = useInitialSession();
   const [guest, setGuest] = useState(
     () => (initialSession ? Boolean(initialSession.guest) || !initialSession.data : false)
@@ -96,11 +97,16 @@ function GuestBanner({ inline = false }: { inline?: boolean }) {
 
   if (dismissed) return null;
 
-  // Fixed (out of document flow) so the session check resolving after hydration never shifts page content.
+  // Keep the notice above forms and problem lists so it cannot obscure their controls.
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-4 right-4 z-30 flex items-start gap-3 rounded-[10px] border border-control/70 bg-elevated px-4 py-2.5 text-sm text-text-secondary shadow-[var(--shadow-2)] sm:right-auto sm:max-w-md"
+      className={cn(
+        "flex gap-3 text-text-secondary",
+        inFlow
+          ? "mx-auto w-full max-w-6xl items-center px-4 py-2 text-xs md:px-8"
+          : "fixed bottom-4 left-4 right-4 z-30 items-start rounded-[10px] border border-control/70 bg-elevated px-4 py-2.5 text-sm shadow-[var(--shadow-2)] sm:right-auto sm:max-w-md"
+      )}
       data-testid="guest-banner"
     >
       <p className="min-w-0 flex-1">
@@ -270,7 +276,7 @@ export function AppShell({
             {actions}
           </div>
         ) : null}
-        {!hideNav && !(variant === "editor" && useToolbar) ? <GuestBanner /> : null}
+        {!hideNav && !(variant === "editor" && useToolbar) ? <GuestBanner inFlow={variant === "settings" || (variant === "practice" && !lockViewport)} /> : null}
         {!hideNav && useToolbar ? (
           <div
             className="relative z-40 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-outline/70 glass-bar px-4 py-1 xl:h-10 xl:flex-nowrap xl:px-6"
