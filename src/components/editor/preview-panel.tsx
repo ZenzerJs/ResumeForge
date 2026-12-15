@@ -598,7 +598,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   const [roleProfile, setRoleProfile] = useState<RoleProfile>("Backend");
   const showGrade = gradeView === "full";
   const showDockedGrade = gradeView === "summary";
-  const clip = <svg aria-hidden="true" viewBox="472 390 154 289" className="pointer-events-none absolute left-[4.7%] top-[-1.3%] z-10 w-[6.8%] rotate-4 drop-shadow-md"><image width="2048" height="2048" href="/landing/match-15.avif" /></svg>;
+  const clip = <svg aria-hidden="true" viewBox="472 390 154 289" className="pointer-events-none absolute left-[4.7%] top-[-1.3%] z-10 w-[6.8%] rotate-4 drop-shadow-md"><image width="2048" height="2048" href="/landing/match-15.webp" /></svg>;
   const [previewView, setPreviewView] = useState<"fit" | "actual">("fit");
   const [navigation, setNavigation] = useState<{source:string;targets:ReturnType<typeof paperTargets>}|null>(null);
   const editable = Boolean(onEditTarget);
@@ -655,7 +655,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
   const measureToolbarFit = useCallback(() => {
     if (typeof window === "undefined") return;
     const width = window.innerWidth;
-    if (!v2 || width < 640 || width >= 1024) {
+    if (!v2 || width < 640) {
       setStatusNeedsOwnRow(false);
       return;
     }
@@ -950,7 +950,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           <div
             ref={statusBarRef}
             className={cn(
-              "order-3 flex basis-full flex-wrap items-center gap-x-2 gap-y-1 border-t border-outline/50 pt-1 pb-0.5 text-xs font-mono tabular-nums text-text-secondary lg:order-2 lg:basis-auto lg:w-auto lg:min-w-0 lg:flex-1 lg:flex-nowrap lg:overflow-hidden lg:border-t-0 lg:py-0",
+              "order-3 flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-outline/50 pt-1.5 pb-0.5 text-xs font-mono tabular-nums text-text-secondary",
               !statusNeedsOwnRow && "sm:order-2 sm:basis-auto sm:w-auto sm:min-w-0 sm:flex-1 sm:flex-nowrap sm:overflow-hidden sm:border-t-0 sm:py-0"
             )}
             role="status"
@@ -1000,7 +1000,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         <div
           ref={rightControlsRef}
           className={cn(
-            "order-2 flex items-center gap-1.5 shrink-0 lg:order-3",
+            "order-2 flex items-center gap-1.5 shrink-0",
             v2 && !statusNeedsOwnRow && "sm:order-3"
           )}
         >
