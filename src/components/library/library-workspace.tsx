@@ -2017,7 +2017,7 @@ export function LibraryWorkspace() {
                             onChange={(e) => handleFilterStatusChange(e.target.value)}
                             data-testid="evidence-status-filter"
                             aria-label="Filter evidence by status"
-                            className="h-11 sm:h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap bg-inset border border-hairline text-foreground rounded-[6px] px-2.5 pr-7 py-0 leading-normal text-xs font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="min-h-11 sm:min-h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap bg-inset border border-hairline text-foreground rounded-[6px] px-3 pr-7 py-[13px] sm:py-[9px] leading-4 text-xs font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <option value="active">Active</option>
                             <option value="all">All statuses</option>

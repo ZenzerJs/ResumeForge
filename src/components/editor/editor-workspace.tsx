@@ -1985,7 +1985,7 @@ export function EditorWorkspace() {
             {showSampleResumeBanner && !example && (
               <div
                 data-testid="sample-resume-banner"
-                className="order-last flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2 text-xs text-foreground"
+                className="order-last flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-3 py-1 text-xs text-foreground"
               >
                 <span className="text-text-secondary">Fictional sample</span>
                 <button
@@ -1998,21 +1998,21 @@ export function EditorWorkspace() {
                 </button>
               </div>
             )}
-            <div className="order-1 flex items-center justify-between gap-1 border-t border-hairline bg-panel px-4 py-2">
+            <div className="order-1 flex shrink-0 items-center justify-between gap-1 border-t border-hairline bg-panel px-3 py-1">
               <DropdownMenu>
-                <DropdownMenuTrigger className="inline-flex items-center gap-2 py-2 text-sm font-semibold text-primary"><LayoutTemplate size={16}/> Try examples</DropdownMenuTrigger>
+                <DropdownMenuTrigger className="inline-flex items-center gap-1.5 py-0.5 text-xs font-semibold text-primary"><LayoutTemplate size={14}/> Try examples</DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   {Object.entries(examples).map(([key,title])=><DropdownMenuItem asChild key={key}>
                     <a href={"/editor?example="+key} target="_blank" rel="noopener noreferrer">{title}</a>
                   </DropdownMenuItem>)}
                 </DropdownMenuContent>
               </DropdownMenu>
-              {example && <button type="button" className="text-sm text-text-secondary" onClick={()=>handleSourceChange(exampleSource(example))}>Reset sample</button>}
-              {editorMode === "visual" && <div className="flex gap-1">
+              {example && <button type="button" className="text-xs text-text-secondary" onClick={()=>handleSourceChange(exampleSource(example))}>Reset sample</button>}
+              {editorMode === "visual" && <div className="flex gap-0.5">
                 {([["Undo",Undo2,"past"],["Redo",Redo2,"future"]] as const).map(([name,Icon,dir]) =>
-                  <button type="button" key={name} title={name} aria-label={name} className="p-2 text-text-secondary hover:text-primary disabled:opacity-30"
+                  <button type="button" key={name} title={name} aria-label={name} className="p-1 text-text-secondary hover:text-primary disabled:opacity-30"
                     disabled={history.current.current!==source || !history.current[dir].length}
-                    onClick={()=>travel(dir==="past")}><Icon size={17}/></button>)}
+                    onClick={()=>travel(dir==="past")}><Icon size={15}/></button>)}
               </div>}
             </div>
             <div className="min-h-0 flex-1">

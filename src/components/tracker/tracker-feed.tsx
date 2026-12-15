@@ -131,7 +131,7 @@ const MIN_SALARY_OPTIONS: { value: string; label: string }[] = [
 ];
 
 const FILTER_CONTROL =
-  "h-11 py-0 leading-normal rounded-md border border-hairline bg-inset px-2.5 text-xs text-rf-cloud placeholder-muted-foreground transition-colors duration-150 focus:border-primary/60";
+  "min-h-11 py-[13px] leading-4 rounded-md border border-hairline bg-inset px-3 text-xs text-rf-cloud placeholder-muted-foreground transition-colors duration-150 focus:border-primary/60";
 
 type ApiPayload<T = unknown> = {
   success?: boolean;

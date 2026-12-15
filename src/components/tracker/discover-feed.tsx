@@ -168,7 +168,7 @@ const CURATED_COMPANIES: { label: string; query: string }[] = [
 ];
 
 const FILTER_CONTROL =
-  "h-11 py-0 leading-normal rounded-md border border-hairline bg-rf-elevated px-2.5 text-sm text-rf-cloud placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary/60";
+  "min-h-11 py-[11px] leading-5 rounded-md border border-hairline bg-rf-elevated px-3 text-sm text-rf-cloud placeholder:text-muted-foreground transition-colors duration-150 focus:border-primary/60";
 
 type FeedNotification = {
   message: string;

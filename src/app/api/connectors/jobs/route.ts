@@ -18,6 +18,8 @@ import { getRequestUserId } from "@/lib/security/auth-request";
 import { jobMaxAgeDays } from "@/lib/jobs/expiry";
 import { collapseDuplicateIngestedJobs } from "@/lib/jobs/posting-identity";
 import { loadScoringEvidence } from "@/lib/scoring/user-evidence";
+import { isDemoMode } from "@/lib/demo-mode";
+import { DEMO_DISCOVER_JOBS } from "@/lib/demo-samples";
 
 export const dynamic = "force-dynamic";
 
@@ -88,23 +90,214 @@ function readParsedIngestedRequirements(
   };
 }
 
-export async function GET(req: NextRequest) {
-  try {
-    const { searchParams } = new URL(req.url);
-    const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
-    const company = (searchParams.get("company") || "").trim();
-    const canadianOnly = searchParams.get("canadianOnly") === "true";
-    const workplace = searchParams.get("workplace")?.toUpperCase();
-    const source = searchParams.get("source")?.toUpperCase();
-    const city = searchParams.get("city") || "all";
-    const radiusKm = Number(searchParams.get("radiusKm") || "100");
-    const minSalary = Number(searchParams.get("minSalary") || "0");
-    const minScore = Number(searchParams.get("minScore") || "0");
-    const sort = searchParams.get("sort") || "blended";
-    const page = Math.max(1, Number(searchParams.get("page") || "1"));
-    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || "40")));
+interface ConnectorsJobsQuery {
+  search: string;
+  company: string;
+  canadianOnly: boolean;
+  workplace: string | undefined;
+  source: string | undefined;
+  city: string;
+  radiusKm: number;
+  minSalary: number;
+  minScore: number;
+  sort: string;
+  page: number;
+  limit: number;
+  postedWithin: string;
+}
 
-    const postedWithin = searchParams.get("postedWithin") || "all";
+function buildDemoJobsResponse(query: ConnectorsJobsQuery) {
+  const nowMs = Date.now();
+  const targetCityKey = query.city.toLowerCase();
+  const hasCityFilter =
+    targetCityKey !== "all" && targetCityKey !== "all canada" && targetCityKey !== "";
+  const searchLower = query.search.toLowerCase();
+  const companyLower = query.company.toLowerCase();
+  const postedDays =
+    query.postedWithin === "1d"
+      ? 1
+      : query.postedWithin === "3d"
+      ? 3
+      : query.postedWithin === "7d"
+      ? 7
+      : query.postedWithin === "30d"
+      ? 30
+      : null;
+
+  const preparedCompatibilityIndex = prepareCandidateCompatibilityIndex([], []);
+  const scored: ScoredIngestedJob[] = [];
+
+  for (const fixture of DEMO_DISCOVER_JOBS) {
+    if (query.canadianOnly && !fixture.isCanadianEligible) continue;
+    if (query.workplace && query.workplace in WorkplaceType && fixture.workplaceType !== query.workplace) {
+      continue;
+    }
+    if (query.source && query.source !== "ALL" && fixture.source !== query.source) {
+      continue;
+    }
+    if (companyLower && !fixture.companyName.toLowerCase().includes(companyLower)) {
+      continue;
+    }
+    if (searchLower) {
+      const haystack = `${fixture.companyName} ${fixture.title} ${fixture.location} ${fixture.description}`.toLowerCase();
+      if (!haystack.includes(searchLower)) continue;
+    }
+    if (postedDays !== null && fixture.daysAgo > postedDays) {
+      continue;
+    }
+    if (query.minSalary > 0) {
+      const topSalary = fixture.salaryMax ?? fixture.salaryMin ?? 0;
+      if (topSalary < query.minSalary) continue;
+    }
+
+    const isJobRemote = fixture.workplaceType === WorkplaceType.REMOTE || fixture.geoRemote;
+    if (hasCityFilter && !isJobRemote) {
+      if (!isWithinRadiusKm(fixture.lat, fixture.lng, targetCityKey, query.radiusKm)) {
+        continue;
+      }
+    }
+
+    const isCityMatch =
+      hasCityFilter &&
+      ((fixture.lat != null &&
+        fixture.lng != null &&
+        isWithinRadiusKm(fixture.lat, fixture.lng, targetCityKey, 40)) ||
+        fixture.location.toLowerCase().includes(targetCityKey));
+
+    const postedAt = new Date(nowMs - fixture.daysAgo * 86_400_000);
+    const createdAt = postedAt;
+
+    const compatibility = calculateJobCompatibility(
+      fixture.requirements,
+      [],
+      [],
+      preparedCompatibilityIndex
+    );
+    const scoreBreakdown = calculateBlendedScore({
+      atsScore: compatibility.overallScore,
+      postedAt,
+      createdAt,
+      isRemote: isJobRemote,
+      isCityMatch,
+      salaryMin: fixture.salaryMin,
+      salaryMax: fixture.salaryMax,
+      targetMinSalary: query.minSalary,
+    });
+
+    if (
+      query.minScore > 0 &&
+      compatibility.overallScore < query.minScore &&
+      scoreBreakdown.finalScore < query.minScore
+    ) {
+      continue;
+    }
+
+    scored.push({
+      id: fixture.id,
+      externalId: fixture.externalId,
+      source: fixture.source,
+      companyName: fixture.companyName,
+      title: fixture.title,
+      location: fixture.location,
+      workplaceType: fixture.workplaceType,
+      isCanadianEligible: fixture.isCanadianEligible,
+      description: fixture.description,
+      descriptionHtml: fixture.descriptionHtml,
+      applyUrl: fixture.applyUrl,
+      postedAt,
+      salaryMin: fixture.salaryMin,
+      salaryMax: fixture.salaryMax,
+      salaryCurrency: fixture.salaryCurrency,
+      createdAt,
+      lat: fixture.lat,
+      lng: fixture.lng,
+      cityNorm: fixture.cityNorm,
+      trackedJob: null,
+      scoreBreakdown,
+      blendedScore: scoreBreakdown.finalScore,
+      compatibility,
+    });
+  }
+
+  if (query.sort === "blended") {
+    scored.sort((a, b) => b.blendedScore - a.blendedScore);
+  } else if (query.sort === "ats") {
+    scored.sort((a, b) => b.scoreBreakdown.atsScore - a.scoreBreakdown.atsScore);
+  } else if (query.sort === "newest") {
+    scored.sort(
+      (a, b) =>
+        new Date(b.postedAt || b.createdAt).getTime() -
+        new Date(a.postedAt || a.createdAt).getTime()
+    );
+  } else if (query.sort === "salary") {
+    scored.sort((a, b) => (b.salaryMax || b.salaryMin || 0) - (a.salaryMax || a.salaryMin || 0));
+  }
+
+  const total = scored.length;
+  const skip = (query.page - 1) * query.limit;
+  const paginated = scored.slice(skip, skip + query.limit);
+
+  return NextResponse.json(
+    {
+      success: true,
+      data: paginated,
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: Math.ceil(total / query.limit) || 1,
+        capped: false,
+      },
+      hasEvidence: false,
+      demoFallback: true,
+    },
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+        Vary: "Cookie",
+      },
+    }
+  );
+}
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
+  const company = (searchParams.get("company") || "").trim();
+  const canadianOnly = searchParams.get("canadianOnly") === "true";
+  const workplace = searchParams.get("workplace")?.toUpperCase();
+  const source = searchParams.get("source")?.toUpperCase();
+  const city = searchParams.get("city") || "all";
+  const radiusKm = Number(searchParams.get("radiusKm") || "100");
+  const minSalary = Number(searchParams.get("minSalary") || "0");
+  const minScore = Number(searchParams.get("minScore") || "0");
+  const sort = searchParams.get("sort") || "blended";
+  const page = Math.max(1, Number(searchParams.get("page") || "1"));
+  const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || "40")));
+  const postedWithin = searchParams.get("postedWithin") || "all";
+
+  const validSources = Object.values(JobSource) as string[];
+  if (source && source !== "ALL" && !validSources.includes(source)) {
+    return NextResponse.json({ error: "Invalid source parameter" }, { status: 400 });
+  }
+
+  const queryParams: ConnectorsJobsQuery = {
+    search,
+    company,
+    canadianOnly,
+    workplace,
+    source,
+    city,
+    radiusKm,
+    minSalary,
+    minScore,
+    sort,
+    page,
+    limit,
+    postedWithin,
+  };
+
+  try {
     const andConditions: Prisma.IngestedJobWhereInput[] = [];
 
     const cutoff = new Date(Date.now() - jobMaxAgeDays() * 86_400_000);
@@ -122,11 +315,7 @@ export async function GET(req: NextRequest) {
       andConditions.push({ workplaceType: workplace as WorkplaceType });
     }
 
-    const validSources = Object.values(JobSource) as string[];
     if (source && source !== "ALL") {
-      if (!validSources.includes(source)) {
-        return NextResponse.json({ error: "Invalid source parameter" }, { status: 400 });
-      }
       andConditions.push({ source: source as JobSource });
     }
 
@@ -231,6 +420,12 @@ export async function GET(req: NextRequest) {
       })),
     ]);
     const { userId, candidateSkills, evidenceItemsForMatching } = authEvidence;
+    if (isDemoMode() && candidateJobs.length === 0) {
+      const totalInDb = await prisma.ingestedJob.count();
+      if (totalInDb === 0) {
+        return buildDemoJobsResponse(queryParams);
+      }
+    }
     const hasEvidence = candidateSkills.length > 0 || evidenceItemsForMatching.length > 0;
     const preparedCompatibilityIndex = prepareCandidateCompatibilityIndex(
       candidateSkills,
@@ -507,6 +702,10 @@ export async function GET(req: NextRequest) {
       { headers }
     );
   } catch (err: unknown) {
+    if (isDemoMode()) {
+      console.warn("[API connectors/jobs] Postgres unavailable in DEMO_MODE; serving demo fixtures");
+      return buildDemoJobsResponse(queryParams);
+    }
     console.error("[API connectors/jobs] Error:", err);
     return NextResponse.json(
       { success: false, error: "Failed to fetch ingested jobs" },

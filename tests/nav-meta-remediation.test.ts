@@ -177,7 +177,7 @@ describe("LibraryWorkspace PageHeader actions, mobile filter ergonomics & Tailor
     expect(mainMatch![0]).toContain('placeholder="Search evidence…"');
     expect(mainMatch![0]).toContain('data-testid="evidence-status-filter"');
     expect(mainMatch![0]).toContain("whitespace-nowrap");
-    expect(mainMatch![0]).toContain("h-11 sm:h-9");
+    expect(mainMatch![0]).toContain("min-h-11 sm:min-h-9");
     expect(mainMatch![0]).not.toContain("library-back-to-tailor-link");
   });
 

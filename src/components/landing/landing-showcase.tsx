@@ -903,8 +903,8 @@ export function LandingShowcase({
                 fill="#40230d"
                 style={{ fontVariantNumeric: "tabular-nums" }}
               >
-                <text id="pct" y="26" fontSize="160" letterSpacing="-9"></text>
-                <text y="98" fontSize="39" letterSpacing="8">
+                <text id="pct" y="10" fontSize="132" letterSpacing="-6"></text>
+                <text y="72" fontSize="34" letterSpacing="7">
                   MATCH
                 </text>
               </g>

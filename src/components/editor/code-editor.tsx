@@ -272,6 +272,17 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     description: string;
   } | null>(null);
 
+  const pendingChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingChangeTimerRef.current !== null) {
+        clearTimeout(pendingChangeTimerRef.current);
+        pendingChangeTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const codeMirrorExtensions = useMemo(
     () => [
       ...EDITOR_EXTENSIONS,
@@ -280,13 +291,19 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
         const nextDoc = update.state.doc.toString();
         if (nextDoc === lastEmittedValueRef.current) return;
         lastEmittedValueRef.current = nextDoc;
-        const pending = pendingEmittedValuesRef.current;
-        pending.add(nextDoc);
-        if (pending.size > 64) {
-          const oldest = pending.values().next().value;
-          if (oldest !== undefined) pending.delete(oldest);
+        if (pendingChangeTimerRef.current === null) {
+          pendingChangeTimerRef.current = setTimeout(() => {
+            pendingChangeTimerRef.current = null;
+            const latest = lastEmittedValueRef.current;
+            const pending = pendingEmittedValuesRef.current;
+            pending.add(latest);
+            if (pending.size > 128) {
+              const oldest = pending.values().next().value;
+              if (oldest !== undefined) pending.delete(oldest);
+            }
+            onChangeRef.current(latest);
+          }, 0);
         }
-        onChangeRef.current(nextDoc);
       }),
     ],
     []
