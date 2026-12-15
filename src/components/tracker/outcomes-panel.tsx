@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/design-system/app-shell";
-import { PageHeader } from "@/components/design-system/page-header";
+import { JobsMast } from "./jobs-mast";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchDemoConfig } from "@/components/auth/session-user";
@@ -53,15 +53,16 @@ export function computeLocalOutcomePayload(
   };
 }
 
-const STAGE_TOP_RULE: Record<(typeof FUNNEL)[number], string> = {
-  SAVED: "border-t-2 border-t-text-muted/70",
-  APPLIED: "border-t-2 border-t-ember",
-  INTERVIEWING: "border-t-2 border-t-signal",
-  OFFER: "border-t-2 border-t-primary",
-  REJECTED: "border-t-2 border-t-status-danger",
+const stageBars = {
+  SAVED: "bg-text-muted",
+  APPLIED: "bg-[#d69b72]",
+  INTERVIEWING: "bg-signal",
+  OFFER: "bg-[#93c5fd]",
+  REJECTED: "bg-status-danger",
 };
 
 export function OutcomesPanel() {
+  const [failed, setFailed] = useState(false);
   const [guest, setGuest] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
   const [data, setData] = useState<OutcomePayload | null>(null);
@@ -78,26 +79,28 @@ export function OutcomesPanel() {
         if (controller.signal.aborted) return;
         const isDemo = Boolean(demoConfig?.demoMode);
         setDemoMode(isDemo);
-        if (json?.success) {
-          const isGuest = Boolean(json.guest);
-          setGuest(isGuest);
-          if (isGuest) {
-            let localJobs: Array<{ status?: string | null }> = [];
-            try {
-              const raw = localStorage.getItem("resumeforge_guest_jobs");
-              const parsed = raw ? JSON.parse(raw) : [];
-              if (Array.isArray(parsed)) localJobs = parsed;
-            } catch {
-              localJobs = [];
-            }
-            setData(computeLocalOutcomePayload(localJobs));
-          } else {
-            setData(json.data);
+        if (!json?.success) {
+          setFailed(true);
+          return;
+        }
+        const isGuest = Boolean(json.guest);
+        setGuest(isGuest);
+        if (isGuest) {
+          let localJobs: Array<{ status?: string | null }> = [];
+          try {
+            const raw = localStorage.getItem("resumeforge_guest_jobs");
+            const parsed = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) localJobs = parsed;
+          } catch {
+            localJobs = [];
           }
+          setData(computeLocalOutcomePayload(localJobs));
+        } else {
+          setData(json.data);
         }
       })
       .catch(() => {
-        // Non-blocking: leave empty state on network or abort errors
+        if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
   }, []);
@@ -107,20 +110,20 @@ export function OutcomesPanel() {
 
   return (
     <AppShell variant="tracker" layout="page">
-      <TrackerSubNav asHeading={false} />
-      <div className="mx-auto w-full max-w-4xl space-y-6 p-4">
-        <PageHeader
-          title={<>Pipeline <em>outcomes</em></>}
-          description="Counts are yours only. Shared job listings stay SAVED for everyone else."
-        />
+      <div className="jobsBoard">
+        <JobsMast title={<>Pipeline <em>Outcomes</em></>} description="See where applications stand and which resumes lead to interviews.">
+          <span>Tracked</span>
+          <strong>{data ? totalTracked : failed ? "–" : "..."}</strong>
+        </JobsMast>
+        <TrackerSubNav />
 
         {guest && demoMode && (
           <div
             data-testid="outcomes-demo-mode-notice"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg surface-raised px-4 py-3 text-sm text-text-secondary"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline py-4 text-sm text-text-secondary"
           >
             <span>
-              Public demo mode: pipeline stage counts reflect jobs saved in this browser. Account-backed variant interview rates and response-time analytics require a self-hosted account (public signup is disabled in the demo).
+              This demo uses jobs saved in this browser. Resume comparisons and response times require a self-hosted account.
             </span>
             <Link
               href="/tracker"
@@ -134,10 +137,10 @@ export function OutcomesPanel() {
         {guest && !demoMode && (
           <div
             data-testid="outcomes-guest-mode-notice"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg surface-raised px-4 py-3 text-sm text-text-secondary"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline py-4 text-sm text-text-secondary"
           >
             <span>
-              Guest session: pipeline stage counts reflect jobs saved in this browser.{" "}
+              Counts reflect jobs saved in this browser.{" "}
               <Link href="/login" className="font-semibold text-primary underline underline-offset-2">
                 Sign in
               </Link>{" "}
@@ -152,78 +155,62 @@ export function OutcomesPanel() {
           </div>
         )}
 
-        {!data && (
-          <div className="space-y-6" aria-busy="true" aria-label="Loading pipeline outcomes">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="space-y-2 rounded-xl surface-raised p-3.5">
-                  <Skeleton className="h-3 w-16" />
-                  <Skeleton className="h-7 w-12" />
-                </div>
-              ))}
-            </div>
-            <div className="space-y-3 rounded-xl surface-raised p-5">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="grid grid-cols-[6.5rem_1fr_2rem] sm:grid-cols-[8rem_1fr_2rem] items-center gap-2">
-                  <Skeleton className="h-3 w-20 sm:w-24" />
-                  <Skeleton className="h-2 w-full rounded" />
-                  <Skeleton className="h-3 w-6 justify-self-end" />
-                </div>
-              ))}
-              <Skeleton className="mt-2 h-3 w-56 max-w-full" />
-            </div>
+        {failed && (
+          <div className="jobsEmpty jobsBlank" role="alert">
+            <h2 className="font-serif text-3xl">We couldn&apos;t load your outcomes.</h2>
+            <button className="studio-secondary rounded-md px-4" onClick={() => window.location.reload()}>Try again</button>
+          </div>
+        )}
+
+        {!data && !failed && (
+          <div className="space-y-5 py-8" aria-busy="true" aria-label="Loading pipeline outcomes">
+            {FUNNEL.map(stage => <Skeleton key={stage} className="h-5 w-full" />)}
           </div>
         )}
 
         {data && totalTracked === 0 && (
-          <p className="rounded-lg surface-raised px-4 py-3 text-sm text-muted-foreground">No applications yet. Mark a job Applied in the tracker.</p>
+          <div className="jobsEmpty jobsBlank">
+            <h2 className="font-serif text-3xl text-foreground">No applications yet</h2>
+            <p>Save your first job to see it here. Update its stage as you hear back.</p>
+            <Link href="/tracker/feed" className="rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">Discover jobs</Link>
+          </div>
         )}
 
         {data && totalTracked > 0 && (
           <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" data-testid="outcome-stage-tiles">
-              {FUNNEL.map((status) => {
-                const count = data.funnel[status] ?? 0;
-                return (
-                  <div
-                    key={status}
-                    className={`rounded-xl surface-raised ${STAGE_TOP_RULE[status]} p-3.5`}
-                  >
-                    <div className="font-mono text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      {status}
+            <section className="grid items-center gap-8 border-b border-hairline py-8 md:grid-cols-[minmax(0,1fr)_2fr]" data-testid="outcome-funnel">
+              <div className="md:border-r md:border-hairline md:pr-6">
+                <h2 className="font-mono text-xs uppercase tracking-wider text-text-secondary">Interview rate</h2>
+                <p className="my-2 font-serif text-6xl tabular-nums text-status-success-soft">
+                  {totalTracked > (data.funnel.SAVED ?? 0) ? (data.interviewRate * 100).toFixed(0) + "%" : "—"}
+                </p>
+                <p className="text-sm text-text-secondary">
+                  {data.medianResponseDays !== null
+                    ? `Median response time of ${data.medianResponseDays.toFixed(1)} days`
+                    : totalTracked === data.funnel.SAVED ? "Mark a job as Applied to start measuring." : "Based on submitted applications."}
+                </p>
+              </div>
+              <div className="space-y-4" data-testid="outcome-stage-tiles">
+                <h2 className="font-mono text-xs uppercase tracking-wider text-text-secondary">Jobs by stage</h2>
+                {FUNNEL.map(status => {
+                  const count = data.funnel[status] ?? 0;
+                  return (
+                    <div key={status} className="grid grid-cols-[6rem_1fr_3rem] items-center gap-2 text-sm">
+                      <span className="capitalize">{status.toLowerCase()}</span>
+                      <div className="h-2 rounded bg-elevated">
+                        <div className={`h-2 rounded ${stageBars[status]}`} style={{ width: `${100 * count / max}%` }} />
+                      </div>
+                      <span className="text-right font-mono tabular-nums">{count}</span>
                     </div>
-                    <div className="mt-1 text-2xl font-bold tabular-nums text-foreground">
-                      {count}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <section className="space-y-2 rounded-xl surface-raised p-5" data-testid="outcome-funnel">
-              {FUNNEL.map((status) => {
-                const count = data.funnel[status] ?? 0;
-                return (
-                  <div key={status} className="grid grid-cols-[6.5rem_1fr_2rem] sm:grid-cols-[8rem_1fr_2rem] items-center gap-2 text-xs">
-                    <span className="truncate text-text-secondary">{status}</span>
-                    <div className="h-2 rounded bg-elevated">
-                      <div className="h-2 rounded bg-primary" style={{ width: `${(count / max) * 100}%` }} />
-                    </div>
-                    <span className="text-right font-mono tabular-nums text-foreground">{count}</span>
-                  </div>
-                );
-              })}
-              <p className="pt-2 text-xs tabular-nums text-muted-foreground">
-                Interview rate {(data.interviewRate * 100).toFixed(0)}%
-                {data.medianResponseDays !== null
-                  ? ` · median ${data.medianResponseDays.toFixed(1)} days to a response`
-                  : ""}
-              </p>
+                  );
+                })}
+              </div>
             </section>
 
             {(!guest || data.variants.length > 0) && (
-              <section className="overflow-x-auto rounded-xl surface-raised p-4" data-testid="outcome-variants">
-                <table className="w-full min-w-[460px] text-left text-xs text-on-surface-variant">
+              <section className="overflow-x-auto py-6" data-testid="outcome-variants">
+                <table className="w-full min-w-[460px] text-left text-sm text-text-secondary">
+                  <caption className="pb-4 text-left text-xl font-semibold text-foreground">Resume performance</caption>
                   <thead className="text-muted-foreground">
                     <tr>
                       <th className="py-2 pr-3 whitespace-nowrap">Variant</th>
@@ -234,6 +221,7 @@ export function OutcomesPanel() {
                     </tr>
                   </thead>
                   <tbody>
+                    {!data.variants.length && <tr><td colSpan={5} className="border-t border-hairline py-4">No resume variants to compare yet.</td></tr>}
                     {data.variants.map((row) => (
                       <tr key={row.variantId ?? "none"} className="border-t border-border">
                         <td className="py-2 pr-3">{row.variantTitle}</td>

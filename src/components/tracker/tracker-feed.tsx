@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Search,
   Plus,
-  Briefcase,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -15,6 +14,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { JobStatus, type WorkplaceFilter } from "@/lib/db/jobs";
+import { JobsMast } from "./jobs-mast";
 import { AppShell } from "@/components/design-system/app-shell";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -1421,11 +1421,37 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
     !isLoading &&
     totalJobs === 0 &&
     !hasActiveFilters &&
-    !filterStatuses?.length &&
     viewMode !== "kanban";
+
+  const saved = filterStatuses?.length === 1 && filterStatuses[0] === "SAVED";
+  const applied = Boolean(filterStatuses?.includes("APPLIED"));
+  const view = saved ? {
+    title: <>Saved <em>Jobs</em></>,
+    description: "Compare shortlisted roles and choose which resume to tailor next.",
+    label: "Saved",
+    empty: "Your shortlist is empty",
+    hint: "Save a role in Discover to keep its posting and notes together here.",
+  } : applied ? {
+    title: <>Applied <em>Jobs</em></>,
+    description: "Track interviews, offers and decisions after you apply.",
+    label: "Submitted",
+    empty: "No submissions yet",
+    hint: "Once you apply, mark the job as Applied to start tracking its progress.",
+  } : {
+    title: <>All <em>Applications</em></>,
+    description: "Manage saved roles, application stages and notes.",
+    label: "Tracked",
+    empty: "No tracked jobs yet",
+    hint: "Save a role from Discover or paste a posting in Tailor to start tracking it.",
+  };
 
   return (
     <AppShell variant="tracker">
+      <div className="jobsBoard jobsWorkspace">
+        <JobsMast title={view.title} description={view.description}>
+          <span>{hasActiveFilters ? "Matches" : view.label}</span>
+          <strong>{isLoading ? "..." : totalJobs.toLocaleString("en-US")}</strong>
+        </JobsMast>
       <TrackerSubNav
         actions={
           <div className="flex items-center gap-2">
@@ -1461,10 +1487,9 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         </div>
       )}
 
-      {/* Filter subheader — sticky glass bar under TrackerSubNav */}
       {!isPersonalEmptyDefault && (
-      <div className="sticky top-[45px] z-10 relative flex shrink-0 flex-wrap items-center gap-2 border-b glass-bar px-3 py-2 sm:px-4 sm:py-2.5">
-        <div className="flex w-full items-center gap-2 sm:w-auto sm:min-w-[180px] sm:flex-1 sm:max-w-xs">
+      <div className="jobsToolbar relative z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline">
+        <div className="flex w-full items-center gap-2 sm:w-auto sm:min-w-[180px] sm:flex-1 sm:max-w-sm">
           <div className="relative min-w-0 flex-1">
             <label htmlFor="tracker-job-search" className="sr-only">
               Search jobs, companies, or keywords
@@ -1738,23 +1763,17 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             </button>
           </div>
 
-          <span className="tabular-nums">
-            {isLoading ? (
-              "Loading…"
-            ) : (
-              <>
-                <span className="text-rf-cloud">{totalJobs}</span> job{totalJobs !== 1 ? "s" : ""}
-              </>
-            )}
-          </span>
-          <span className="hidden tabular-nums md:inline">
-            Applied <span className="text-primary">{pipelineApplied}</span>
-            {" · "}
-            Interviewing <span className="text-status-success">{pipelineInterviewing}</span>
-          </span>
+          <span className="sr-only">{totalJobs} jobs</span>
+          {!filterStatuses?.length && (
+            <span className="hidden tabular-nums xl:inline">
+              Applied <span className="text-foreground">{pipelineApplied}</span>
+              {" · "}
+              Interviewing <span className="text-status-success-soft">{pipelineInterviewing}</span>
+            </span>
+          )}
           <Link
             href={NEW_JOB_HREF}
-            className="inline-flex min-h-11 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
+            className={`inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors duration-150 ${viewMode === "split" && selectedJob ? "studio-secondary border border-control text-foreground" : "bg-primary text-primary-foreground hover:bg-primary/90"}`}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add Job
@@ -1766,27 +1785,27 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
       {isPersonalEmptyDefault ? (
         <div
           data-testid="tracker-empty-state"
-          className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-20 text-center"
+          className="jobsBlank flex flex-1 flex-col items-center justify-center gap-4 px-4 py-10 text-center"
         >
-          <Briefcase className="h-12 w-12 text-muted-foreground/50" aria-hidden="true" />
+
           <div className="max-w-md space-y-1.5">
-            <h2 className="text-lg font-semibold text-foreground">No tracked jobs yet</h2>
+            <h2 className="font-serif text-3xl text-foreground">{view.empty}</h2>
             <p className="text-sm text-muted-foreground">
-              Explore roles from public job boards or paste a job posting in Tailor to start tracking applications.
+              {view.hint}
             </p>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
             <Link
-              href="/tracker/feed"
+              href={applied ? "/tracker" : "/tracker/feed"}
               data-testid="tracker-empty-explore-feed-link"
               className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Explore Job Feed
+              {applied ? "View all applications" : "Discover jobs"}
             </Link>
             <Link
               href={NEW_JOB_HREF}
               data-testid="tracker-empty-add-job-link"
-              className="inline-flex min-h-11 items-center rounded-lg border border-hairline bg-inset px-4 py-2 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center studio-secondary rounded-md px-4 py-2 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Add Job in Tailor
             </Link>
@@ -1808,7 +1827,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               e.currentTarget.scrollBy({ left: -260, behavior: "smooth" });
             }
           }}
-          className="flex min-h-0 flex-1 gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none bg-transparent p-4 xl:grid xl:grid-cols-5 xl:overflow-x-visible xl:snap-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="flex min-h-0 flex-1 gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none bg-transparent py-4 xl:grid xl:grid-cols-5 xl:overflow-x-visible xl:snap-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           {(["SAVED", "APPLIED", "INTERVIEWING", "OFFER", "REJECTED"] as JobStatus[]).map(
             (stage) => {
@@ -1824,7 +1843,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                       setDraggedJobId(null);
                     }
                   }}
-                  className="flex h-full w-[82vw] max-w-72 sm:w-72 shrink-0 snap-start flex-col rounded-xl surface-raised overflow-hidden xl:w-full xl:max-w-none xl:min-w-0 xl:shrink xl:snap-align-none"
+                  className="flex h-full w-[82vw] max-w-72 sm:w-72 shrink-0 snap-start flex-col border-t border-hairline overflow-hidden xl:w-full xl:max-w-none xl:min-w-0 xl:shrink xl:snap-align-none"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-hairline bg-inset/90 px-3.5 py-2.5">
                     <span className="min-w-0 truncate font-mono text-xs font-bold uppercase tracking-wider text-foreground">
@@ -1850,7 +1869,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                             draggable
                             onDragStart={() => setDraggedJobId(job.id)}
                             data-testid={`kanban-card-${job.id}`}
-                            className="min-w-0 rounded-lg surface-raised card-lift p-3 cursor-grab active:cursor-grabbing space-y-2"
+                            className="min-w-0 border-b border-hairline bg-panel hover:bg-elevated p-3 cursor-grab active:cursor-grabbing space-y-2"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <button
@@ -1914,9 +1933,9 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           )}
         </div>
       ) : (
-      <div className="flex min-h-0 flex-1 overflow-hidden scroll-pt-28">
+      <div className="jobsSplit flex min-h-0 flex-1 overflow-hidden scroll-pt-28">
         {/* List pane — independent scroll */}
-        <div className="flex min-h-0 w-full flex-col border-r border-hairline lg:w-[400px] lg:shrink-0">
+        <div className="flex min-h-0 w-full flex-col lg:border-r border-hairline lg:w-[400px] lg:shrink-0">
           <div className="min-h-0 flex-1 overflow-y-auto scroll-pt-28" data-testid="tracker-job-list">
             {isLoading && (
               <div className="space-y-0 p-0">
@@ -1950,8 +1969,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
             {!isLoading && pageJobs.length === 0 && (
               <div className="flex flex-col items-center justify-center gap-4 px-4 py-20 text-center">
-                <Briefcase className="h-12 w-12 text-muted-foreground/50" />
-                {hasActiveFilters ? (
+                <StudioSpotArt variant="tracker-empty" size={112} />
+                {hasActiveFilters && (
                   <>
                     <div>
                       <p className="font-medium text-rf-meta">No matching jobs</p>
@@ -1975,45 +1994,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                         Add Job in Tailor
                       </Link>
                     </div>
-                  </>
-                ) : filterStatuses?.length ? (
-                  <>
-                    <div>
-                      <p className="font-medium text-rf-meta">No jobs in this stage yet.</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Update a tracked posting’s stage or add a new job in Tailor.
-                      </p>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                      <Link
-                        href="/tracker"
-                        className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
-                      >
-                        View All Jobs
-                      </Link>
-                      <Link
-                        href={NEW_JOB_HREF}
-                        className="inline-flex min-h-11 items-center rounded-lg border border-hairline bg-inset px-4 py-2 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-elevated"
-                      >
-                        Add Job in Tailor
-                      </Link>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <StudioSpotArt variant="tracker-empty" size={112} className="mx-auto" />
-                    <div>
-                      <p className="font-medium text-rf-meta">No jobs found</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Go to the Tailor workspace to paste a job posting.
-                      </p>
-                    </div>
-                    <Link
-                      href={NEW_JOB_HREF}
-                      className="mt-2 inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors duration-150 hover:bg-primary/90"
-                    >
-                      Add Your First Job
-                    </Link>
                   </>
                 )}
               </div>
@@ -2040,7 +2020,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
           {/* Pagination */}
           {!isLoading && totalJobs > 0 && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t glass-bar px-3 py-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-rf-bg px-3 py-2">
               <button
                 type="button"
                 data-testid="jobs-page-prev"
@@ -2099,6 +2079,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         </div>
       </div>
       )}
+
+      </div>
 
       {/* Mobile full-screen detail sheet */}
       {mobileSheetOpen && selectedJob && (

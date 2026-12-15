@@ -97,7 +97,7 @@ describe("TopNav navigation, Settings entry & continuity wiring", () => {
     expect(PRIMARY_NAV_LINKS.map((l) => l.href)).toEqual([
       "/editor",
       "/library",
-      "/tracker",
+      "/tracker/feed",
       "/tailor",
       "/practice",
     ]);

@@ -21,8 +21,12 @@ test.describe("WS5 — Tailor Information Architecture: Overview vs Job Info Vie
 
     await page.getByTestId("tailor-tab-evidence").click();
     await expect(page.getByTestId("tailor-tab-evidence")).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await expect(page.getByTestId("tailor-tab-evidence")).toHaveAttribute("aria-selected", "true");
     await page.getByTestId("tailor-tab-finish").click();
-    await expect(page.getByTestId("tailor-view-panel")).toHaveAttribute("aria-labelledby", "tailor-tab-finish");
+    await expect(page.getByTestId("tailor-tab-finish")).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await expect(page.locator("#tailor-view-panel")).toHaveAttribute("aria-labelledby", "tailor-tab-finish");
     await expect(page.getByRole("heading", { name: "One last look." })).toBeVisible();
 
     // Switch to Overview via More tools menu

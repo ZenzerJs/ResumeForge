@@ -96,15 +96,15 @@ export const JobListRow = React.memo(function JobListRow({
           ? {
               backgroundImage:
                 "linear-gradient(90deg, rgb(var(--accent-action) / 0.09), transparent 60%)",
-              boxShadow: "inset 3px 0 0 rgb(var(--accent-action)), var(--shadow-2)",
+              boxShadow: "inset 3px 0 0 #d79c74",
             }
           : undefined
       }
       className={cn(
-        "cv-card relative flex gap-3 border-b border-border px-4 py-3.5 card-lift hover:z-10",
+        "relative flex gap-3 border-b border-hairline px-4 py-3.5 hover:z-10",
         isSelected
-          ? "bg-card shadow-[var(--shadow-2)]"
-          : "bg-panel/60 hover:bg-panel",
+          ? "bg-[#392921]"
+          : "bg-transparent hover:bg-panel",
       )}
     >
       <CompanyAvatar company={job.company} className="relative z-10 pointer-events-none h-[34px] w-[34px]" />
@@ -198,9 +198,7 @@ export const JobListRow = React.memo(function JobListRow({
             }}
             className={cn(
               "rounded-[6px] px-2.5 py-1.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-              isSelected
-                ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                : "border border-outline text-foreground hover:border-foreground"
+              "studio-secondary border border-outline text-foreground hover:border-foreground"
             )}
           >
             Tailor Resume

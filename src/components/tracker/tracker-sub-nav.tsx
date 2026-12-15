@@ -3,19 +3,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Briefcase, Loader2, RefreshCw, Compass, LayoutList, Send, Bookmark, BarChart3 } from "lucide-react";
+import { Loader2, RefreshCw, Compass, LayoutList, Send, Bookmark, BarChart3 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface TrackerSubNavProps {
   /** Right-side action (sync / refresh). */
   actions?: React.ReactNode;
-  /** Render the primary desktop label as the page <h1> (disable when PageHeader owns <h1>). */
-  asHeading?: boolean;
 }
 
 let lastIndicatorRect: { left: number; width: number } | null = null;
 
-export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps) {
+export function TrackerSubNav({ actions }: TrackerSubNavProps) {
   const pathname = usePathname();
   const navListRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(
@@ -92,35 +90,26 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
     };
   }, [pathname, measureIndicator, updateScrollCue]);
 
-  const Title = asHeading ? "h1" : "span";
+
   const linkClass = (active: boolean) =>
     cn(
-      "relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-1.5 sm:px-3 min-h-10 sm:min-h-11 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-      active
-        ? "studio-current border border-outline text-foreground"
-        : "studio-secondary",
+      "relative flex shrink-0 items-center gap-1.5 whitespace-nowrap min-h-11 text-xs sm:text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+      active ? "text-[#f3be93]" : "text-text-secondary hover:text-foreground",
     );
 
   return (
-    <div className="sticky top-0 z-20 shrink-0 border-b glass-bar">
-      <div className="flex flex-col sm:flex-row sm:min-h-11 sm:items-center justify-between gap-1 sm:gap-2 px-2.5 py-1.5 sm:py-0 sm:px-4">
-        <div className="flex items-center justify-between gap-2 sm:hidden">
-          <Title data-testid="tracker-page-title-mobile" className="studio-title flex items-center gap-1.5 text-xl">
-            <Briefcase className="h-4 w-4 text-text-secondary" aria-hidden="true" />
-            <em>Jobs</em>
-          </Title>
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
-        </div>
-        <div className="relative min-w-0 flex-1 h-full">
+    <nav aria-label="Job board" className="jobsSubnav shrink-0 border-b border-hairline">
+      <div className="flex min-w-0 items-center gap-3 sm:gap-6">
+        <div className="relative min-w-0 flex-1">
           <div
             ref={navListRef}
-            className="relative flex flex-wrap sm:flex-nowrap h-full min-w-0 items-center gap-1 sm:overflow-x-auto sm:gap-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="relative flex min-w-0 items-center gap-3 overflow-x-auto sm:gap-7 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <span
               aria-hidden="true"
               data-testid="tracker-sub-nav-indicator"
               className={cn(
-                "pointer-events-none hidden sm:block absolute bottom-0 left-0 h-[2px] rounded-full bg-outline motion-reduce:transition-none",
+                "pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#eab58b] motion-reduce:transition-none",
                 animateIndicator ? "transition-[transform,width] duration-200 ease-out" : "",
               )}
               style={
@@ -133,23 +122,15 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
                   : { opacity: 0 }
               }
             />
-            <Title
-              data-testid="tracker-page-title"
-              className="studio-title hidden shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xl sm:flex"
-            >
-              <Briefcase className="h-4 w-4 text-text-secondary" aria-hidden="true" />
-              <em>Jobs</em>
-            </Title>
             <Link
               href="/tracker/feed"
               className={linkClass(isFeed)}
               aria-current={isFeed ? "page" : undefined}
-              aria-label="Discover / Feed"
+              aria-label="Discover"
               data-testid="tracker-tab-feed"
             >
-              <Compass className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden">Discover</span>
-              <span className="hidden sm:inline">Discover / Feed</span>
+              <Compass className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Discover</span>
             </Link>
             <Link
               href="/tracker"
@@ -158,7 +139,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               aria-label="All Applications"
               data-testid="tracker-tab-all"
             >
-              <LayoutList className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <LayoutList className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="sm:hidden">All</span>
               <span className="hidden sm:inline">All Applications</span>
             </Link>
@@ -168,7 +149,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               aria-current={isApplied ? "page" : undefined}
               data-testid="tracker-tab-applied"
             >
-              <Send className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Send className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Applied
             </Link>
             <Link
@@ -177,7 +158,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               aria-current={isSaved ? "page" : undefined}
               data-testid="tracker-tab-saved"
             >
-              <Bookmark className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Bookmark className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Saved
             </Link>
             <Link
@@ -186,7 +167,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               aria-current={isOutcomes ? "page" : undefined}
               data-testid="tracker-tab-outcomes"
             >
-              <BarChart3 className="hidden sm:inline-block mr-1 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <BarChart3 className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Outcomes
             </Link>
           </div>
@@ -194,14 +175,14 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
             <div
               aria-hidden="true"
               data-testid="tracker-sub-nav-scroll-fade"
-              className="pointer-events-none hidden sm:block absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-panel via-panel/85 to-transparent"
+              className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-panel via-panel/85 to-transparent"
             />
           ) : null}
         </div>
 
-        <div className="hidden sm:flex shrink-0 items-center gap-2">{actions}</div>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
-    </div>
+    </nav>
   );
 }
 
@@ -226,13 +207,13 @@ export function TrackerRefreshButton({
       aria-haspopup="dialog"
       aria-label={isImporting ? "Refreshing from source" : "Refresh from source"}
       data-testid="refresh-from-source-btn"
-      className="flex min-h-9 items-center gap-1.5 rounded-lg border border-hairline bg-inset px-2.5 sm:px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-elevated hover:text-foreground disabled:opacity-50"
+      className="studio-secondary flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-elevated hover:text-foreground disabled:opacity-50"
       title={syncLabel}
     >
       {isImporting ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
       ) : (
-        <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
       )}
       <span className="hidden sm:inline">
         {isImporting ? "Refreshing…" : "Refresh from Source"}
