@@ -13,11 +13,17 @@ test.describe("WS5 — Tailor Information Architecture: Overview vs Job Info Vie
     await expect(jobInfoTab).toBeVisible();
     await expect(reviewEditsTab).toBeVisible();
     await expect(moreToolsTrigger).toBeVisible();
-    await expect(page.getByRole("tablist", { name: "Tailor views" }).locator('[role="tab"]')).toHaveCount(2);
+    await expect(page.getByRole("tablist", { name: "Tailor views" }).locator('[role="tab"]')).toHaveCount(4);
 
     // Default initial visit is Job panel for editing/pasting JD
     const jobInfoPanel = page.getByTestId("tailor-job-info-panel");
     await expect(jobInfoPanel).toBeVisible();
+
+    await page.getByTestId("tailor-tab-evidence").click();
+    await expect(page.getByTestId("tailor-tab-evidence")).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("tailor-tab-finish").click();
+    await expect(page.getByTestId("tailor-view-panel")).toHaveAttribute("aria-labelledby", "tailor-tab-finish");
+    await expect(page.getByRole("heading", { name: "One last look." })).toBeVisible();
 
     // Switch to Overview via More tools menu
     await moreToolsTrigger.click();

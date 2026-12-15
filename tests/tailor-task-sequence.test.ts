@@ -113,7 +113,7 @@ describe("Tailor task-sequence navigation & state helpers", () => {
     expect(state).toEqual({ activeTab: "job-info", previousTab: null });
   });
 
-  it("keeps DropdownMenu for More tools, two primary role='tab' buttons, disclosure diagnostics, and Settings save-before-navigation intact", () => {
+  it("keeps DropdownMenu for More tools, stage navigation, disclosure diagnostics, and Settings save-before-navigation intact", () => {
     const src = fs.readFileSync(
       path.join(process.cwd(), "src/components/tailor/tailor-workspace.tsx"),
       "utf8"
@@ -135,7 +135,7 @@ describe("Tailor task-sequence navigation & state helpers", () => {
     expect(src).toContain('href="/tracker"');
     expect(src).toContain("pendingNavTarget");
     expect(src).toContain("[targetJobToLoad, fetchMatches, triggerTier2Fetch]");
-    expect(src).toContain("[activeTab, isBootstrapping, isLoadingJob, tabListRef]");
+    expect(src).toContain("[activeTab, evidenceOpen, finishOpen, isBootstrapping, isLoadingJob, tabListRef]");
     expect(src).not.toContain("Open in 3-Pane Tailor");
     expect(src).not.toContain("Back to 3-Pane Workspace");
     expect(src).not.toContain(">USER_ADDED<");

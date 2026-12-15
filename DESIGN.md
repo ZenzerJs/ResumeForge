@@ -3,6 +3,8 @@ name: ResumeForge
 description: Ember Ink studio workspace framing crisp white Typst resume paper on warm espresso-black surfaces
 colors:
   gold-action: "#f7bd3f"
+  control-matte: "#171312"
+  control-copper: "#392921"
   ember-secondary: "#ff8b3d"
   electric-signal: "#4f8fff"
   espresso-deep: "#0a0808"
@@ -73,13 +75,13 @@ components:
     padding: "8px 16px"
     height: "40px"
   button-secondary:
-    backgroundColor: "{colors.espresso-elevated}"
+    backgroundColor: "{colors.control-matte}"
     textColor: "{colors.warm-chalk}"
     rounded: "{rounded.md}"
     padding: "8px 16px"
     height: "40px"
   button-outline:
-    backgroundColor: "{colors.espresso-canvas}"
+    backgroundColor: "{colors.control-matte}"
     textColor: "{colors.warm-chalk}"
     rounded: "{rounded.md}"
     padding: "8px 16px"
@@ -116,14 +118,17 @@ The visual system separates action from analysis. Warm Gold (`--accent-action`) 
 - **Precision-tactile craft:** Crisp `1px` hairline borders, subtle `2px` card lift on hover, and disciplined gold/ember/blue signals that never compete with the white resume sheet.
 - **5-step espresso-black surface ramp:** Warm-black grounds (`#0a0808` to `#272120`) frame white `#ffffff` paper with zero navy or slate tinting.
 - **Ember Ink tri-hue separation:** Analogous Gold + Ember for actions and warmth; Electric Blue for telemetry, ATS matching, and verified states.
-- **Surface-scaled motion:** Expressive dynamic `AsciiWaves` behind clear-window glass on the landing hero; calm composite-only CSS atmosphere and micro-interactions across workspace pages; zero ambient distraction in `/editor`.
+- **Motion:** Keep section changes crisp and subtle. Follow the scroll with clean paper edges. Never blur the transition or fade adjacent sections together with masks. Respect reduced motion.
+  A hazy band makes the change feel out of focus.
+  <!-- 2026-12-14: "the transition between the colours could be smoother its a bit weirdly blurry" -->
 
 ## Colors
 
 The Ember Ink palette pairs two neighboring warm action hues with one cool opposite-wheel signal hue on a 5-step warm espresso-black neutral ramp and pure white paper.
 
 ### Primary
-- **Gold Action** (`--accent-action`): Primary CTAs, active focus rings (`--focus-ring`), primary borders on `PageHeader`, and warm headline gradients. Paired with deep **Accent Ink** (`--accent-ink`) for high-contrast button labels.
+- **Gold Action** (`--accent-action`): Give at most one visible action per screen a solid amber fill. This keeps the next step obvious. Focus rings and editorial type may still use amber.
+  <!-- 2026-12-14: "keep #f7bd3f amber strictly for 1 primary CTA per screen" -->
 - **Ember Secondary** (`--accent-secondary`): Gradient partner to Gold Action in `.ombre-bar`, `.ombre-divider`, `.edge-glow`, and `.text-ember-gradient` highlights.
 
 ### Secondary
@@ -160,7 +165,8 @@ The Ember Ink palette pairs two neighboring warm action hues with one cool oppos
 
 ### Hierarchy
 - **Display** (`700`, `40px` desktop / `32px` mobile, `1.2` line-height, `-0.02em` tracking): Landing hero headlines and top-level display statements.
-- **Headline** (`700`, `28px` xl / `22px` lg, `1.3` line-height, `-0.02em` to `-0.01em` tracking): Section titles and workspace `PageHeader` headings (`20px–24px`).
+- **Headline:** Use Hanken Grotesk for headings. Set the accent phrase in editorial workspace headings with `.studio-title em` (Georgia italic, weight 400, Gold Action). This connects workspace titles to the landing page.
+  <!-- 2026-12-14: "Georgia italic amber accent" -->
 - **Title** (`600`, `18px`, `1.4` line-height): Card titles, modal headers, and pane headings.
 - **Body** (`400`, `16px` regular at `1.6` line-height / `14px` dense at `1.4` line-height): Prose, job descriptions, and dense workspace lists (`max-w-2xl` on header descriptions).
 - **Label** (`600`, `12px`, `16px` line-height, `0.1em` tracking, uppercase `JetBrains Mono`, plus `13px` `mono-data` and `11px` `caption`): Section eyebrows, ATS scores, badges, and status pills.
@@ -179,12 +185,13 @@ Workspace layouts balance generous breathing room on analytical surfaces (`/libr
 - **Give document previews the largest share of fresh desktop layouts. Open full analysis on demand.**
   This keeps the document readable while users work.
   <!-- 2026-11-17: Approved from the critique, "Make the resume the primary artifact in the Editor." -->
-- **Workspace shell:** Non-editor workspace pages use a `64px` nav with a `1px` `.ombre-divider` underneath and responsive `PageHeader` banners (`flex-col` on mobile, `md:flex-row` on desktop).
+- **Workspace shell:** Non-editor workspace pages use a `64px` nav with a `1px` `.ombre-divider` underneath and responsive `PageHeader` rows (`flex-col` on mobile, `md:flex-row` on desktop).
   <!-- 2026-11-13: Locked alongside Ember Ink palette rollout so structural ergonomics and accessibility guarantees remain non-negotiable. -->
 
 ## Elevation & Depth
 
-Depth is achieved through a 5-step warm espresso tonal ramp paired with inset top-edge specular highlights (`--shadow-1` through `--shadow-3`), restrained glass bars, and pure-CSS ambient light fields—never heavy drop-shadows on flat charcoal.
+Use dark espresso for workspace controls and ivory for working documents such as job descriptions and cover letters. Preserve the white Typst export preview. This keeps the paper and copper studio identity consistent.
+<!-- 2026-12-14: "dark chrome, ivory artifact" -->
 
 ### Shadow Vocabulary
 - **Shadow 1** (`box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 2px 6px rgb(0 0 0 / 0.30)`): Resting `.surface-raised` cards and workspace panes.
@@ -192,21 +199,23 @@ Depth is achieved through a 5-step warm espresso tonal ramp paired with inset to
 - **Shadow 3** (`box-shadow: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 24px 60px rgb(0 0 0 / 0.45)`): Modals, sheets, and high-priority floating overlays.
 
 ### Atmosphere & Motion
-- **Landing hero:** Dynamic multi-color `AsciiWaves` canvas ("Ember Ridges + Signal Glints", positive `speed`, `hasCursorInteraction={false}`) using `#f7bd3f`, `#ff8b3d`, `#4f8fff`, and `#9e9287`, paused offscreen via `IntersectionObserver` and static under `prefers-reduced-motion: reduce`. Glass between the canvas and copy (`.glass-pane` on `landing-hero-copy-glass`, `landing-glass-diffusion`) stays a **clear window** (`backdrop-blur-[1.5px]`, `<= 2px` blur, `<= 8%` canvas tint); text contrast `>= 4.5:1` comes from masking the canvas behind the hero text column (`radial-gradient(520px 420px at 26% 42%, rgb(0 0 0 / 0.35), #000 75%)`), never by frosting the pane. Foreground `ProductProofCard` elements use `.surface-glass` so they read as more solid than the window. Lower homepage sections (`capability-grid-section`, `AtsSandboxSection`, `CompetitiveMatrixSection`) sit in `landing-lower-atmosphere-stage` over `AmbientColorBlobs`.
+- **Landing hero:** Keep the title directly on the dark ground with at least 4.5:1 text contrast. Use the paper artwork and copper contours for depth.
   <!-- 2026-11-14: Rewrote frosted glass rule to clear-window glass per user direction. -->
   <!-- 2026-11-14: User requested dynamic Ember Ink AsciiWaves on the homepage (not frozen at speed=0) while keeping cursor ripple disabled and reduced-motion respected. -->
-- **Workspace pages (`/library`, `/tracker`, `/tracker/feed`, `/tailor`, `/practice`, `/settings`):** Mount `WorkspaceAtmosphere` (on both pages and `PageSkeleton` via `ShellFrame` when `variant !== "editor"`): fixed lit ground (`--surface-canvas` to `--surface-deep`), 7 pure-CSS roaming `AmbientColorBlobs` orbs (`.ambient-blob-a`..`.ambient-blob-f`, `18s–24s` `translate3d` + `scale`, muted `0.13–0.17` feathered radial gradients, zero CSS `filter: blur`, zero JS `rAF`), and `1px` `.ombre-divider`. Interaction motion stays crisp: `.card-lift` (`2px` lift, `160ms`), button press (`active:scale-[0.98]`), sliding tab indicators, `.enter-once` header fade-in, and `.skeleton-pulse::after` diagonal Ember->White->Blue glint sweep (`2.15s` `skeleton-glint-sweep`, no `will-change` pinning).
+- **Workspace pages:** Keep the background quiet on pages and skeletons. Retire roaming glows as each workspace is updated. Use short tab and button transitions.
 - **Editor (`/editor`):** Does not mount `WorkspaceAtmosphere`; only `workspace-toolbar` uses `.glass-bar`. All motion stops cleanly under `prefers-reduced-motion: reduce`.
 
 ### Named Rules
-**The Clear-Window Rule.** Never frost homepage hero glass (`<= 2px` blur, `<= 8%` tint). Protect `>= 4.5:1` legibility by locally masking the `AsciiWaves` canvas behind copy, keeping foreground proof cards visibly more solid than the window.
+**Empty states.** Use matching paper, folder or clip artwork from the studio collection to tie empty workspaces to the landing page. Load decorative WebPs lazily with empty alt text, fixed dimensions and a file size below 30 KB.
+<!-- 2026-12-14: "Ties landing art straight into workspaces." -->
 
 **The Edge-Glow Rule.** Signature raised containers (`.edge-glow`) carry a `1px` 3-stop Ember-Orange -> Warm-Gold -> Electric-Blue top-edge ombre hairline instead of heavy outer glow rings.
 
 ## Shapes
 
-- **Border radii:** Crisp `2px` default/small radius for tight technical controls, `6px` (`md`) for buttons, badges, and inputs, `8px` (`lg`) for medium containers, `10px` (`surface`) for `Surface` cards, `12px` (`xl`) for `PageHeader` banners, and `9999px` (`full`) for `StatusPill` and eyebrow tags.
-- **Hairline framing:** Containers rely on `1px` `--border-hairline` strokes; `PageHeader` adds a `2px` left primary accent bar (`border-l-2 border-primary`) to anchor page identity.
+- **Border radii:** Crisp `2px` default/small radius for tight technical controls, `6px` (`md`) for buttons, badges, and inputs, `8px` (`lg`) for medium containers, `10px` (`surface`) for `Surface` cards, `12px` (`xl`) for large panels, and `9999px` (`full`) for `StatusPill` and eyebrow tags.
+- **Hairline framing:** Replace nested decorative cards with flat rows separated by 1px `--border-hairline` rules. Use mono 01, 02 numbering for sequential steps. This reduces clutter while preserving hierarchy.
+  <!-- 2026-12-14: "Kill nested card-in-card boxes" -->
 
 ## Components
 
@@ -216,18 +225,18 @@ Every component combines `1px` umber hairlines, warm espresso surfaces, and acce
 - **Shape:** Gently rounded (`6px` radius on `default`/`sm`/`lg`; `4px` on `xs`).
 - **Primary:** Gold Action background with Accent Ink text (`40px` height, `8px 16px` padding), subtle shadow, and `90%` hover opacity.
 - **Hover / Focus:** `transition-colors`, `2px` Gold Action focus-visible ring with `2px` offset, tactile `active:scale-[0.98]` press on command buttons.
-- **Secondary / Outline / Ghost / Destructive:** Secondary uses elevated espresso fill; Outline uses `1px` control border on canvas; Ghost reveals hover tint only; Destructive uses Ember Danger.
+- **Secondary and outline:** Use `.studio-secondary` with matte #171312, a 1px #7a6e65 border and #392921 copper hover. Match tabs to these colors. Keep ghost controls transparent at rest and destructive actions in Ember Danger.
 
 ### Chips & Status Pills
 - **Style:** `StatusPill` uses a full pill (`9999px` radius), `1px` tinted border, `10px` `JetBrains Mono` medium text, and `2px 10px` padding (`amber`, `emerald` mapped to `--status-success` Electric Blue, `slate`, `cyan`, `red`). `Badge` uses `6px` radius, `12px` semibold text, and `2px 10px` padding.
 - **State:** `success` badges/pills always use `--status-success/15` fill, `--status-success/35–40` border, and `--status-success-soft` / `--status-success` text.
 
 ### Cards / Containers
-- **Corner Style:** `10px` radius on `Surface`, `12px` on `PageHeader`.
+- **Corner Style:** Use a 10px radius on standalone surfaces.
 - **Background:** `surface-raised` (`180deg` subtle white top sheen over `--surface-panel`), or `glass-bar` (`72%` panel with `14px` blur and `1.1` saturation) for sticky toolbars/dialogs.
 - **Shadow Strategy:** Resting `--shadow-1`; `.card-lift` transitions in `160ms` to `--shadow-2` with `translateY(-2px)` and `28%` Gold Action border tint.
 - **Border:** `1px` `--border-hairline`, optionally topped with `.edge-glow` 3-stop ombre hairline.
-- **Internal Padding:** `16px` mobile / `24px` desktop on `PageHeader`; `20px` standard `panel-padding`.
+- **Internal Padding:** Use 20px standard panel padding.
 
 ### Inputs / Fields
 - **Style:** `1px` `--border-control` / `--border-hairline` stroke, `--surface-inset` background, `6px` radius, `40px` height.
@@ -237,9 +246,9 @@ Every component combines `1px` umber hairlines, warm espresso surfaces, and acce
 - **Style:** Sticky `glass-bar` header (`48px` in `/editor`, `64px` in workspace shells) with `1px` `.ombre-divider` bottom hairline, `Hanken Grotesk` links, and sliding tab indicators.
 
 ### Signature Components
-- **`PageHeader`:** Banner card (`surface-raised`, `edge-glow`, `12px` radius) with a `2px` left Gold Action bar, optional pill eyebrow, `20px–24px` bold title, status badge, and right-aligned action slot.
+- **`PageHeader`:** Use an unboxed title, optional description and actions above a single 1px hairline divider.
 - **`BrandIcon`:** Cherry-picked named `simple-icons` SVG paths (never wildcard `import *`), `fill="currentColor"`, `aria-hidden="true"`, alias normalization, and graceful `null` fallback for unmapped skills/companies/providers.
-- **`AsciiWaves` & `WorkspaceAtmosphere`:** Dynamic Ember Ink ASCII wave canvas for the landing hero and pure-CSS 7-orb `AmbientColorBlobs` stage for workspace pages.
+
 
 ## Interaction
 
@@ -260,7 +269,7 @@ Every component combines `1px` umber hairlines, warm espresso surfaces, and acce
 - **Do** use semantic status tokens (`--status-success`, `--status-warning`, `--status-danger`, `.status-success-surface`) for workspace status banners instead of hardcoded Tailwind `-950` shades (`bg-red-950`, `bg-amber-950`, `bg-sky-950`).
 - **Do** use Electric Blue (`--status-success` / `--accent-contrast`) with contrast-safe pairings (`--status-success-soft`, `--contrast-ink`, `--status-success-paper`) for all verified, accepted, saved, and ATS-matched states.
 - **Do** preserve the `1440×900` editor chrome budget (`48px` nav / `40px` doc bar / `32px` pane toolbar, paper starting within `128px`) and Radix `Dialog`/`Sheet`/`ConfirmDialog` accessibility patterns.
-- **Do** mount `WorkspaceAtmosphere` on all non-landing, non-editor pages and their `PageSkeleton` fallbacks, and disable all ambient/wave motion under `prefers-reduced-motion: reduce`.
+- **Do** disable ambient motion under `prefers-reduced-motion: reduce`.
 - **Do** cherry-pick named `simple-icons` exports in `BrandIcon` with `fill="currentColor"`.
 
 ### Don't:

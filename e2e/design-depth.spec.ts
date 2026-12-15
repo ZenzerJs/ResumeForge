@@ -48,6 +48,10 @@ test.describe("Landing showcase and workspace depth", () => {
     }
     for (const section of ["#tools", "#match", "#built"]) {
       await expect(page.locator(section)).toHaveCSS("mask-image", "none");
+      const filters = await page.locator(section).evaluate(el =>
+        [null, "::before", "::after"].map(part => getComputedStyle(el, part).filter)
+      );
+      expect(filters.join(" ")).not.toContain("blur(");
       const content = page.locator(section + " > :first-child");
       if (await page.evaluate(() => CSS.supports("animation-timeline: view()") && !matchMedia("(prefers-reduced-motion: reduce)").matches)) {
         await expect.poll(() => content.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
@@ -56,6 +60,21 @@ test.describe("Landing showcase and workspace depth", () => {
       await expect(content).toHaveCSS("opacity", "1");
     }
   });
+
+  for (const route of ["/tracker", "/tailor", "/practice", "/library", "/settings"]) {
+    test(`Only one solid amber action can lead ${route}`, async ({ page }) => {
+      await page.goto(route);
+      await expect(page.locator("h1:visible").first()).toBeVisible();
+      const actions = await page.locator('button:visible, a:visible, [role="button"]:visible').evaluateAll(elements =>
+        elements.filter(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth
+            && getComputedStyle(el).backgroundColor === "rgb(247, 189, 63)";
+        }).map(el => el.textContent?.trim() || el.getAttribute("aria-label"))
+      );
+      expect(actions.length, actions.join(", ")).toBeLessThanOrEqual(1);
+    });
+  }
 
   test("Evidence Bank uses a static paper grid without roaming orbs", async ({ page }) => {
     await page.goto("/library");
@@ -86,6 +105,10 @@ test.describe("Landing showcase and workspace depth", () => {
       const atmosphere = page.getByTestId("workspace-atmosphere");
       await expect(atmosphere).toHaveCount(1);
       const blobs = atmosphere.getByTestId("ambient-floating-blobs");
+      if (route === "/tailor") {
+        await expect(blobs).toHaveCount(0);
+        continue;
+      }
       await expect(blobs).toHaveCount(1);
       await expect(blobs.locator("[data-blob-orb]")).toHaveCount(7);
 
