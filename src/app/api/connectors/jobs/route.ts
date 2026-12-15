@@ -203,7 +203,8 @@ function buildDemoJobsResponse(query: ConnectorsJobsQuery) {
       isCanadianEligible: fixture.isCanadianEligible,
       description: fixture.description,
       descriptionHtml: fixture.descriptionHtml,
-      applyUrl: fixture.applyUrl,
+      // Omit external applyUrl for fictional demo fixtures so Discover hides "Open Original Posting"
+      applyUrl: "",
       postedAt,
       salaryMin: fixture.salaryMin,
       salaryMax: fixture.salaryMax,
