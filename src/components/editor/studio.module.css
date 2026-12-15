@@ -98,10 +98,10 @@
 }
 .head button:last-child {
   flex: 1;
-  font-size: 16px;
-  gap: 12px;
+  font-size: 15px;
+  gap: 10px;
   text-align: left;
-  min-height: 56px;
+  min-height: 44px;
   overflow-wrap: anywhere;
 }
 .head button:only-child {
@@ -319,12 +319,7 @@
   [data-testid="form-section-contact"]
   > div:first-child
   > div
-  > div:nth-child(-n + 2),
-.body
-  [data-testid="form-section-contact"]
-  > div:first-child
-  > div
-  > div:nth-child(4) {
+  > div:nth-child(-n + 3) {
   grid-column: 1/-1;
 }
 .body :is(input, textarea) {

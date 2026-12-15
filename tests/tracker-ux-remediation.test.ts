@@ -65,9 +65,9 @@ describe("Tracker UX Remediation & Deduplication", () => {
   });
 
   describe("1. Tracker controls, Kanban fluid layout, sub-nav, and typography", () => {
-    it("uses explicit h-11 (py-0 leading-normal), shortened mobile location placeholder, and DESIGN.md text scale in tracker-feed.tsx", () => {
+    it("uses vertically centered 44px select controls, shortened mobile location placeholder, and DESIGN.md text scale in tracker-feed.tsx", () => {
       const src = readProjectFile("src/components/tracker/tracker-feed.tsx");
-      expect(src).toContain("h-11 py-0 leading-normal");
+      expect(src).toContain("min-h-11 py-[13px] leading-4");
       expect(src).not.toContain("text-[12.5px]");
       expect(src).toContain('placeholder="City (Toronto)"');
       expect(src).toContain("xl:grid xl:grid-cols-5 xl:overflow-x-visible xl:snap-none");

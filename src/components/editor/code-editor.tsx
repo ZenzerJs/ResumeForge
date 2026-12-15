@@ -252,10 +252,29 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
   const { tablistRef: modeTablistRef, getTabProps: getModeTabProps } = useRovingTablist(
     editorMode === "visual" ? 0 : 1
   );
+  const pendingChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushPendingChange = useCallback(() => {
+    if (pendingChangeTimerRef.current === null) return false;
+    clearTimeout(pendingChangeTimerRef.current);
+    pendingChangeTimerRef.current = null;
+    const latest = lastEmittedValueRef.current;
+    const pending = pendingEmittedValuesRef.current;
+    pending.add(latest);
+    if (pending.size > 128) {
+      const oldest = pending.values().next().value;
+      if (oldest !== undefined) pending.delete(oldest);
+    }
+    onChangeRef.current(latest);
+    return true;
+  }, []);
+
   const setEditorMode = useCallback(
     (nextMode: "code" | "visual") => {
       hasExplicitModeRef.current = true;
-      if (nextMode === "code") {
+      if (nextMode !== "code") {
+        flushPendingChange();
+      } else {
         setCodeMountSeed(valueRef.current);
       }
       if (mode === undefined) {
@@ -263,7 +282,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
       }
       onModeChange?.(nextMode);
     },
-    [mode, onModeChange]
+    [mode, onModeChange, flushPendingChange]
   );
   const [reformatAlert, setReformatAlert] = useState<string | null>(null);
   const [pendingReformat, setPendingReformat] = useState<{
@@ -271,6 +290,12 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     formattedSource: string;
     description: string;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      flushPendingChange();
+    };
+  }, [flushPendingChange]);
 
   const codeMirrorExtensions = useMemo(
     () => [
@@ -280,16 +305,14 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
         const nextDoc = update.state.doc.toString();
         if (nextDoc === lastEmittedValueRef.current) return;
         lastEmittedValueRef.current = nextDoc;
-        const pending = pendingEmittedValuesRef.current;
-        pending.add(nextDoc);
-        if (pending.size > 64) {
-          const oldest = pending.values().next().value;
-          if (oldest !== undefined) pending.delete(oldest);
+        if (pendingChangeTimerRef.current === null) {
+          pendingChangeTimerRef.current = setTimeout(() => {
+            flushPendingChange();
+          }, 0);
         }
-        onChangeRef.current(nextDoc);
       }),
     ],
-    []
+    [flushPendingChange]
   );
 
   const handleCreateEditor = useCallback((view: EditorView) => {
@@ -316,6 +339,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
 
   useEffect(() => {
     if (editorMode !== "code") {
+      if (flushPendingChange()) return;
       lastEmittedValueRef.current = value;
       pendingEmittedValuesRef.current.clear();
       return;
@@ -345,7 +369,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     } finally {
       isSyncingExternalRef.current = false;
     }
-  }, [editorMode, value]);
+  }, [editorMode, value, flushPendingChange]);
 
   useEffect(() => {
     if (mode !== undefined) return;

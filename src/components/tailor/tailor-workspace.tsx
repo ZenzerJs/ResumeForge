@@ -2538,7 +2538,10 @@ export function TailorWorkspace() {
               <button
                 type="button"
                 data-testid="clear-sample-job-btn"
-                onClick={handleClearSampleJob}
+                onClick={() => {
+                  if (evidenceOpen || finishOpen) selectTab("job-info");
+                  handleClearSampleJob();
+                }}
                 className="min-h-8 inline-flex items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground hover:bg-elevated transition-colors"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2565,7 +2568,7 @@ export function TailorWorkspace() {
                 name="roleProfile"
                 value={selectedRoleProfile}
                 onChange={(e) => setSelectedRoleProfile(e.target.value as RoleProfile)}
-                className="h-9 min-w-0 max-w-full cursor-pointer rounded-md border border-hairline bg-inset px-2.5 py-0 text-sm font-medium leading-normal text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                className="min-h-11 sm:min-h-9 min-w-0 max-w-full cursor-pointer rounded-md border border-hairline bg-inset px-3 py-[11px] sm:py-[7px] text-sm font-medium leading-5 text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                 data-testid="tailor-role-profile-select"
               >
                 {ROLE_PROFILES.map((profile) => (

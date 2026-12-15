@@ -402,9 +402,10 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
               title={label}
               aria-current={isActive ? "page" : undefined}
               className={`text-body-dense ${cn(
-                compact ? "flex items-center gap-2 px-2 h-12 border-b-2 border-transparent font-semibold hover:text-foreground" : "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent studio-ghost focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-[6px] font-body-dense transition-colors border border-transparent studio-ghost focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                compact ? "px-2.5 py-1" : "px-2.5 xl:px-3 py-1.5",
                 isActive
-                  ? compact ? "text-primary border-b-primary" : "studio-current border-outline font-semibold"
+                  ? "studio-current border-outline font-semibold"
                   : "text-muted-foreground hover:text-foreground"
               )}`}
             >

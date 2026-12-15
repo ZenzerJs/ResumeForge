@@ -312,7 +312,7 @@ export function PracticeWorkspace() {
                 data-testid="practice-job-context-select"
                 value={selectedJobId}
                 onChange={(e) => handleSelectJobChange(e.target.value)}
-                className="min-h-11 sm:h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 text-base sm:text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="min-h-11 sm:min-h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 py-[11px] sm:py-[9px] text-base sm:text-xs leading-5 sm:leading-4 text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <option value="">General Prep (All Roles)</option>
                 {trackedJobs.map((job) => (
@@ -398,9 +398,21 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "questions" ? 0 : -1}
             onClick={() => openTab("questions")}
             data-testid="tab-technical-questions"
-            className="min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none border-b-2 border-transparent aria-selected:border-[#eab58b] aria-selected:text-[#eab58b] text-sm font-medium transition-colors"
+            className={cn(
+              "relative min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none !border-0 text-sm font-medium transition-colors",
+              mainTab === "questions"
+                ? "!text-[#f3be93]"
+                : "!text-text-secondary hover:!text-foreground"
+            )}
           >
             Questions
+            {mainTab === "questions" && (
+              <span
+                aria-hidden="true"
+                data-testid="practice-tab-indicator"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#eab58b]"
+              />
+            )}
           </button>
           <button
             type="button"
@@ -409,9 +421,21 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "runner" ? 0 : -1}
             onClick={() => openTab("runner")}
             data-testid="tab-code-runner"
-            className="min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none border-b-2 border-transparent aria-selected:border-[#eab58b] aria-selected:text-[#eab58b] text-sm font-medium transition-colors"
+            className={cn(
+              "relative min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none !border-0 text-sm font-medium transition-colors",
+              mainTab === "runner"
+                ? "!text-[#f3be93]"
+                : "!text-text-secondary hover:!text-foreground"
+            )}
           >
             Code Runner
+            {mainTab === "runner" && (
+              <span
+                aria-hidden="true"
+                data-testid="practice-tab-indicator"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#eab58b]"
+              />
+            )}
           </button>
           {mainTab === "runner" && selectedJob && (
             <span

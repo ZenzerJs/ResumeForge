@@ -349,6 +349,8 @@ export function mountShowcase(container, demoMode, X, Y) {
     const point = (x, y) => "translate(" + x + " " + y + ")";
     const turn = (a) => "rotate(" + a + ")";
     const pose = { x: 1273, y: 893, lift: 0, angle: 0, glint: 0, alpha: 1 };
+    const DIGITS_OFFSET_X = -14;
+    const DIGITS_OFFSET_Y = -14;
     function draw() {
       const { x, y, lift, angle, glint, alpha } = pose;
       refs.loupe.setAttribute("transform", point(x, y));
@@ -387,6 +389,10 @@ export function mountShowcase(container, demoMode, X, Y) {
         pose.angle = 0.85 * wave;
         pose.lift = wave * 0.09;
         pose.glint = wave * 7;
+        digits.setAttribute(
+          "transform",
+          point(pose.x + DIGITS_OFFSET_X, pose.y + DIGITS_OFFSET_Y),
+        );
         draw();
       }
       frame = requestAnimationFrame(float);
@@ -405,7 +411,10 @@ export function mountShowcase(container, demoMode, X, Y) {
           glint: 0,
           alpha: 1,
         });
-        digits.setAttribute("transform", point(tx, ty));
+        digits.setAttribute(
+          "transform",
+          point(tx + DIGITS_OFFSET_X, ty + DIGITS_OFFSET_Y),
+        );
         digits.setAttribute("opacity", 1);
         refs.pct.textContent = score;
         highlight(i, 1);
@@ -433,7 +442,10 @@ export function mountShowcase(container, demoMode, X, Y) {
         if (t < 0.15)
           digits.setAttribute("opacity", oldOpacity * (1 - ease(t / 0.14)));
         if (t >= 0.15) {
-          digits.setAttribute("transform", point(tx, ty));
+          digits.setAttribute(
+            "transform",
+            point(pose.x + DIGITS_OFFSET_X, pose.y + DIGITS_OFFSET_Y),
+          );
           digits.setAttribute("opacity", ease((elapsed - 990) / 230));
           const progress = Math.min(1, Math.max(0, (elapsed - 1255) / 880));
           const number = Math.round(
@@ -559,6 +571,7 @@ export function mountShowcase(container, demoMode, X, Y) {
       want = 0,
       turn = null,
       visible = false,
+      revealed = false,
       open = 0,
       last = 0,
       idle = 0,
@@ -603,7 +616,13 @@ export function mountShowcase(container, demoMode, X, Y) {
         turn = null;
         slide = slide.map((_, k) => +(k === want));
         paint();
-      } else if (visible) raf = requestAnimationFrame(frame);
+      } else if (visible) {
+        revealed = true;
+        paint();
+        raf = requestAnimationFrame(frame);
+      } else if (revealed) {
+        paint();
+      }
     }
     toggle.onclick = () => pause.click();
     pause.addEventListener("click", sync, { signal });
@@ -612,9 +631,10 @@ export function mountShowcase(container, demoMode, X, Y) {
     observe(
       (es) => {
         visible = es.at(-1).isIntersecting;
+        if (visible) revealed = true;
         sync();
       },
-      { threshold: 0.15 },
+      { threshold: 0.01 },
     ).observe(book);
     function surface(w = 2048, h = 2048) {
       let c = document.createElement("canvas");
@@ -858,6 +878,7 @@ export function mountShowcase(container, demoMode, X, Y) {
           if (signal.aborted) return;
           pics = a;
           prep();
+          paint();
           sync();
         },
         () => {
