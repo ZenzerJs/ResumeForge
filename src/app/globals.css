@@ -579,6 +579,15 @@
   }
 
   /* Tailor slides its own selection surface behind the active label. */
+  [role="tablist"][data-sliding] button[role="tab"] {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  [role="tablist"][data-sliding] button[role="tab"]:enabled:hover:not([aria-selected="true"]) {
+    background-color: rgb(var(--control-copper) / 0.45);
+  }
+
   [role="tablist"][data-sliding] button[role="tab"][aria-selected="true"] {
     background-color: transparent;
     box-shadow: none;
