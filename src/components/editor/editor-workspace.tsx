@@ -1431,8 +1431,9 @@ export function EditorWorkspace() {
               }}
               disabled={isSavingMaster || isLoadingDocument}
               data-testid="save-as-master-btn"
+              aria-label={saveSuccess ? "Saved as Master!" : "Save as Master Resume"}
               className={cn(
-                "hidden lg:inline-flex min-h-10 xl:min-h-0 xl:h-7 px-3 text-xs font-semibold gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex min-h-10 xl:min-h-0 xl:h-7 px-2.5 sm:px-3 text-xs font-semibold gap-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 saveSuccess
                   ? "bg-status-success text-secondary-foreground hover:bg-status-success/90"
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
@@ -1445,7 +1446,15 @@ export function EditorWorkspace() {
               ) : (
                 <Save className="h-3.5 w-3.5" />
               )}
-              {saveSuccess ? "Saved as Master!" : "Save as Master Resume"}
+              {saveSuccess ? (
+                <span>
+                  Saved<span className="hidden sm:inline"> as Master!</span>
+                </span>
+              ) : (
+                <span>
+                  Save<span className="hidden sm:inline"> as Master Resume</span>
+                </span>
+              )}
             </Button>
 
             <DropdownMenu>

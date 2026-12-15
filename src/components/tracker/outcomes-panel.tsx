@@ -110,7 +110,7 @@ export function OutcomesPanel() {
       <TrackerSubNav asHeading={false} />
       <div className="mx-auto w-full max-w-4xl space-y-6 p-4">
         <PageHeader
-          title="Pipeline outcomes"
+          title={<>Pipeline <em>outcomes</em></>}
           description="Counts are yours only. Shared job listings stay SAVED for everyone else."
         />
 

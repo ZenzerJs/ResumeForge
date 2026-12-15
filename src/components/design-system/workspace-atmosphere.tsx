@@ -144,7 +144,7 @@ export function WorkspaceAtmosphere({ variant }: WorkspaceAtmosphereProps) {
         }}
       />
 
-      {variant === "library" ? (
+      {variant === "tailor" ? null : variant === "library" ? (
         <div
           className="absolute inset-0"
           data-testid="library-dot-grid"

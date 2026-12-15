@@ -92,13 +92,13 @@ function GuestAuthLinks({ className, signupEnabled }: { className?: string; sign
     <div className={cn("hidden lg:flex items-center gap-2", className)}>
       <Link
         href="/login"
-        className="inline-flex min-h-9 items-center rounded-[7px] border border-outline/80 bg-transparent px-3.5 text-body-dense font-body-dense font-medium text-foreground/90 transition-colors hover:border-outline hover:bg-elevated/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="inline-flex min-h-9 items-center rounded-[7px] studio-secondary px-3.5 text-body-dense font-body-dense font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         Sign In
       </Link>
       {signupEnabled ? <Link
         href="/login?mode=signup"
-        className="inline-flex min-h-9 items-center rounded-[7px] bg-primary px-3.5 text-body-dense font-body-dense font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="inline-flex min-h-9 items-center rounded-[7px] studio-secondary px-3.5 text-body-dense font-body-dense font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         Sign Up
       </Link> : null}
@@ -183,7 +183,7 @@ function AiStatusPill({
           ? "border-outline bg-elevated/60 text-on-surface-variant hover:bg-elevated hover:text-foreground"
           : isConnected
             ? "border-signal/35 bg-signal/10 text-status-success-soft hover:bg-signal/20"
-            : "border-primary/35 bg-primary/10 text-primary hover:bg-primary/20",
+            : "studio-secondary",
         className
       )}`}
     >
@@ -398,9 +398,9 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
               title={label}
               aria-current={isActive ? "page" : undefined}
               className={`text-body-dense ${cn(
-                compact ? "flex items-center gap-2 px-2 h-12 border-b-2 border-transparent font-semibold hover:text-foreground" : "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent hover:bg-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                compact ? "flex items-center gap-2 px-2 h-12 border-b-2 border-transparent font-semibold hover:text-foreground" : "whitespace-nowrap rounded-[6px] px-2.5 xl:px-3 py-1.5 font-body-dense transition-colors border border-transparent studio-ghost focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                 isActive
-                  ? compact ? "text-primary border-b-primary" : "bg-primary/10 text-primary border-primary/30 font-semibold"
+                  ? compact ? "text-primary border-b-primary" : "studio-current border-outline font-semibold"
                   : "text-muted-foreground hover:text-foreground"
               )}`}
             >

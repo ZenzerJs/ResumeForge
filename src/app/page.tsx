@@ -9,11 +9,11 @@ import { getSessionCookieName, readSessionToken } from "@/lib/security/session";
 export const dynamic = "force-dynamic";
 
 const HERO_PRELOAD_IMAGES = [
-  ".webp",
-  ".webp",
-  ".webp",
-  ".webp",
-  ".webp",
+  "/landing/hero-1.webp",
+  "/landing/hero-2.webp",
+  "/landing/hero-3.webp",
+  "/landing/hero-4.webp",
+  "/landing/hero-5.webp",
 ] as const;
 
 export default async function Home() {

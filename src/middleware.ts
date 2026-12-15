@@ -119,6 +119,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|wasm/|fonts/|workers/|landing/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|wasm|mjs|woff2?|ttf|otf)$).*)",
+    "/((?!_next/static|_next/image|wasm/|fonts/|workers/|landing/|studio/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|wasm|mjs|woff2?|ttf|otf)$).*)",
   ],
 };

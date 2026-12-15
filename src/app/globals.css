@@ -5,6 +5,8 @@
 @layer base {
   :root {
     /* Unified Studio Design System tokens — Ember Ink (space-separated sRGB channels) */
+    --control-matte: 23 19 18;
+    --control-copper: 57 41 33;
     --surface-deep: 10 8 8;
     --surface-canvas: 18 16 16;
     --surface-inset: 21 18 17;
@@ -71,6 +73,10 @@
   /* The gutter is already reserved, so Radix scroll locking must not add its own compensation. */
   html:has([data-scroll-gutter]) body[data-scroll-locked] {
     margin-right: 0 !important;
+  }
+
+  html {
+    scroll-padding-top: 5rem;
   }
 
   body {
@@ -534,4 +540,60 @@
 .cv-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
+}
+
+@layer components {
+  .studio-title em {
+    font-family: Georgia, "Times New Roman", serif;
+    font-style: italic;
+    font-weight: 400;
+    color: rgb(var(--accent-action));
+  }
+
+  .studio-secondary {
+    border: 1px solid rgb(var(--border-control));
+    background-color: rgb(var(--control-matte));
+    color: rgb(var(--text-primary));
+  }
+
+  .studio-secondary:hover,
+  .studio-ghost:hover {
+    background-color: rgb(var(--control-copper));
+    color: rgb(var(--text-primary));
+  }
+
+  /* Share the palette while retaining each tablist's layout and keyboard model. */
+  [role="tablist"] button[role="tab"] {
+    background-color: rgb(var(--control-matte));
+    border-color: transparent;
+    color: rgb(var(--text-secondary));
+    box-shadow: inset 0 0 0 1px rgb(var(--border-control));
+    border-radius: 6px;
+  }
+
+  [role="tablist"] button[role="tab"]:enabled:hover,
+  [role="tablist"] button[role="tab"][aria-selected="true"],
+  .studio-current {
+    color: rgb(var(--text-primary));
+    background-color: rgb(var(--control-copper));
+  }
+
+  [role="tablist"] button[role="tab"][aria-selected="true"] {
+    box-shadow: inset 0 0 0 1px rgb(var(--border-control)), inset 0 -3px #d79c74;
+  }
+
+  /* Tailor slides its own selection surface behind the active label. */
+  [role="tablist"][data-sliding] button[role="tab"] {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  [role="tablist"][data-sliding] button[role="tab"]:enabled:hover:not([aria-selected="true"]) {
+    background-color: rgb(var(--control-copper) / 0.45);
+  }
+
+  [role="tablist"][data-sliding] button[role="tab"][aria-selected="true"] {
+    background-color: transparent;
+    box-shadow: none;
+  }
 }

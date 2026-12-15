@@ -92,25 +92,23 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
     };
   }, [pathname, measureIndicator, updateScrollCue]);
 
+  const Title = asHeading ? "h1" : "span";
   const linkClass = (active: boolean) =>
     cn(
       "relative flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-1.5 sm:px-3 min-h-10 sm:min-h-11 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
       active
-        ? "bg-primary/15 border border-primary/40 text-primary"
-        : "border border-transparent text-muted-foreground hover:bg-elevated/80 hover:text-foreground",
+        ? "studio-current border border-outline text-foreground"
+        : "studio-secondary",
     );
 
   return (
     <div className="sticky top-0 z-20 shrink-0 border-b glass-bar">
       <div className="flex flex-col sm:flex-row sm:min-h-11 sm:items-center justify-between gap-1 sm:gap-2 px-2.5 py-1.5 sm:py-0 sm:px-4">
         <div className="flex items-center justify-between gap-2 sm:hidden">
-          <span
-            data-testid="tracker-page-title-mobile"
-            className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground"
-          >
-            <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            Jobs
-          </span>
+          <Title data-testid="tracker-page-title-mobile" className="studio-title flex items-center gap-1.5 text-xl">
+            <Briefcase className="h-4 w-4 text-text-secondary" aria-hidden="true" />
+            <em>Jobs</em>
+          </Title>
           <div className="flex shrink-0 items-center gap-2">{actions}</div>
         </div>
         <div className="relative min-w-0 flex-1 h-full">
@@ -122,7 +120,7 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
               aria-hidden="true"
               data-testid="tracker-sub-nav-indicator"
               className={cn(
-                "pointer-events-none hidden sm:block absolute bottom-0 left-0 h-[2px] rounded-full ombre-bar motion-reduce:transition-none",
+                "pointer-events-none hidden sm:block absolute bottom-0 left-0 h-[2px] rounded-full bg-outline motion-reduce:transition-none",
                 animateIndicator ? "transition-[transform,width] duration-200 ease-out" : "",
               )}
               style={
@@ -135,23 +133,13 @@ export function TrackerSubNav({ actions, asHeading = true }: TrackerSubNavProps)
                   : { opacity: 0 }
               }
             />
-            {asHeading ? (
-              <h1
-                data-testid="tracker-page-title"
-                className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
-              >
-                <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                Jobs
-              </h1>
-            ) : (
-              <span
-                data-testid="tracker-page-title"
-                className="hidden sm:flex shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xs font-bold text-foreground"
-              >
-                <Briefcase className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                Jobs
-              </span>
-            )}
+            <Title
+              data-testid="tracker-page-title"
+              className="studio-title hidden shrink-0 items-center gap-1.5 border-r border-hairline pr-3 text-xl sm:flex"
+            >
+              <Briefcase className="h-4 w-4 text-text-secondary" aria-hidden="true" />
+              <em>Jobs</em>
+            </Title>
             <Link
               href="/tracker/feed"
               className={linkClass(isFeed)}

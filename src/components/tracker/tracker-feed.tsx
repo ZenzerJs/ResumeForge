@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { JobStatus, type WorkplaceFilter } from "@/lib/db/jobs";
 import { AppShell } from "@/components/design-system/app-shell";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
@@ -1495,7 +1496,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Filters</span>
             {activeMobileFilterCount > 0 && (
-              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-bold tabular-nums text-primary-foreground">
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-elevated px-1 text-xs font-bold tabular-nums text-foreground">
                 {activeMobileFilterCount}
               </span>
             )}
@@ -1717,11 +1718,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               tabIndex={viewMode === "split" ? 0 : -1}
               onClick={() => setViewMode("split")}
               data-testid="tracker-view-split"
-              className={`inline-flex items-center gap-1.5 rounded px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition ${
-                viewMode === "split"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+              className="inline-flex items-center gap-1.5 px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition-colors"
             >
               <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Split View</span>
@@ -1734,11 +1731,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               tabIndex={viewMode === "kanban" ? 0 : -1}
               onClick={() => setViewMode("kanban")}
               data-testid="tracker-view-kanban"
-              className={`inline-flex items-center gap-1.5 rounded px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition ${
-                viewMode === "kanban"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+              className="inline-flex items-center gap-1.5 px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition-colors"
             >
               <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Kanban Board</span>
@@ -2008,6 +2001,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                   </>
                 ) : (
                   <>
+                    <StudioSpotArt variant="tracker-empty" size={112} className="mx-auto" />
                     <div>
                       <p className="font-medium text-rf-meta">No jobs found</p>
                       <p className="mt-1 text-sm text-muted-foreground">
@@ -2097,7 +2091,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
               onJobLoaded={handleJobLoaded}
             />
           ) : (
-            <div className="flex h-full items-center justify-center bg-rf-surface px-6 text-center">
+            <div className="flex h-full flex-col items-center justify-center gap-3 bg-rf-surface px-6 text-center">
+              <StudioSpotArt variant="tracker-empty" size={120} />
               <p className="text-sm text-rf-meta">Select a job to view details and evidence match.</p>
             </div>
           )}

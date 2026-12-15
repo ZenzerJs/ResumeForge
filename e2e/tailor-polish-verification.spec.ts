@@ -115,14 +115,18 @@ test("desktop workflow, tabs, and profile evaluation", async ({ page }) => {
   await profileRequest;
   await expect(page.getByText("Role-Relevant Evidence (Frontend)")).toBeVisible();
   const primaryTablist = page.getByRole("tablist", { name: "Tailor views" });
-  await expect(primaryTablist.locator('[role="tab"]')).toHaveCount(2);
+  await expect(primaryTablist.locator('[role="tab"]')).toHaveCount(4);
   await page.getByTestId("tailor-tab-job-info").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("tailor-tab-evidence")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByTestId("tailor-tab-3-pane")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("tailor-tab-evidence")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(page.getByTestId("tailor-tab-job-info")).toBeFocused();
   await page.keyboard.press("End");
-  await expect(page.getByTestId("tailor-tab-3-pane")).toBeFocused();
+  await expect(page.getByTestId("tailor-tab-finish")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(page.getByTestId("tailor-tab-job-info")).toBeFocused();
   for (const id of ["tailor-tab-job-info", "tailor-tab-3-pane"]) {

@@ -21,6 +21,7 @@ const patches = [
 
 async function prepare(page: Page) {
   const writes: string[] = [];
+  await page.route("**/_vercel/insights/script.js", route => route.fulfill({ contentType: "application/javascript", body: "" }));
   await page.addInitScript(({ source, evidenceIds }) => {
     localStorage.setItem("resumeforge_typst_source", source);
     localStorage.setItem("resumeforge_guest_evidence", JSON.stringify(evidenceIds.map((id) => ({
@@ -75,6 +76,20 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "
     await expect(preview.getByRole("button", { name: "Review suggestion 2, pending" })).toBeAttached();
     await expect(preview.getByRole("button", { name: /Review suggestion 3/ })).toHaveCount(0);
     await expect(preview.getByText(/1 conflicting or invalid suggestion/)).toBeVisible();
+    // Recompiling a multi-page document gives unchanged pages fresh blob URLs.
+    const pagePixels = (index: number) =>
+      preview.getByRole("img", { name: `Resume page ${index}` }).evaluate(async (img: HTMLImageElement) => {
+        await img.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const context = canvas.getContext("2d")!;
+        context.drawImage(img, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pixels.buffer)));
+      });
+    const firstOriginal = await pagePixels(1);
+    const secondOriginal = await pagePixels(2);
     const original = await preview.getByRole("img", { name: "Resume page 1" }).getAttribute("src");
     const countAfterOriginal = await page.evaluate(() => (window as unknown as { __pdfCompileCount: number }).__pdfCompileCount);
     expect(countAfterOriginal).toBe(3);
@@ -84,6 +99,9 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "
     await expect(preview.getByRole("button", { name: "Review suggestion 1, pending" })).toBeVisible({ timeout: 90000 });
     await expect(preview.getByRole("button", { name: "Review suggestion 2, pending" })).toBeAttached({ timeout: 90000 });
     await expect(preview.getByText(/no verified location/)).toHaveCount(0);
+    const secondSuggested = await pagePixels(2);
+    expect(secondSuggested).not.toEqual(secondOriginal);
+    expect(await pagePixels(1)).not.toEqual(firstOriginal);
     const countAfterFirstSuggested = await page.evaluate(() => (window as unknown as { __pdfCompileCount: number }).__pdfCompileCount);
     expect(countAfterFirstSuggested).toBe(6);
 
@@ -124,7 +142,8 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "
 
     await preview.getByRole("button", { name: "Reject", exact: true }).click();
     await expect(preview.getByRole("button", { name: "Review suggestion 1, rejected" })).toBeVisible({ timeout: 90000 });
-    await expect.poll(async () => preview.getByRole("img", { name: "Resume page 1" }).getAttribute("src"), { timeout: 90000 }).toBe(original);
+    expect(await pagePixels(1)).toEqual(firstOriginal);
+    expect(await pagePixels(2)).toEqual(secondSuggested);
     const countAfterReject = await page.evaluate(() => (window as unknown as { __pdfCompileCount: number }).__pdfCompileCount);
     expect(countAfterReject).toBeGreaterThan(countAfterFirstSuggested);
     expect(await page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toBe(base);

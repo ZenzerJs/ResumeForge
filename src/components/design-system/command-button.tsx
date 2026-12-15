@@ -11,9 +11,8 @@ const commandButtonVariants = cva(
       variant: {
         primary:
           "bg-primary text-primary-foreground btn-glow hover:bg-primary/90",
-        secondary:
-          "border border-hairline bg-rf-surface text-rf-body hover:bg-rf-elevated hover:text-rf-cloud",
-        ghost: "text-rf-meta hover:bg-elevated hover:text-rf-cloud",
+        secondary: "studio-secondary",
+        ghost: "studio-ghost text-rf-meta",
         success:
           "bg-status-success text-contrast-ink shadow shadow-status-success/20 hover:bg-status-success/90",
       },

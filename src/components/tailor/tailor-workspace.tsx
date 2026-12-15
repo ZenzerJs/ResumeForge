@@ -122,6 +122,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { PageSkeleton } from "@/components/design-system/page-skeleton";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
 import { JD_PASTE_TEMPLATE, convertHtmlToCleanMarkdown } from "@/lib/ingestion/jd-format";
@@ -134,7 +135,9 @@ import {
   JobDescriptionDocument,
   ProvenanceRequirement,
 } from "@/lib/jd/document-pipeline";
-import { Plus, Columns3 } from "lucide-react";
+import { Plus } from "lucide-react";
+import { CopperClip, FinishPreview, TailorArt } from "./tailor-studio";
+import "./tailor-studio.css";
 import { TechDiffPillList } from "@/components/tracker/tech-diff-pill-list";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { tokenizeHighlightedJd } from "@/lib/jd/highlight-keywords";
@@ -569,8 +572,13 @@ export function TailorWorkspace() {
   const editorModeRef = useRef<EditorModeParam | null>(editorMode);
   editorModeRef.current = editorMode;
 
+  const [stage, setStage] = useState<"evidence" | "finish" | null>(null);
+  const [focusedSkill, setFocusedSkill] = useState("");
+  const evidenceOpen = activeTab === "job-info" && stage === "evidence";
+  const finishOpen = activeTab === "overview" && stage === "finish";
   const selectTab = useCallback(
     (nextTab: TailorWorkspaceTab, options?: { preserveReturnRoute?: boolean }) => {
+      setStage(null);
       setNavState((prev) => transitionTailorNavigation(prev, nextTab, options));
       if (accountScopeRef.current.scopeResolved !== false) {
         updateActiveApplicationContext({ tab: nextTab }, accountScopeRef.current);
@@ -707,7 +715,7 @@ export function TailorWorkspace() {
   hasExplicitJobSelectionRef.current = hasExplicitJobSelection;
   const roleInputRef = useRef<HTMLInputElement>(null);
   const { tablistRef: tabListRef, getTabProps: getPrimaryTabProps } = useRovingTablist(
-    activeTab === "3-pane" ? 1 : 0
+    activeTab === "3-pane" ? 2 : finishOpen ? 3 : evidenceOpen ? 1 : 0
   );
   const [tabIndicator, setTabIndicator] = useState<{
     left: number;
@@ -2041,7 +2049,7 @@ export function TailorWorkspace() {
     return () => {
       observer?.disconnect();
     };
-  }, [activeTab, isBootstrapping, isLoadingJob, tabListRef]);
+  }, [activeTab, evidenceOpen, finishOpen, isBootstrapping, isLoadingJob, tabListRef]);
 
   const tabButtonClass = (tab: TailorPrimaryTab) =>
     `relative z-10 flex min-h-11 items-center gap-1.5 sm:gap-2 rounded-lg px-2.5 sm:px-3 text-sm font-medium whitespace-nowrap transition-colors ${
@@ -2202,6 +2210,7 @@ export function TailorWorkspace() {
     : !hasVerifiedEvidence ? "evidence" : !providerConfigStatus.ready ? "provider" : null;
 
   const handleJobSetup = () => {
+    if (evidenceOpen) setStage(null);
     if (activeTab !== "job-info") selectTab("job-info", { preserveReturnRoute: true });
     setJobInfoSubTab("original");
     if (hasJobDescription) {
@@ -2357,24 +2366,19 @@ export function TailorWorkspace() {
     return <PageSkeleton variant="tailor" />;
   }
 
-  return (
-    <AppShell variant="tailor">
-      <div className="relative z-10 flex-1 pt-3 md:pt-8 pb-12 scroll-pb-20 px-4 md:px-8 max-w-[1600px] mx-auto w-full font-body-regular motion-reduce:[&_*]:transition-none motion-reduce:[&_.animate-spin]:animate-none motion-reduce:[&_.animate-pulse]:animate-none">
-        <PageHeader
-          title="Tailor"
-          className="mb-3 sm:mb-4 gap-3 md:flex-col md:items-stretch md:[&>div:last-child]:max-w-none md:[&>div:last-child]:justify-start 2xl:flex-row 2xl:items-center 2xl:[&>div:last-child]:justify-end 2xl:[&>div:last-child]:max-w-[75%]"
-          statusBadge={
-            isAutoScanning ? (
-              <span
-                data-testid="auto-scanning-indicator"
-                className="flex items-center gap-1.5 rounded-full border border-status-warning/40 bg-status-warning/15 px-2.5 py-0.5 text-xs font-mono text-status-warning animate-pulse"
-              >
-                <Loader2 className="h-3 w-3 animate-spin" /> Auto-rescanning...
-              </span>
-            ) : undefined
-          }
-          actions={
-            <div className="grid w-full min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center xl:gap-5">
+  const openEvidence = () => {
+    selectTab("job-info");
+    setJobInfoSubTab("original");
+    setStage("evidence");
+  };
+  const skills = extractedRequirements?.requiredSkills ?? [];
+  const activeSkill = skills.includes(focusedSkill) ? focusedSkill : skills[0];
+  const sourceMatch = evidenceOpen && activeSkill
+    ? matches.find(match => computeVerifiedCoveredSkills(extractedRequirements, [match]).has(activeSkill))
+    : undefined;
+  const checkFirst = activeTab === "job-info" && !evidenceOpen && hasJobRequirements;
+  const setup = (
+            <div className="studioSetup grid w-full min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center xl:gap-5">
               <ul
                 id="tailor-readiness"
                 data-testid="tailor-readiness"
@@ -2436,7 +2440,7 @@ export function TailorWorkspace() {
                   </Button>
                 )}
                 {nextStep === "resume" && (
-                  <Button onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>
+                  <Button variant={checkFirst ? "outline" : "default"} onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>
                     {pendingNavTarget === "editor"
                       ? "Saving…"
                       : isDemo
@@ -2445,7 +2449,7 @@ export function TailorWorkspace() {
                   </Button>
                 )}
                 {nextStep === "evidence" && (
-                  <Button onClick={() => void handleOpenLibrary()} disabled={isNavigatingAway}>
+                  <Button variant={checkFirst ? "outline" : "default"} onClick={() => void handleOpenLibrary()} disabled={isNavigatingAway}>
                     {pendingNavTarget === "library"
                       ? "Saving…"
                       : verifiedEvidenceCount === 0
@@ -2454,7 +2458,7 @@ export function TailorWorkspace() {
                   </Button>
                 )}
                 {nextStep === "provider" && (
-                  <Button onClick={() => void handleOpenSettings()} disabled={isNavigatingAway || !providerConfigStatus.checked}>
+                  <Button variant={checkFirst ? "outline" : "default"} onClick={() => void handleOpenSettings()} disabled={isNavigatingAway || !providerConfigStatus.checked}>
                     {isOpeningSettings
                       ? "Saving…"
                       : providerConfigStatus.hasSavedConfig
@@ -2465,7 +2469,7 @@ export function TailorWorkspace() {
                 <Button
                   onClick={handleGeneratePatches}
                   disabled={isGeneratingPatches}
-                  variant={nextStep ? "ghost" : "default"}
+                  variant={nextStep || checkFirst ? "ghost" : "default"}
                   aria-describedby="tailor-readiness"
                   data-testid="generate-patches-btn"
                 >
@@ -2496,46 +2500,16 @@ export function TailorWorkspace() {
                 </div>
               )}
             </div>
-          }
-        />
-
-        {jobLoadError && (
-          <div
-            role="alert"
-            data-testid="job-load-error-banner"
-            className="mb-4 rounded-xl border border-status-danger/40 bg-status-danger/10 p-4 flex flex-wrap items-center justify-between gap-3 text-sm"
-          >
-            <div className="flex items-start gap-2.5 min-w-0">
-              <AlertTriangle className="h-4 w-4 text-status-danger shrink-0 mt-0.5" aria-hidden />
-              <p className="text-foreground break-words">{jobLoadError.message}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Link
-                href="/tracker"
-                data-testid="job-load-error-back-to-jobs"
-                className={buttonVariants({ variant: "default", size: "sm" })}
-              >
-                Back to Jobs
-              </Link>
-              <button
-                type="button"
-                onClick={handleClearSampleJob}
-                className="min-h-9 rounded-md border border-control bg-panel px-3 text-xs font-medium text-foreground hover:bg-elevated"
-              >
-                Start a new job
-              </button>
-            </div>
-          </div>
-        )}
-
+  );
+  const jobBanner = (
         <div
           data-testid="active-job-header-banner"
-          className="mb-3 sm:mb-4 rounded-xl surface-raised edge-glow px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 sm:px-5 sm:py-3"
+          className="studioBanner flex flex-wrap items-center justify-between gap-2"
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-medium text-muted-foreground">
-                {company || "Untitled company"}
+                {company || "Job posting"}
                 <span className="sm:hidden"> · {savedJobId ? "Saved" : isSampleJob ? "Sample" : "Draft"}</span>
               </p>
               {isSampleJob && (
@@ -2547,8 +2521,8 @@ export function TailorWorkspace() {
                 </span>
               )}
             </div>
-            <p className="mt-0.5 break-words text-lg sm:text-xl font-semibold leading-snug text-foreground">
-              {roleTitle || "Untitled role"}
+            <p className="roleTitle mt-0.5 break-words text-lg sm:text-xl font-semibold leading-snug text-foreground">
+              {roleTitle || "Target role"}
             </p>
             {isSampleJob && (
               <p
@@ -2564,7 +2538,7 @@ export function TailorWorkspace() {
               <button
                 type="button"
                 data-testid="clear-sample-job-btn"
-                onClick={handleClearSampleJob}
+                onClick={() => { setStage(null); handleClearSampleJob(); }}
                 className="min-h-8 inline-flex items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground hover:bg-elevated transition-colors"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2603,6 +2577,172 @@ export function TailorWorkspace() {
             </div>
           </div>
         </div>
+  );
+
+  return (
+    <AppShell variant="tailor">
+      <div className="tailorStudio relative z-10 flex-1 pt-3 md:pt-8 pb-12 scroll-pb-20 px-4 md:px-8 max-w-[1320px] mx-auto w-full font-body-regular motion-reduce:[&_*]:transition-none motion-reduce:[&_.animate-spin]:animate-none motion-reduce:[&_.animate-pulse]:animate-none">
+        <PageHeader
+          title={<>Tailor <em>your resume</em></>}
+          className="studioHeader mb-3 sm:mb-4 gap-3 md:flex-col md:items-stretch md:[&>div:last-child]:max-w-none md:[&>div:last-child]:justify-start 2xl:flex-row 2xl:items-center 2xl:[&>div:last-child]:justify-end 2xl:[&>div:last-child]:max-w-[75%]"
+          statusBadge={
+            isAutoScanning ? (
+              <span
+                data-testid="auto-scanning-indicator"
+                className="flex items-center gap-1.5 rounded-full border border-status-warning/40 bg-status-warning/15 px-2.5 py-0.5 text-xs font-mono text-status-warning animate-pulse"
+              >
+                <Loader2 className="h-3 w-3 animate-spin" /> Auto-rescanning...
+              </span>
+            ) : undefined
+          }
+          actions={
+        <div className="studioNav flex flex-wrap items-center gap-2">
+          <div
+            ref={tabListRef}
+            className="relative inline-flex max-w-full items-center gap-1 rounded-xl border p-1 glass-bar [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-primary [&>button:focus-visible]:outline-offset-2"
+            role="tablist"
+            aria-label="Tailor views"
+            data-sliding={tabIndicator ? "" : undefined}
+          >
+            <span
+              aria-hidden="true"
+              data-testid="tailor-tab-indicator"
+              className={`pointer-events-none absolute left-0 top-0 rounded-lg border border-outline studio-current shadow-[inset_0_-3px_#d79c74] motion-reduce:transition-none ${
+                animateTabIndicator ? "transition-[transform,width,height] duration-200 ease-out" : ""
+              }`}
+              style={
+                tabIndicator
+                  ? {
+                      transform: `translate(${tabIndicator.left}px, ${tabIndicator.top}px)`,
+                      width: `${tabIndicator.width}px`,
+                      height: `${tabIndicator.height}px`,
+                      opacity: 1,
+                    }
+                  : { opacity: 0 }
+              }
+            />
+
+            <button
+              type="button"
+              role="tab"
+              id="tailor-tab-job-info"
+              aria-controls="tailor-view-panel"
+              {...getPrimaryTabProps(0)}
+              aria-selected={activeTab === "job-info" && !evidenceOpen}
+              onClick={() => selectTab("job-info")}
+              data-testid="tailor-tab-job-info"
+              className={tabButtonClass("job-info")}
+            >
+              <span className="stepNo" aria-hidden>01</span>
+              <span>Job</span>
+            </button>
+            <button type="button" role="tab" id="tailor-tab-evidence" data-testid="tailor-tab-evidence"
+              aria-controls="tailor-view-panel" {...getPrimaryTabProps(1)}
+              aria-selected={evidenceOpen} onClick={openEvidence} className="relative z-10">
+              <span className="stepNo" aria-hidden>02</span>Evidence
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tailor-tab-3-pane"
+              aria-controls="tailor-view-panel"
+              {...getPrimaryTabProps(2)}
+              aria-selected={activeTab === "3-pane"}
+              onClick={() => selectTab("3-pane")}
+              data-testid="tailor-tab-3-pane"
+              className={tabButtonClass("3-pane")}
+            >
+              <span className="stepNo" aria-hidden>03</span>
+              <span>Review edits</span>
+            </button>
+            <button type="button" role="tab" id="tailor-tab-finish" data-testid="tailor-tab-finish"
+              aria-controls="tailor-view-panel" {...getPrimaryTabProps(3)}
+              aria-selected={finishOpen} onClick={() => { selectTab("overview"); setStage("finish"); }}
+              className="relative z-10">
+              <span className="stepNo" aria-hidden>04</span>Finish
+            </button>
+          </div>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="tailor-more-tools-trigger"
+                data-active-tool={!finishOpen && isMoreToolTab(activeTab) ? activeTab : undefined}
+                className={`min-h-11 inline-flex items-center gap-1.5 rounded-xl border px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
+                  !finishOpen && isMoreToolTab(activeTab)
+                    ? "border-primary/45 bg-elevated text-foreground shadow-[var(--shadow-1)]"
+                    : "border-hairline glass-bar text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <span>More tools</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="min-w-[13rem] border-control bg-elevated text-foreground shadow-[var(--shadow-2)]"
+            >
+              {TAILOR_MORE_TOOLS.map((tool) => {
+                const isActive = activeTab === tool.id;
+                const Icon =
+                  tool.id === "overview"
+                    ? Sparkles
+                    : tool.id === "cover-letter"
+                    ? FileText
+                    : AlertTriangle;
+                return (
+                  <DropdownMenuItem
+                    key={tool.id}
+                    data-testid={tool.testId}
+                    onSelect={() => selectTab(tool.id)}
+                    className={`min-h-10 cursor-pointer gap-2 px-3 py-2 text-sm focus:bg-panel focus:text-foreground ${
+                      isActive ? "bg-panel/80 font-semibold text-foreground" : "text-on-surface-variant"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                    <span className="flex-1">{tool.label}</span>
+                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+          }
+        />
+
+        {jobLoadError && (
+          <div
+            role="alert"
+            data-testid="job-load-error-banner"
+            className="mb-4 rounded-xl border border-status-danger/40 bg-status-danger/10 p-4 flex flex-wrap items-center justify-between gap-3 text-sm"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-status-danger shrink-0 mt-0.5" aria-hidden />
+              <p className="text-foreground break-words">{jobLoadError.message}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Link
+                href="/tracker"
+                data-testid="job-load-error-back-to-jobs"
+                className={buttonVariants({ variant: "default", size: "sm" })}
+              >
+                Back to Jobs
+              </Link>
+              <button
+                type="button"
+                onClick={handleClearSampleJob}
+                className="min-h-9 rounded-md border border-control bg-panel px-3 text-xs font-medium text-foreground hover:bg-elevated"
+              >
+                Start a new job
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab !== "job-info" && !finishOpen && <>{jobBanner}{setup}</>}
 
         {(isGeneratingPatches || (patchStage !== "done" && patchStage !== "queued") || patchError) && (
           <div className="mb-4 space-y-2">
@@ -2735,117 +2875,13 @@ export function TailorWorkspace() {
           </div>
         )}
 
-        {/* Tab Navigation & Secondary Tools */}
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <div
-            ref={tabListRef}
-            className="relative inline-flex max-w-full items-center gap-1 rounded-xl border p-1 glass-bar [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-primary [&>button:focus-visible]:outline-offset-2"
-            role="tablist"
-            aria-label="Tailor views"
-          >
-            <span
-              aria-hidden="true"
-              data-testid="tailor-tab-indicator"
-              className={`pointer-events-none absolute left-0 top-0 rounded-lg border border-hairline bg-elevated shadow-[var(--shadow-1)] motion-reduce:transition-none ${
-                animateTabIndicator ? "transition-[transform,width,height] duration-200 ease-out" : ""
-              }`}
-              style={
-                tabIndicator
-                  ? {
-                      transform: `translate(${tabIndicator.left}px, ${tabIndicator.top}px)`,
-                      width: `${tabIndicator.width}px`,
-                      height: `${tabIndicator.height}px`,
-                      opacity: 1,
-                    }
-                  : { opacity: 0 }
-              }
-            />
-
-            <button
-              type="button"
-              role="tab"
-              id="tailor-tab-job-info"
-              aria-controls="tailor-view-panel"
-              {...getPrimaryTabProps(0)}
-              aria-selected={activeTab === "job-info"}
-              onClick={() => selectTab("job-info")}
-              data-testid="tailor-tab-job-info"
-              className={tabButtonClass("job-info")}
-            >
-              <Briefcase className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Job</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              id="tailor-tab-3-pane"
-              aria-controls="tailor-view-panel"
-              {...getPrimaryTabProps(1)}
-              aria-selected={activeTab === "3-pane"}
-              onClick={() => selectTab("3-pane")}
-              data-testid="tailor-tab-3-pane"
-              className={tabButtonClass("3-pane")}
-            >
-              <Columns3 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>Review edits</span>
-            </button>
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                data-testid="tailor-more-tools-trigger"
-                data-active-tool={isMoreToolTab(activeTab) ? activeTab : undefined}
-                className={`min-h-11 inline-flex items-center gap-1.5 rounded-xl border px-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
-                  isMoreToolTab(activeTab)
-                    ? "border-primary/45 bg-elevated text-foreground shadow-[var(--shadow-1)]"
-                    : "border-hairline glass-bar text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <span>More tools</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="min-w-[13rem] border-control bg-elevated text-foreground shadow-[var(--shadow-2)]"
-            >
-              {TAILOR_MORE_TOOLS.map((tool) => {
-                const isActive = activeTab === tool.id;
-                const Icon =
-                  tool.id === "overview"
-                    ? Sparkles
-                    : tool.id === "cover-letter"
-                    ? FileText
-                    : AlertTriangle;
-                return (
-                  <DropdownMenuItem
-                    key={tool.id}
-                    data-testid={tool.testId}
-                    onSelect={() => selectTab(tool.id)}
-                    className={`min-h-10 cursor-pointer gap-2 px-3 py-2 text-sm focus:bg-panel focus:text-foreground ${
-                      isActive ? "bg-panel/80 font-semibold text-foreground" : "text-on-surface-variant"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-                    <span className="flex-1">{tool.label}</span>
-                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />}
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
         <div
           id="tailor-view-panel"
           role="tabpanel"
           tabIndex={0}
-          aria-labelledby={getTailorPanelLabelledBy(activeTab)}
+          aria-labelledby={evidenceOpen ? "tailor-tab-evidence" : finishOpen ? "tailor-tab-finish" : getTailorPanelLabelledBy(activeTab)}
         >
-        {isMoreToolTab(activeTab) && (
+        {!finishOpen && isMoreToolTab(activeTab) && (
           <div
             data-testid="tailor-secondary-tool-banner"
             className="mb-4 rounded-xl surface-raised px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
@@ -2879,7 +2915,7 @@ export function TailorWorkspace() {
         {activeTab === "3-pane" ? (
           /* Workstream 2 Review-First Workspace (~60% Primary Review / ~40% Resume Preview) */
           <div className="space-y-4" data-testid="tailor-3pane-container">
-            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6 items-start">
+            <div data-preview={effectiveSecondaryTab === "preview"} className="studioReview grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6 items-start">
               {/* Primary Review Pane (~60% desktop, full-width below xl) */}
               <section
                 className="min-w-0 rounded-xl surface-raised p-4 sm:p-5 flex flex-col gap-4"
@@ -2981,11 +3017,16 @@ export function TailorWorkspace() {
                     }}
                   />
                 ) : (
-                  <p className="text-sm leading-relaxed text-muted-foreground">
+                  <div className="reviewIntro">
+                    <StudioSpotArt variant="tailor-empty" size={160} />
+                    <h3>Review each <em>change.</em></h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
                     {nextStep ? (
                       <><a href="#tailor-readiness" className="font-medium text-primary underline underline-offset-2">Complete setup</a> to see suggested edits here.</>
                     ) : "Use Suggest resume edits to compare proposed changes and check citations here."}
-                  </p>
+                    </p>
+                    <p className="mt-2 text-sm text-muted-foreground">Check the evidence behind each suggestion before you accept it or keep the original.</p>
+                  </div>
                 )}
 
                 {showTypstSource && (
@@ -3169,6 +3210,26 @@ export function TailorWorkspace() {
               </aside>
             </div>
           </div>
+        ) : finishOpen ? (
+          <section className="studioSpread">
+            {atsTypstSource ? <FinishPreview key={atsTypstSource} source={atsTypstSource} /> : <TailorArt scanning={isExtracting || isAutoScanning || isMatching} />}
+            <div className="studioSide space-y-5">
+              <p className="studioLabel">{roleTitle || "Resume"} {company && " / " + company}</p>
+              <h2>One last <em>look.</em></h2>
+              <p>{atsTypstSource
+                ? "This preview includes applied changes only. Check the layout in the editor before exporting your PDF."
+                : "Add a resume in the editor to preview it here."}</p>
+              {patchVerified.length > 0 && <button className="underline min-h-11" onClick={() => selectTab("3-pane")}>Review suggested edits</button>}
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => void handleOpenEditor()} disabled={isNavigatingAway}>
+                  {isNavigatingAway ? "Saving…" : atsTypstSource ? "Open editor for export" : "Open resume editor"}
+                </Button>
+                <Button variant="outline" onClick={() => selectTab("cover-letter")}>Cover letter</Button>
+                <Button variant="ghost" onClick={() => selectTab("overview")}>View overview</Button>
+              </div>
+              {navigationError && <div tabIndex={-1} ref={navigationErrorRef} role="alert">{navigationError}</div>}
+            </div>
+          </section>
         ) : activeTab === "overview" ? (
           <section className="rounded-xl surface-raised p-5 space-y-6" data-testid="tailor-overview-panel">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-hairline">
@@ -3336,15 +3397,16 @@ export function TailorWorkspace() {
             }}
           />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] gap-6">
+          <div className="studioSpread">
           <div className="flex flex-col gap-6 min-w-0">
               <>
                 {/* Job Info & Requirements View */}
-                <section className="rounded-xl surface-raised p-4 sm:p-5" data-testid="tailor-job-info-panel">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-hairline sm:mb-4">
+                <section className="studioPaper" data-testid="tailor-job-info-panel">
+                  <CopperClip />
+                  {jobBanner}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Briefcase className="h-4 w-4 text-primary shrink-0" aria-hidden />
-                      <h2 className="text-lg text-foreground font-semibold">Target Job Posting</h2>
+                      <h2 className="sr-only">Target Job Posting</h2>
                     </div>
                     {previousTab !== null && (
                       <button
@@ -3379,15 +3441,15 @@ export function TailorWorkspace() {
                     <button
                       type="button"
                       aria-pressed={jobInfoSubTab === "original"}
-                      onClick={() => setJobInfoSubTab("original")}
+                      onClick={() => { setStage(null); setJobInfoSubTab("original"); }}
                       data-testid="job-subtab-original"
                       className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "original"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "studio-current border border-outline"
+                          : "studio-secondary"
                       }`}
                     >
-                      Job input
+                      {evidenceOpen ? "Edit posting" : "Job input"}
                     </button>
                     <button
                       type="button"
@@ -3396,8 +3458,8 @@ export function TailorWorkspace() {
                       data-testid="job-subtab-structured"
                       className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "structured"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "studio-current border border-outline"
+                          : "studio-secondary"
                       }`}
                     >
                       Breakdown
@@ -3491,7 +3553,11 @@ export function TailorWorkspace() {
                   )}
 
                   {/* Subtab 2: Original Source */}
-                  {jobInfoSubTab === "original" && (
+                  {jobInfoSubTab === "original" && (evidenceOpen && hasJobDescription ? (
+                    <div className="postingRead" tabIndex={0} role="region" aria-label="Job description">
+                      {renderHighlightedJd(rawDescription, activeSkill ? [activeSkill] : [])}
+                    </div>
+                  ) : (
                     <div className="space-y-4">
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-x-2">
@@ -3613,7 +3679,7 @@ export function TailorWorkspace() {
                         </button>
                       </div>
                     </div>
-                  )}
+                  ))}
 
                   <details
                     data-testid="job-extraction-diagnostics-details"
@@ -3787,7 +3853,53 @@ export function TailorWorkspace() {
               </>
           </div>
 
-          <div className="flex flex-col gap-6 min-w-0">
+          <div className="studioSide flex flex-col gap-6 min-w-0">
+            {evidenceOpen ? (
+              <section className="skillLedger">
+                <p className="studioLabel">Required skills</p>
+                {isMatching ? <p role="status">Checking evidence…</p> : skills.length ? (
+                  <>
+                    <h2>{verifiedRequiredSkills.length} of {skills.length} <em>supported.</em></h2>
+                    <div className="skillMeter" aria-hidden>
+                      {skills.map((skill,i) => <span key={i} data-covered={coveredSkills.has(skill)} />)}
+                    </div>
+                    <div className="skillRows">
+                      {skills.map((skill,i) => (
+                        <button key={i} type="button" aria-pressed={activeSkill === skill}
+                          onClick={() => {
+                            setFocusedSkill(skill);
+                            requestAnimationFrame(() => {
+                              const posting = document.querySelector(".studioPaper .postingRead");
+                              const mark = posting?.querySelector("mark");
+                              if (posting && mark) {
+                                posting.scrollTop += mark.getBoundingClientRect().top - posting.getBoundingClientRect().top - posting.clientHeight / 3;
+                              }
+                            });
+                          }}>
+                          <span>{skill}</span>
+                          <small>{coveredSkills.has(skill) ? "Verified" : "Gap"}</small>
+                        </button>
+                      ))}
+                    </div>
+                    <div aria-live="polite" className="skillSource">
+                      <strong>{sourceMatch?.title || activeSkill}</strong>
+                      <p>{sourceMatch?.verifiedSummary || (sourceMatch ? "Verified match" : "No verified evidence matches this requirement yet.")}</p>
+                    </div>
+                  </>
+                ) : <p>{hasJobDescription ? "No required skills extracted yet." : "Paste a job description to check your evidence."}</p>}
+              </section>
+            ) : (
+              <section className="studioIntro">
+                <TailorArt scanning={isExtracting || isAutoScanning || isMatching} />
+                <h2>See how your <em>experience fits.</em></h2>
+                <p>Compare the job posting with {(isSampleJob || (isDemo && sampleEvidenceCount > 0)) ? "the available sample evidence" : "your verified evidence"} and see which skills still need support.</p>
+                {checkFirst && <Button onClick={() => {
+                  openEvidence();
+                  requestAnimationFrame(() => document.getElementById("tailor-tab-evidence")?.focus());
+                }}>Check evidence <span aria-hidden>→</span></Button>}
+              </section>
+            )}
+            {setup}
             <section className="rounded-xl surface-raised p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-hairline">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -3813,7 +3925,9 @@ export function TailorWorkspace() {
                   </div>
                 )}
                 {!isMatching && matches.length === 0 && (
-                  <div className="space-y-2 text-sm text-muted-foreground" data-testid="evidence-matches-empty">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 text-sm text-muted-foreground" data-testid="evidence-matches-empty">
+                    <StudioSpotArt variant="tailor-empty" size={96} className="self-center sm:self-auto" />
+                    <div className="space-y-2 min-w-0">
                     {verifiedEvidenceCount === 0 ? (
                       <>
                         <p>
@@ -3833,6 +3947,7 @@ export function TailorWorkspace() {
                         No Evidence Bank items matched these extracted requirements yet. Add matching skills in the Evidence Bank or click Re-Scan.
                       </p>
                     )}
+                    </div>
                   </div>
                 )}
                 {matches.map((m) => (

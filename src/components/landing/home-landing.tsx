@@ -833,17 +833,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
   const showChecklist = (!isGuestViewer || hasLocalResume) && !checklistDismissed && checklistState.completedCount < 4;
 
   return (
-    <div className="bg-canvas text-foreground font-body-regular min-h-dvh min-w-0 flex flex-col overflow-x-hidden antialiased selection:bg-primary/25 selection:text-primary leading-[1.6] relative">
-      {/* Subtle static Ember Ink ambient glow — zero canvas/blur overhead */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[760px] z-0"
-        style={{
-          background:
-            "radial-gradient(640px 400px at 18% 24%, rgb(var(--accent-action) / 0.11), transparent 70%), radial-gradient(540px 380px at 84% 32%, rgb(var(--accent-contrast) / 0.08), transparent 72%)",
-        }}
-      />
-
+    <div className="bg-canvas text-foreground font-body-regular min-h-dvh min-w-0 flex flex-col overflow-x-clip antialiased selection:bg-primary/25 selection:text-primary leading-[1.6] relative">
       <TopNav />
 
       <main id="main-content" tabIndex={-1} className="flex-grow min-w-0 scroll-mt-16 outline-none pt-[calc(3.5rem+env(safe-area-inset-top))] pb-0 flex flex-col relative z-10 overflow-visible">
@@ -909,7 +899,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                 </div>
           )}
         >
-          <div className="flex items-center gap-4 pt-2 flex-wrap">
+          <div className="heroActions flex items-center gap-4 pt-2 flex-wrap">
                 {savedRole ? (
                   <>
                     <Link

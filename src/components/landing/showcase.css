@@ -1,11 +1,12 @@
 .rfShowcase .studio {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
-  min-height: 100svh;
+  overflow: clip;
+  min-height: calc(100svh - 56px);
   display: grid;
   align-items: center;
-  padding: 110px 7vw;
+  padding: 24px 6vw 48px;
+  background: radial-gradient(ellipse 52% 58% at 76% 45%, #482b1b, transparent), #171211;
 }
 .rfShowcase
   button:where(#pause, #accept, #bookPause, #lensPause, .entry, .role) {
@@ -45,18 +46,18 @@
   outline-offset: 4px;
 }
 .rfShowcase article {
-  width: min(100%, 1160px);
+  width: min(100%, 1460px);
   margin: auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 9%;
+  grid-template-columns: 46% 54%;
   align-items: center;
 }
 .rfShowcase h1 {
-  font-size: clamp(56px, 5.65vw, 84px);
+  font-size: clamp(54px, min(6.65vw, 11svh), 112px);
+  font-weight: 700;
   line-height: 0.99;
   letter-spacing: -0.04em;
-  margin: 0;
+  margin: 20px 0 0;
 }
 .rfShowcase em {
   display: block;
@@ -75,15 +76,16 @@
 }
 @media (max-width: 800px) {
   .rfShowcase .studio {
-    padding: 110px 7vw 64px;
+    padding: 28px 5vw 44px;
+    background: radial-gradient(ellipse 70% 35% at 55% 75%, #402719, transparent), #171211;
   }
   .rfShowcase article {
     grid-template-columns: 1fr;
-    gap: 64px;
-    max-width: 490px;
+    gap: 12px;
+    max-width: 540px;
   }
   .rfShowcase h1 {
-    font-size: clamp(44px, 11vw, 68px);
+    font-size: clamp(44px, 13.6vw, 76px);
   }
   .rfShowcase
     button:where(#pause, #accept, #bookPause, #lensPause, .entry, .role) {
@@ -115,41 +117,51 @@
   }
 }
 
-.rfShowcase article {
-  grid-template-columns: 44% 56%;
-  gap: 0;
-  width: min(100%, 1260px);
+.rfShowcase .heroCopy {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+.rfShowcase .heroCopy p {
+  font-size: clamp(16px, 1.28vw, 20px);
+  line-height: 1.55;
+}
+.rfShowcase .heroCopy strong {
+  display: block;
+}
+.rfShowcase .artwork {
+  min-width: 0;
 }
 .rfShowcase #art {
   display: block;
-  width: 108%;
-  margin-left: -4%;
+  width: min(108%, 81svh);
+  margin-inline: auto;
   overflow: visible;
 }
-.rfShowcase .studio {
-  padding: 82px 7vw 48px;
-  background: radial-gradient(ellipse 45% 55% at 73% 48%, #342218, transparent);
+.rfShowcase .contours {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: #e4a160;
+  opacity: 0.34;
+  mask-image: linear-gradient(90deg, #0007, transparent 24%, #0006 51%, black);
 }
 @media (max-width: 800px) {
-  .rfShowcase article {
-    grid-template-columns: 1fr;
-    gap: 24px;
-    max-width: 500px;
-  }
-  .rfShowcase .studio {
-    padding-top: 120px;
-    background: radial-gradient(
-      ellipse 67% 32% at 50% 76%,
-      #342218,
-      transparent
-    );
-  }
   .rfShowcase #art {
     width: 112%;
     margin-left: -6%;
   }
+  .rfShowcase .contours {
+    mask-image: linear-gradient(transparent 30%, black 74%, transparent);
+    opacity: 0.22;
+  }
+  .rfShowcase .heroCopy p {
+    margin: 20px 0;
+  }
 }
-
 .rfShowcase #tools {
   background: #f4eadd;
   color: #231912;
@@ -379,13 +391,13 @@
   grid-template-rows: auto;
   color: #f4eee7;
   background:
-    radial-gradient(ellipse at 81% 39%, #462719 0, transparent 49%), #171211;
+    radial-gradient(ellipse 52% 48% at 81% 48%, #462719 0, transparent), #171211;
   min-height: 100svh;
   display: grid;
   align-items: center;
   padding: 80px 7vw;
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
 }
 .rfShowcase #match .layout {
   width: min(100%, 1220px);
@@ -706,7 +718,7 @@
   display: grid;
   align-items: center;
   padding: 76px 6vw;
-  overflow: hidden;
+  overflow: clip;
 }
 .rfShowcase #built .spread {
   width: min(100%, 1320px);
@@ -867,15 +879,6 @@
   }
 }
 
-.rfShowcase .studio {
-  min-height: calc(100svh - 96px);
-  padding-top: 24px;
-}
-.rfShowcase h1 {
-  font-weight: 700;
-  margin-top: 20px;
-  font-size: clamp(42px, 5vw, 76px);
-}
 .rfShowcase .artControls {
   display: flex;
   justify-content: center;
@@ -912,29 +915,86 @@
   transition: none !important;
 }
 @media (max-width: 800px) {
-  .rfShowcase .studio {
-    padding: 15px 5vw 52px;
-  }
   .rfShowcase .entry + small {
     padding-left: 32px;
-  }
-  .rfShowcase h1 {
-    font-size: clamp(39px, 10vw, 60px);
   }
   .rfShowcase .artControls button {
     min-width: 0 !important;
   }
 }
 
-.rfShowcase .studio {
-  background-color: rgb(18 16 16 / 68%);
-}
-@media (min-width: 801px) {
-  .rfShowcase .artwork #art {
-    width: min(100%, 75svh);
-    margin: auto;
+@media (max-width: 520px) {
+  .rfShowcase .heroActions {
+    gap: 8px;
   }
-  .rfShowcase .studio article {
-    grid-template-columns: 46% 54%;
+  .rfShowcase .heroActions > :is(a, button) {
+    padding-inline: 10px;
+    font-size: 14px;
+    justify-content: center;
+    flex: 1 1 auto;
+  }
+}
+
+/* Keep the paper opaque. Only the curved edges travel with the scroll. */
+.rfShowcase {
+  background: #171211;
+}
+.rfShowcase :is(#tools, #built) {
+  --edge: clamp(68px, 8vw, 124px);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding-block: calc(var(--edge) + 32px);
+}
+.rfShowcase :is(#tools, #built)::before,
+.rfShowcase :is(#tools, #built)::after {
+  content: "";
+  position: absolute;
+  inset-inline: -15%;
+  height: var(--edge);
+  background: url("./paper-edge.svg") center / 100% 100% no-repeat;
+  pointer-events: none;
+  z-index: -1;
+}
+.rfShowcase :is(#tools, #built)::before {
+  top: -1px;
+}
+.rfShowcase :is(#tools, #built)::after {
+  bottom: -1px;
+  rotate: 180deg;
+}
+@keyframes paper-sweep {
+  from { translate: -10% 0; }
+  to { translate: 10% 0; }
+}
+@keyframes showcase-arrive {
+  from {
+    opacity: 0.35;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .rfShowcase :is(#tools, #built) {
+      view-timeline-name: --paper;
+    }
+    .rfShowcase :is(#tools, #built)::before,
+    .rfShowcase :is(#tools, #built)::after {
+      animation: paper-sweep linear both;
+      animation-timeline: --paper;
+      animation-range: entry 0% entry 100%;
+    }
+    .rfShowcase :is(#tools, #built)::after {
+      animation-range: exit 0% exit 100%;
+    }
+    .rfShowcase :is(#tools, #match, #built) > :first-child {
+      animation: showcase-arrive linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 30%;
+    }
   }
 }

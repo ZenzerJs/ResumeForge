@@ -284,6 +284,8 @@
 }
 .actions button {
   min-height: 44px;
+  scroll-margin-top: 84px;
+  scroll-margin-bottom: 84px;
 }
 .note {
   margin-top: 14px;

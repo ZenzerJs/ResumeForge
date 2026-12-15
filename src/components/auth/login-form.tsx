@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, Sparkles, User } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import {
   GitHubIcon,
@@ -351,18 +352,21 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
       noValidate
       className={`w-full max-w-md rounded-[10px] border border-border bg-card p-8 shadow-2xl ${className}`}
     >
-      <div className="mb-6">
-        <div className="mb-2">
-          <BrandMark />
+      <div className="mb-6 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="mb-2">
+            <BrandMark />
+          </div>
+          <h1 className="studio-title text-2xl font-bold text-foreground tracking-tight">
+            {effectiveMode === "signup" ? <>Create your <em>account</em></> : <>Welcome <em>back</em></>}
+          </h1>
+          <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
+            {effectiveMode === "signup"
+              ? "Sign up to store evidence, tailor resumes, and sync job applications."
+              : "Sign in with your email or username to access your workspace."}
+          </p>
         </div>
-        <h1 className="text-2xl font-bold text-foreground tracking-tight">
-          {effectiveMode === "signup" ? "Create your account" : "Welcome back"}
-        </h1>
-        <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
-          {effectiveMode === "signup"
-            ? "Sign up to store evidence, tailor resumes, and sync job applications."
-            : "Sign in with your email or username to access your workspace."}
-        </p>
+        <StudioSpotArt variant="auth-studio" size={76} className="hidden sm:block -mr-1 -mt-1" />
       </div>
 
       {activeSsoProviders.length > 0 && !magicLinkMode ? (

@@ -60,6 +60,31 @@ const topics = [
   ],
 ];
 
+function CopperContours() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="contours"
+      viewBox="0 0 1600 900"
+      preserveAspectRatio="none"
+      fill="none"
+      stroke="currentColor"
+    >
+      {Array.from({ length: 35 }, (_, i) => (
+        <path
+          key={i}
+          strokeWidth={i % 9 === 0 ? 1.3 : 0.7}
+          d={`M-40 ${550 + i * 13}
+              C420 ${1210 - i * 7} 700 ${360 + i * 19} 1020 ${742 - i * 9}
+              S1440 ${65 + i * 12} 1680 ${325 - i * 9}
+              M${730 + i * 19} -30
+              C${1020 + i * 12} ${410 - i * 11} 1320 ${-180 + i * 10} 1660 ${145 + i * 11}`}
+        />
+      ))}
+    </svg>
+  );
+}
+
 const X = [1580, 1633, 1683, 1730, 1780],
   Y = [530, 723, 920, 1115, 1315];
 export function LandingShowcase({
@@ -89,11 +114,9 @@ export function LandingShowcase({
   return (
     <div ref={ref} className="rfShowcase">
       <div className="studio">
+        <CopperContours />
         <article>
-          <div
-            data-testid="landing-hero-copy-glass"
-            className="glass-pane rounded-xl p-4"
-          >
+          <div className="heroCopy">
             {badge}
             <h1>
               Tailor your <br />
