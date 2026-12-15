@@ -70,7 +70,9 @@ describe("local hosting & packaging configuration", () => {
     const workflow = readRepoFile(".github/workflows/docker-publish.yml");
     expect(workflow).toContain("ghcr.io");
     expect(workflow).toContain("packages: write");
-    expect(workflow).toContain("linux/amd64,linux/arm64");
+    expect(workflow).toContain("linux/amd64");
+    expect(workflow).toContain("linux/arm64");
+    expect(workflow).toContain("imagetools create");
   });
 
   it("keeps prisma/seed.ts standalone with deterministic sample IDs and enforces LF for shell scripts", () => {

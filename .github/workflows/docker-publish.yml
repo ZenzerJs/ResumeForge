@@ -154,7 +154,7 @@ jobs:
 
       - name: Inspect published manifest
         env:
-          FIRST_TAG: ${{ steps.meta.outputs.tags }}
+          TAGS_LIST: ${{ steps.meta.outputs.tags }}
         run: |
-          first_tag="$(printf '%s\n' "$FIRST_TAG" | head -n 1)"
+          first_tag="$(printf '%s\n' "$TAGS_LIST" | head -n 1)"
           docker buildx imagetools inspect "$first_tag"
