@@ -32,12 +32,12 @@ export function StudioSpotArt({
       height={size}
       loading="lazy"
       decoding="async"
-      className={cn("pointer-events-none select-none shrink-0 object-contain", className)}
+      className={cn("pointer-events-none select-none shrink-0 object-contain mix-blend-lighten", className)}
       style={{
         width: size,
         height: size,
-        maskImage: "radial-gradient(closest-side, #000 72%, transparent 100%)",
-        WebkitMaskImage: "radial-gradient(closest-side, #000 72%, transparent 100%)",
+        maskImage: "radial-gradient(closest-side, #000 65%, transparent 100%)",
+        WebkitMaskImage: "radial-gradient(closest-side, #000 65%, transparent 100%)",
       }}
     />
   );
