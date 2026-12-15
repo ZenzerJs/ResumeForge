@@ -2538,7 +2538,10 @@ export function TailorWorkspace() {
               <button
                 type="button"
                 data-testid="clear-sample-job-btn"
-                onClick={handleClearSampleJob}
+                onClick={() => {
+                  if (evidenceOpen || finishOpen) selectTab("job-info");
+                  handleClearSampleJob();
+                }}
                 className="min-h-8 inline-flex items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground hover:bg-elevated transition-colors"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />

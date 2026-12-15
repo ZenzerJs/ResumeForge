@@ -20,7 +20,7 @@
 @keyframes slide { from { transform: translateX(-38px); opacity: 0; } }
 @keyframes rise { from { transform: scaleY(0); } }
 @keyframes draw { from { stroke-dashoffset: 1; } }
-@keyframes lift { 45% { transform: translate(30px,-110px); filter: drop-shadow(-50px 100px 42px #28120888); } }
+@keyframes lift { 45% { transform: translate(30px,-110px); } }
 @keyframes write {
   0%, 30% { transform: translate(-220px,-130px); }
   75% { transform: translate(-30px,-168px); }
