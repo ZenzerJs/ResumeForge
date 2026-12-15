@@ -258,6 +258,7 @@ export function AppShell({
               ? "pt-[calc(3rem+env(safe-area-inset-top))]"
               : "pt-[calc(4rem+env(safe-area-inset-top))]"),
           lockViewport ? "overflow-hidden" : "overflow-y-auto",
+          !lockViewport && !hideNav && "pb-32 sm:pb-24",
           className
         )}
       >

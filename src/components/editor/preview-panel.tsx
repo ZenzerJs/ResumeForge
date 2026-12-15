@@ -1279,7 +1279,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         {/* White Paper Sheet Preview Container (1px edge + 1 restrained shadow) */}
         {v2 && measurement ? (
           <div
-            className="relative shrink-0 space-y-5" data-paper="" style={sheetStyle}
+            className="relative shrink-0 flex flex-col gap-5" data-paper="" style={sheetStyle}
             data-testid="layout-page-preview"
           >
             {clip}

@@ -253,14 +253,28 @@ async function assertNoHorizontalOverflow(page: Page, contextLabel: string) {
 async function expectHitTestable(locator: Locator, label: string) {
   await locator.scrollIntoViewIfNeeded();
   await expect(locator, `${label}: visible`).toBeVisible();
-  const hit = await locator.evaluate((el) => {
+  const result = await locator.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const target = document.elementFromPoint(cx, cy);
-    return target !== null && (el === target || el.contains(target));
+    return {
+      hit: target !== null && (el === target || el.contains(target)),
+      rect: {
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      },
+      target: target
+        ? `${target.tagName.toLowerCase()}#${target.id}.${String(target.className).slice(0, 60)}`
+        : null,
+    };
   });
-  expect(hit, `${label}: elementFromPoint hits target`).toBe(true);
+  expect(
+    result.hit,
+    `${label}: elementFromPoint hits target (got ${result.target} at rect ${JSON.stringify(result.rect)})`
+  ).toBe(true);
 }
 
 test.describe("Mobile & Tablet Usability Verification", () => {
@@ -411,7 +425,8 @@ test.describe("Mobile & Tablet Usability Verification", () => {
     await expect(cmContent).toContainText(marker);
 
     await page.setViewportSize({ width: 1024, height: 768 });
-    await expect(page.getByTestId("editor-resizable-panel-group")).toHaveCount(0);
+    await expect(page.getByTestId("editor-resizable-panel-group")).toBeVisible();
+    await expect(page.getByTestId("panel-ai")).toHaveCount(0);
     await expect(cmContent).toContainText(marker);
 
     await page.setViewportSize({ width: 1440, height: 900 });

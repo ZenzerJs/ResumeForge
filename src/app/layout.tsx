@@ -108,7 +108,7 @@ export default async function RootLayout({
           {children}
         </SessionBootstrap>
         <KeyboardShortcutsModal />
-        <Analytics />
+        {process.env.VERCEL === "1" ? <Analytics /> : null}
       </body>
     </html>
   );

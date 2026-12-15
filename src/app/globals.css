@@ -75,6 +75,10 @@
     margin-right: 0 !important;
   }
 
+  html {
+    scroll-padding-top: 5rem;
+  }
+
   body {
     background-color: rgb(var(--surface-canvas));
     @apply text-foreground antialiased;
