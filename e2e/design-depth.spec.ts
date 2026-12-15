@@ -94,7 +94,15 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
     await expect(lowerBlobs.locator("[data-blob-orb]")).toHaveCount(7);
   });
 
-  test("WorkspaceAtmosphere mounts 7 roaming CSS orbs on non-editor routes without continuous rAF loops, and stays absent on /editor", async ({
+  test("Evidence Bank uses a static paper grid without roaming orbs", async ({ page }) => {
+    await page.goto("/library");
+    await expect(page.getByRole("heading", { name: "Evidence Bank", exact: true })).toBeVisible();
+    const background = page.getByTestId("workspace-atmosphere");
+    await expect(background.getByTestId("library-dot-grid")).toBeVisible();
+    await expect(background.locator("[data-blob-orb]")).toHaveCount(0);
+  });
+
+  test("WorkspaceAtmosphere mounts 7 roaming CSS orbs on the other workspaces without continuous rAF loops, and stays absent on /editor", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -109,7 +117,7 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
 
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    for (const route of ["/library", "/tracker", "/tracker/feed", "/tailor", "/practice", "/settings"]) {
+    for (const route of ["/tracker", "/tracker/feed", "/tailor", "/practice", "/settings"]) {
       await page.goto(route);
       await page.waitForLoadState("networkidle");
       const atmosphere = page.getByTestId("workspace-atmosphere");

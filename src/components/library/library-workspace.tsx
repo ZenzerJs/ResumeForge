@@ -15,7 +15,6 @@ import {
   AlertCircle,
   X,
   ChevronDown,
-  ChevronRight,
   FileJson,
   RotateCcw,
   Trash2,
@@ -27,14 +26,14 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AppShell } from "@/components/design-system/app-shell";
-import { PageHeader } from "@/components/design-system/page-header";
+import { EntryButton, EvidencePaper, ImportPanel } from "./evidence-paper";
+import styles from "./library.module.css";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
 import { cachedFetchJson, invalidateEvidenceCache } from "@/lib/client-cache";
 import {
   parseTailorReturnContext,
   type ApplicationAccountScope,
 } from "@/lib/tailor/application-context";
-import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PdfEvidenceSaveItem } from "@/components/evidence/bulk-pdf-dropzone";
@@ -348,19 +347,13 @@ export function LibraryWorkspace() {
   });
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
-  const [statusCounts, setStatusCounts] = useState<{
-    verified: number;
-    draft: number;
-    archived: number;
-    active: number;
-    total: number;
-  } | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("active");
   const [activeTab, setActiveTab] = useState<"library" | "review">("library");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isImporting, setIsImporting] = useState<boolean>(false);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [focusedId, setFocusedId] = useState<string>();
+  const paperRef = useRef<HTMLDivElement>(null);
   const [notification, setNotification] = useState<{
     type: "success" | "error";
     message: string;
@@ -587,19 +580,11 @@ export function LibraryWorkspace() {
       if (controller.signal.aborted) return;
       setItems(annotated);
       if (nextCounts) {
-        setStatusCounts(nextCounts);
         setUnfilteredTotal(nextCounts.total);
       } else if (filterStatus === "all" || filterStatus === "active") {
         setUnfilteredTotal(annotated.length);
       } else if (annotated.length > 0) {
         setUnfilteredTotal((prev) => Math.max(prev ?? 0, annotated.length));
-      }
-      // Expand first item by default while preserving existing expanded items
-      if (annotated.length > 0) {
-        setExpandedIds((prev) => ({
-          ...prev,
-          [annotated[0].id]: true,
-        }));
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
@@ -629,10 +614,6 @@ export function LibraryWorkspace() {
     if (!activeEl) return;
     setTabIndicator({ left: activeEl.offsetLeft, width: activeEl.offsetWidth });
   }, [activeTab, items, tabListRef]);
-
-  const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
 
   const filteredItems = useMemo(() => {
     if (!searchQuery.trim()) return items;
@@ -873,6 +854,7 @@ export function LibraryWorkspace() {
         if (demoConfig.demoMode) {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
+          setFocusedId(guestItem.id);
           setItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
@@ -892,6 +874,7 @@ export function LibraryWorkspace() {
           "Failed to save evidence item."
         );
         if (ok) {
+          setFocusedId(undefined);
           setIsModalOpen(false);
           await fetchItems();
           setNotification({
@@ -901,6 +884,7 @@ export function LibraryWorkspace() {
         } else if (status === 401 || json?.code === "GUEST_READ_ONLY") {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
+          setFocusedId(guestItem.id);
           setItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
@@ -1805,57 +1789,74 @@ export function LibraryWorkspace() {
     }
   };
 
+  const empty =
+    !isLoading &&
+    unfilteredTotal === 0 &&
+    !items.length &&
+    !searchQuery &&
+    filterStatus === "active" &&
+    activeTab === "library";
+  const verifiedCount = filteredItems.filter((item) => item.status === "verified").length;
+  const draftCount = filteredItems.filter((item) => item.status === "draft").length;
+  const focusedItem = filteredItems.find((item) => item.id === focusedId) ?? filteredItems[0];
+
   return (
     <AppShell variant="library">
-      {/* Main Content Area with Header Margin Clearance matching preview (1).webp */}
       <div
-        className={`mx-auto max-w-5xl w-full px-4 sm:px-6 pt-6 sm:pt-8 ${
+        className={`mx-auto max-w-[1188px] w-full px-4 sm:px-6 pt-6 sm:pt-12 ${
           isSelectMode && selectedIds.length > 0 ? "pb-32 sm:pb-24" : "pb-16"
-        } flex-1 flex flex-col gap-6 sm:gap-8`}
+        } flex-1 flex flex-col gap-5`}
       >
         <div className="sr-only" aria-live="polite" data-testid="selection-announcement">
           {selectionAnnouncement}
         </div>
         {/* Page Title Header */}
         <div className="space-y-6">
-          <PageHeader
-            title="Evidence Bank"
-            actions={
-              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                {tailorReturnContext ? (
-                  <Link
-                    href={tailorReturnContext.href}
-                    data-testid="library-back-to-tailor-link"
-                    className="flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-body-dense font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                  >
-                    <ArrowLeft className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-                    <span>{tailorReturnContext.label}</span>
-                  </Link>
-                ) : null}
-                <input
-                  id="library-json-import-input"
-                  name="evidenceJsonFile"
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleFileImport}
-                  accept=".json"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isImporting}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex min-h-11 sm:min-h-9 items-center gap-2 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-xs font-mono text-text-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+          <div className={styles.heading}>
+            <div>
+              <h1>Evidence Bank</h1>
+              <p>
+                {empty
+                  ? "Keep your projects, skills and experience in one place. Verify each detail before using it in a tailored resume."
+                  : "Review what you’ve added and choose which facts to use in tailored resumes."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              {tailorReturnContext ? (
+                <Link
+                  href={tailorReturnContext.href}
+                  data-testid="library-back-to-tailor-link"
+                  className="flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-body-dense font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
-                  {isImporting ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden />
-                  ) : (
-                    <Upload className="h-3.5 w-3.5 text-primary" aria-hidden />
-                  )}
-                  Import JSON
-                </button>
+                  <ArrowLeft className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span>{tailorReturnContext.label}</span>
+                </Link>
+              ) : null}
+              <input
+                id="library-json-import-input"
+                name="evidenceJsonFile"
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileImport}
+                accept=".json"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-11 sm:min-h-9 items-center gap-2 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-xs font-mono text-text-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              >
+                {isImporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 text-primary" aria-hidden />
+                )}
+                Import JSON
+              </button>
+              {!empty && (
                 <button
                   ref={addEvidenceBtnRef}
                   type="button"
@@ -1866,10 +1867,26 @@ export function LibraryWorkspace() {
                   <Plus className="h-3.5 w-3.5" aria-hidden />
                   Add Evidence Item
                 </button>
-              </div>
-            }
-          />
-          <BulkPdfDropzone onComplete={handlePdfIngestComplete} />
+              )}
+            </div>
+          </div>
+          <ImportPanel empty={empty}>
+            <BulkPdfDropzone welcome={empty} onComplete={handlePdfIngestComplete} />
+            {empty && (
+              <>
+                <div className={styles.or}>or</div>
+                <button
+                  type="button"
+                  ref={addEvidenceBtnRef}
+                  data-testid="add-evidence-item-btn"
+                  className={styles.manual}
+                  onClick={(e) => openCreateModal(e.currentTarget)}
+                >
+                  <Plus aria-hidden /> Add evidence manually
+                </button>
+              </>
+            )}
+          </ImportPanel>
         </div>
 
         {/* Toast Notification Banner */}
@@ -1918,710 +1935,591 @@ export function LibraryWorkspace() {
           </div>
         )}
 
-        {/* Tabs */}
-        <div
-          ref={tabListRef}
-          role="tablist"
-          aria-label="Evidence views"
-          className="relative flex border-b border-hairline"
-        >
-          <span
-            aria-hidden="true"
-            data-testid="library-tab-indicator"
-            className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-px origin-left rounded-full ombre-bar transition-transform duration-200 ease-out motion-reduce:transition-none"
-            style={
-              tabIndicator
-                ? { transform: `translateX(${tabIndicator.left}px) scaleX(${tabIndicator.width})`, opacity: 1 }
-                : { opacity: 0 }
-            }
-          />
-          <button
-            type="button"
-            role="tab"
-            {...getLibraryTabProps(0)}
-            aria-selected={activeTab === "library"}
-            onClick={() => handleTabChange("library")}
-            className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "library" ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
-          >
-            Library
-          </button>
-          <button
-            type="button"
-            role="tab"
-            {...getLibraryTabProps(1)}
-            aria-selected={activeTab === "review"}
-            onClick={() => handleTabChange("review")}
-            className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "review" ? "text-primary" : "text-muted-foreground hover:text-foreground"} flex items-center gap-2`}
-          >
-            Review Queue
-            {reviewItems.length > 0 && (
-              <span className="bg-primary text-primary-foreground text-xs font-bold px-1.5 py-0.5 rounded-full tabular-nums">
-                {reviewItems.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {activeTab === "library" ? (
-        <>
-        {/* Search Input Bar + Status Select Dropdown + Select Toggle + Item Count Bar (hidden when unfiltered bank is empty) */}
-        {(isLoading ||
-          (filterStatus === "all" ? items.length : unfilteredTotal ?? items.length) > 0 ||
-          filterStatus !== "all" ||
-          Boolean(searchQuery.trim())) && (
-        <div className="flex flex-col gap-3 rounded-xl border glass-bar px-4 py-3">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
-            {/* Search Input Box */}
-            <div className="relative flex-1 w-full max-w-md">
-              <label htmlFor="evidence-search" className="sr-only">
-                Search evidence by title, org, summary, or tags
-              </label>
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden />
-              <input
-                id="evidence-search"
-                type="search"
-                name="evidence-search"
-                autoComplete="off"
-                value={searchQuery}
-                onChange={(e) => handleSearchQueryChange(e.target.value)}
-                placeholder="Search evidence…"
-                className="w-full h-11 pl-9 pr-4 rounded-[6px] bg-inset border border-hairline text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring text-xs font-mono"
-              />
-            </div>
-
-            {/* Status Dropdown + Select Toggle + Item Counter */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-between sm:justify-end">
-              <div className="flex items-center gap-2 min-w-0 shrink-0">
-                <span className="sr-only sm:not-sr-only shrink-0 text-xs font-mono text-muted-foreground">Status:</span>
-                <select
-                  id="evidence-status-filter"
-                  name="evidenceStatusFilter"
-                  value={filterStatus}
-                  onChange={(e) => handleFilterStatusChange(e.target.value)}
-                  data-testid="evidence-status-filter"
-                  aria-label="Filter evidence by status"
-                  className="h-11 sm:h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap bg-inset border border-hairline text-foreground rounded-[6px] px-2.5 pr-7 py-0 leading-normal text-xs font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="active">Active (Verified &amp; Draft)</option>
-                  <option value="all">All statuses</option>
-                  <option value="verified">Verified Only</option>
-                  <option value="draft">Draft Only</option>
-                  <option value="archived">Archived Only</option>
-                </select>
-              </div>
-
-              <Button
-                type="button"
-                variant={isSelectMode ? "default" : "outline"}
-                size="sm"
-                data-testid="toggle-select-mode-btn"
-                aria-pressed={isSelectMode}
-                onClick={() => {
-                  if (isSelectMode) {
-                    setIsSelectMode(false);
-                    clearSelection();
-                  } else {
-                    setIsSelectMode(true);
-                  }
-                }}
-                className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 text-xs font-mono"
-              >
-                <CheckSquare className="h-3.5 w-3.5" />
-                {isSelectMode ? "Done" : "Select"}
-              </Button>
-
-              <span
-                data-testid="evidence-count-summary"
-                className="shrink-0 text-xs font-mono tabular-nums text-muted-foreground"
-              >
-                {filteredItems.length} {filteredItems.length === 1 ? "item" : "items"}
-                {statusCounts && (statusCounts.verified > 0 || statusCounts.draft > 0)
-                  ? ` (${statusCounts.verified} verified${statusCounts.draft > 0 ? ` · ${statusCounts.draft} draft` : ""})`
-                  : ""}
-              </span>
-            </div>
-          </div>
-
-          {isSelectMode && filteredItems.length > 0 && (
+        {!empty && (
+          <>
+            {/* Tabs */}
             <div
-              data-testid="select-all-bar"
-              className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2.5 text-xs font-mono transition-opacity duration-150 ease-out motion-reduce:transition-none"
+              ref={tabListRef}
+              role="tablist"
+              aria-label="Evidence views"
+              className="relative flex border-b border-hairline"
             >
-              <div className="flex items-center gap-2.5">
-                <div className="relative inline-flex items-center">
-                  <Checkbox
-                    id="select-all-filtered"
-                    data-testid="select-all-filtered-checkbox"
-                    checked={
-                      allFilteredSelected
-                        ? true
-                        : someFilteredSelected
-                          ? "indeterminate"
-                          : false
-                    }
-                    onCheckedChange={(checked) =>
-                      toggleSelectAllFiltered(checked === true)
-                    }
-                    className={`transition-colors duration-100 ease-out motion-reduce:transition-none ${
-                      someFilteredSelected && !allFilteredSelected
-                        ? "[&>span]:opacity-0"
-                        : ""
-                    }`}
-                  />
-                  {someFilteredSelected && !allFilteredSelected && (
-                    <Minus
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-0.5 top-0.5 h-3 w-3 text-primary-foreground"
-                    />
-                  )}
-                </div>
-                <label
-                  htmlFor="select-all-filtered"
-                  className="cursor-pointer select-none text-text-secondary hover:text-foreground"
-                >
-                  Select all {filteredItems.length} filtered {filteredItems.length === 1 ? "item" : "items"}
-                </label>
-              </div>
-              {selectedIds.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="select-all-clear-btn"
-                  onClick={() => clearSelection("Selection cleared.")}
-                  className="text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  Clear ({selectedIds.length})
-                </button>
-              )}
+              <span
+                aria-hidden="true"
+                data-testid="library-tab-indicator"
+                className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-px origin-left rounded-full ombre-bar transition-transform duration-200 ease-out motion-reduce:transition-none"
+                style={
+                  tabIndicator
+                    ? { transform: `translateX(${tabIndicator.left}px) scaleX(${tabIndicator.width})`, opacity: 1 }
+                    : { opacity: 0 }
+                }
+              />
+              <button
+                type="button"
+                role="tab"
+                {...getLibraryTabProps(0)}
+                aria-selected={activeTab === "library"}
+                onClick={() => handleTabChange("library")}
+                className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "library" ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                Library
+              </button>
+              <button
+                type="button"
+                role="tab"
+                {...getLibraryTabProps(1)}
+                aria-selected={activeTab === "review"}
+                onClick={() => handleTabChange("review")}
+                className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "review" ? "text-primary" : "text-muted-foreground hover:text-foreground"} flex items-center gap-2`}
+              >
+                Review Queue
+                {reviewItems.length > 0 && (
+                  <span className="bg-primary text-primary-foreground text-xs font-bold px-1.5 py-0.5 rounded-full tabular-nums">
+                    {reviewItems.length}
+                  </span>
+                )}
+              </button>
             </div>
-          )}
-        </div>
-        )}
+            {activeTab === "library" ? (
+              <>
+                <div className={styles.board}>
+                  <div className={styles.catalog}>
+                    <div className="space-y-3">
+                      {/* Search Input Box */}
+                      <div className="relative w-full">
+                        <label htmlFor="evidence-search" className="sr-only">
+                          Search evidence by title, org, summary, or tags
+                        </label>
+                        <Search
+                          className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <input
+                          id="evidence-search"
+                          type="search"
+                          name="evidence-search"
+                          autoComplete="off"
+                          value={searchQuery}
+                          onChange={(e) => handleSearchQueryChange(e.target.value)}
+                          placeholder="Search evidence…"
+                          className="w-full h-11 pl-9 pr-4 rounded-[6px] bg-inset border border-hairline text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring text-xs font-mono"
+                        />
+                      </div>
 
-        {/* Evidence Items List matching preview (1).webp */}
-        {isLoading ? (
-          <div className="grid gap-4">
-            {[...Array(4)].map((_, i) => (
-              <div key={i} className="rounded-xl surface-raised edge-glow p-5 space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Skeleton className="h-9 w-9 rounded-lg shrink-0" />
-                    <div className="space-y-2 flex-1 min-w-0">
-                      <Skeleton className="h-4 w-52 max-w-full" />
-                      <Skeleton className="h-3 w-32" />
-                    </div>
-                  </div>
-                  <Skeleton className="h-5 w-20 rounded-md shrink-0" />
-                </div>
-                <div className="space-y-2 pl-12">
-                  <Skeleton className="h-3 w-full" />
-                  <Skeleton className="h-3 w-11/12" />
-                  <Skeleton className="h-3 w-3/4" />
-                </div>
-                <div className="flex flex-wrap gap-2 pl-12">
-                  <Skeleton className="h-5 w-16 rounded-[6px]" />
-                  <Skeleton className="h-5 w-20 rounded-[6px]" />
-                  <Skeleton className="h-5 w-14 rounded-[6px]" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="rounded-xl border-dashed surface-raised p-12 text-center">
-            <FileJson className="mx-auto h-8 w-8 text-muted-foreground mb-2" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-foreground">No evidence items found</h2>
-            <p className="mt-1 text-sm text-muted-foreground max-w-sm mx-auto">
-              {searchQuery
-                ? `No evidence items matching search "${searchQuery}".`
-                : filterStatus === "all"
-                  ? "Add your first evidence item or drop a PDF resume above to get started."
-                  : `No evidence items matching status filter "${filterStatus}".`}
-            </p>
-          </div>
-        ) : (
-          <div className="grid gap-4">
-            {filteredItems.map((item) => {
-              const isExpanded = expandedIds[item.id] ?? false;
-              const isSelected = selectedIdSet.has(item.id);
-              const isArchived = item.status === "archived";
-              const isItemMenuOpen = openItemMenuId === item.id;
-              const typeLower = (item.type || "").toLowerCase();
-              const isEducation = typeLower === "education" || typeLower === "award";
-              const isSkill = typeLower === "skill" || typeLower === "metric";
-              const typeBadgeClass = isEducation
-                ? "bg-signal/10 border-signal/35 text-status-success-soft"
-                : isSkill
-                  ? "bg-ember/10 border-ember/35 text-ember"
-                  : "bg-primary/10 border-primary/35 text-primary";
-              const typeEdgeClass = isEducation
-                ? "border-l-[3px] border-l-signal hover:border-l-signal"
-                : isSkill
-                  ? "border-l-[3px] border-l-ember hover:border-l-ember"
-                  : "border-l-[3px] border-l-primary hover:border-l-primary";
-              return (
-                <div
-                  key={item.id}
-                  data-testid="evidence-item-card"
-                  className={`rounded-xl surface-raised card-lift ${typeEdgeClass} ${
-                    isSelected ? "ring-1 ring-primary/60" : ""
-                  } ${isArchived ? "opacity-85" : ""} p-5 overflow-visible transition-colors duration-150 ease-out motion-reduce:transition-none [content-visibility:auto] [contain-intrinsic-size:auto_180px]`}
-                >
-                  {/* Card Header Row */}
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                    <div className="flex items-start gap-2 sm:gap-3 min-w-0 flex-1">
-                      {isSelectMode && (
-                        <div className="flex items-center pt-0.5 shrink-0">
-                          <label
-                            htmlFor={`select-evidence-${item.id}`}
-                            className="sr-only"
+                      {/* Status Dropdown + Select Toggle + Item Counter */}
+                      <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full justify-between">
+                        <div className="flex items-center gap-2 min-w-0 shrink-0">
+                          <span className="sr-only">Status:</span>
+                          <select
+                            id="evidence-status-filter"
+                            name="evidenceStatusFilter"
+                            value={filterStatus}
+                            onChange={(e) => handleFilterStatusChange(e.target.value)}
+                            data-testid="evidence-status-filter"
+                            aria-label="Filter evidence by status"
+                            className="h-11 sm:h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap bg-inset border border-hairline text-foreground rounded-[6px] px-2.5 pr-7 py-0 leading-normal text-xs font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            Select {item.title}
-                          </label>
-                          <Checkbox
-                            id={`select-evidence-${item.id}`}
-                            data-testid={`select-evidence-${item.id}`}
-                            checked={isSelected}
-                            onCheckedChange={(checked) =>
-                              toggleItemSelected(item.id, checked === true)
-                            }
-                            className="transition-colors duration-100 ease-out motion-reduce:transition-none"
-                          />
+                            <option value="active">Active</option>
+                            <option value="all">All statuses</option>
+                            <option value="verified">Verified Only</option>
+                            <option value="draft">Draft Only</option>
+                            <option value="archived">Archived Only</option>
+                          </select>
                         </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => toggleExpand(item.id)}
-                        aria-expanded={isExpanded}
-                        aria-label={isExpanded ? `Collapse ${item.title}` : `Expand ${item.title}`}
-                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center -ml-2 -mt-2 text-muted-foreground hover:text-foreground transition-colors"
-                      >
-                        {isExpanded ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4" />
-                        )}
-                      </button>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                          <span className={`rounded-[5px] border px-2 py-0.5 text-xs font-mono font-bold uppercase tracking-wider ${typeBadgeClass}`}>
-                            {item.type}
-                          </span>
-                          <h2 className="text-base font-bold text-foreground tracking-tight break-words">
-                            {item.title}
-                            {item.organization &&
-                            item.type !== "skill" &&
-                            !item.title.trim().toLowerCase().endsWith(item.organization.trim().toLowerCase())
-                              ? ` @ ${item.organization}`
-                              : ""}
-                          </h2>
-                        </div>
-                        <p className="mt-2 text-sm text-text-secondary leading-relaxed max-w-3xl break-words">
-                          {item.verifiedSummary}
-                        </p>
+                        <Button
+                          type="button"
+                          variant={isSelectMode ? "default" : "outline"}
+                          size="sm"
+                          data-testid="toggle-select-mode-btn"
+                          aria-pressed={isSelectMode}
+                          onClick={() => {
+                            if (isSelectMode) {
+                              setIsSelectMode(false);
+                              clearSelection();
+                            } else {
+                              setIsSelectMode(true);
+                            }
+                          }}
+                          className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 text-xs font-mono"
+                        >
+                          <CheckSquare className="h-3.5 w-3.5" />
+                          {isSelectMode ? "Done" : "Select"}
+                        </Button>
+
+                        <span
+                          data-testid="evidence-count-summary"
+                          className="w-full text-xs tabular-nums text-muted-foreground"
+                        >
+                          {isLoading ? (
+                            "Loading evidence…"
+                          ) : (
+                            <>
+                              {filteredItems.length} {filteredItems.length === 1 ? "item" : "items"}
+                              {verifiedCount + draftCount > 0 && (filterStatus === "active" || filterStatus === "all")
+                                ? ` (${verifiedCount} verified${draftCount > 0 ? ` · ${draftCount} draft` : ""})`
+                                : ""}
+                            </>
+                          )}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 sm:shrink-0">
-                      <span
-                        className={`rounded-[5px] px-2.5 py-0.5 text-xs font-mono font-bold uppercase tracking-wider ${
-                          item.status === "verified"
-                            ? "bg-status-success/10 border border-status-success/35 text-status-success-soft"
-                            : "bg-inset border border-hairline text-muted-foreground"
-                        }`}
+                    {isSelectMode && filteredItems.length > 0 && (
+                      <div
+                        data-testid="select-all-bar"
+                        className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2.5 text-xs font-mono transition-opacity duration-150 ease-out motion-reduce:transition-none"
                       >
-                        {item.status === "verified"
-                          ? "✓ VERIFIED"
-                          : isArchived
-                            ? "ARCHIVED"
-                            : item.status}
-                      </span>
-                      {item.status !== "verified" && !isArchived && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          data-testid="verify-evidence-btn"
-                          onClick={() => void handleVerifyItem(item)}
-                          className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-status-success/35 bg-status-success/10 px-2.5 text-xs font-mono font-semibold text-status-success-soft hover:bg-status-success/20 hover:text-status-success-soft"
-                          aria-label={`Verify ${item.title}`}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Verify
-                        </Button>
-                      )}
-                      {isArchived && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={isBulkSubmitting}
-                          data-testid={`restore-evidence-btn-${item.id}`}
-                          onClick={() => void handleRestoreItem(item, "draft")}
-                          className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-hairline bg-inset px-2.5 text-xs font-mono font-semibold text-foreground hover:bg-elevated"
-                          aria-label={`Restore ${item.title}`}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Restore
-                        </Button>
-                      )}
-                      {item.dates && (
-                        <span className="text-xs font-mono text-muted-foreground">
-                          {item.dates}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => openEditModal(item, e.currentTarget)}
-                        className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded-[6px] p-2 text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                        title="Edit Item"
-                        aria-label="Edit Item"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      {!isArchived && (
-                        <button
-                          type="button"
-                          onClick={() => void handleArchiveItem(item.id)}
-                          className="text-muted-foreground hover:text-status-danger p-2 rounded-[6px] hover:bg-elevated transition-colors min-h-11 min-w-11 inline-flex items-center justify-center"
-                          title="Archive Item"
-                          aria-label="Archive Item"
-                        >
-                          <Archive className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                      <DropdownMenu
-                        open={isItemMenuOpen}
-                        onOpenChange={(nextOpen) =>
-                          setOpenItemMenuId(nextOpen ? item.id : null)
-                        }
-                      >
-                        <DropdownMenuTrigger asChild>
+                        <div className="flex items-center gap-2.5">
+                          <div className="relative inline-flex items-center">
+                            <Checkbox
+                              id="select-all-filtered"
+                              data-testid="select-all-filtered-checkbox"
+                              checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+                              onCheckedChange={(checked) => toggleSelectAllFiltered(checked === true)}
+                              className={`transition-colors duration-100 ease-out motion-reduce:transition-none ${
+                                someFilteredSelected && !allFilteredSelected ? "[&>span]:opacity-0" : ""
+                              }`}
+                            />
+                            {someFilteredSelected && !allFilteredSelected && (
+                              <Minus
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-0.5 top-0.5 h-3 w-3 text-primary-foreground"
+                              />
+                            )}
+                          </div>
+                          <label
+                            htmlFor="select-all-filtered"
+                            className="cursor-pointer select-none text-text-secondary hover:text-foreground"
+                          >
+                            Select all {filteredItems.length} filtered {filteredItems.length === 1 ? "item" : "items"}
+                          </label>
+                        </div>
+                        {selectedIds.length > 0 && (
                           <button
                             type="button"
-                            aria-label={`More actions for ${item.title}`}
-                            data-testid={`item-more-btn-${item.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-muted-foreground hover:text-foreground p-2 rounded-[6px] hover:bg-elevated transition-colors min-h-11 min-w-11 inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                            data-testid="select-all-clear-btn"
+                            onClick={() => clearSelection("Selection cleared.")}
+                            className="text-xs font-mono text-muted-foreground hover:text-foreground transition-colors"
                           >
-                            <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                            Clear ({selectedIds.length})
                           </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          aria-label={`Actions for ${item.title}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="min-w-48 rounded-lg border-hairline bg-panel p-1 text-foreground shadow-xl"
+                        )}
+                      </div>
+                    )}
+                    {isLoading ? (
+                      <Skeleton className="mt-4 h-32 w-full" />
+                    ) : filteredItems.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <FileJson className="mx-auto mb-2 size-6 text-muted-foreground" aria-hidden />
+                        <h2>No evidence items found</h2>
+                        <button
+                          type="button"
+                          className="min-h-11 text-primary"
+                          onClick={() => {
+                            handleSearchQueryChange("");
+                            handleFilterStatusChange("all");
+                          }}
                         >
-                          {isArchived ? (
-                            <DropdownMenuItem
-                              onSelect={() => void handleRestoreItem(item, "draft")}
-                              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-xs text-foreground focus:bg-elevated focus:text-foreground"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                              Restore to Draft
-                            </DropdownMenuItem>
-                          ) : null}
-                          <DropdownMenuItem
-                            data-testid={`item-delete-permanently-${item.id}`}
-                            onSelect={() => void handleRequestPermanentDelete([item])}
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-xs text-status-danger focus:bg-status-danger/10 focus:text-status-danger"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Delete permanently…
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
-
-                  {/* Tag Pills Row */}
-                  {item.tags && item.tags.length > 0 && (
-                    <div className="mt-4 flex flex-wrap items-center gap-2 pl-0 sm:pl-7">
-                      {item.tags.map((t, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1.5 rounded-[6px] bg-inset border border-hairline px-2.5 py-1 text-xs font-mono text-text-secondary"
-                        >
-                          {hasBrandIcon(t) && <BrandIcon name={t} className="h-3 w-3 shrink-0" />}
-                          <span>{t}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Expanded Bullets List */}
-                  {isExpanded && item.bullets && item.bullets.length > 0 && (
-                    <div className="mt-4 pt-4 border-t border-hairline pl-7">
-                      <ul className="space-y-2 text-xs text-text-secondary list-disc pl-4 font-sans">
-                        {item.bullets.map((b, idx) => (
-                          <li key={b.id || idx} className="leading-relaxed">
-                            {b.text}
-                          </li>
+                          Show all evidence
+                        </button>
+                      </div>
+                    ) : (
+                      <div className={styles.rows}>
+                        {filteredItems.map((item) => (
+                          <div key={item.id} className={styles.row} data-testid="evidence-row">
+                            {isSelectMode && (
+                              <div className="flex items-center pt-0.5 shrink-0">
+                                <label htmlFor={`select-evidence-${item.id}`} className="sr-only">
+                                  Select {item.title}
+                                </label>
+                                <Checkbox
+                                  id={`select-evidence-${item.id}`}
+                                  data-testid={`select-evidence-${item.id}`}
+                                  checked={selectedIdSet.has(item.id)}
+                                  onCheckedChange={(checked) => toggleItemSelected(item.id, checked === true)}
+                                  className="transition-colors duration-100 ease-out motion-reduce:transition-none"
+                                />
+                              </div>
+                            )}
+                            <EntryButton
+                              item={item}
+                              active={focusedItem === item}
+                              onClick={() => {
+                                setFocusedId(item.id);
+                                if (window.matchMedia("(max-width: 940px)").matches)
+                                  paperRef.current?.scrollIntoView({ block: "start" });
+                              }}
+                            />
+                          </div>
                         ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-        </>
-        ) : (
-          <div className="grid gap-4" data-testid="duplicate-review-queue">
-            {reviewItems.length === 0 ? (
-              <div className="rounded-xl border-dashed surface-raised text-center p-10 text-muted-foreground text-xs font-mono">
-                No duplicate or overlapping evidence items need review.
-              </div>
-            ) : (
-              reviewItems.map((item) => {
-                const similarityScore = item.similarityScore;
-                const hasNumericScore =
-                  typeof similarityScore === "number" && Number.isFinite(similarityScore);
-                const matchedTarget = item.duplicateTargetId
-                  ? items.find((i) => i.id === item.duplicateTargetId)
-                  : undefined;
-                const isExactTitleOrgMatch =
-                  Boolean(item.exactTitleOrgMatch) ||
-                  Boolean(
-                    matchedTarget &&
-                      matchedTarget.title.trim().toLowerCase() === item.title.trim().toLowerCase() &&
-                      (matchedTarget.organization || "").trim().toLowerCase() ===
-                        (item.organization || "").trim().toLowerCase()
-                  );
-
-                return (
+                      </div>
+                    )}
+                  </div>
                   <div
-                    key={item.id}
-                    data-testid={`duplicate-review-card-${item.id}`}
-                    className="rounded-xl surface-raised card-lift p-5"
+                    ref={paperRef}
+                    className={styles.preview}
+                    data-testid={focusedItem ? "evidence-item-card" : undefined}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                      <h3 className="text-base font-bold text-foreground break-words">
-                        Review Potential Duplicate · {item.title}
-                      </h3>
-                      <span className="text-xs font-mono text-muted-foreground">
-                        {item.organization || "Personal"}
-                      </span>
-                    </div>
-                    <div className="flex flex-col md:flex-row gap-4 mb-4">
-                      <div className="flex-1 p-4 rounded-lg bg-inset border border-hairline">
-                        <div className="text-xs text-primary mb-1 font-mono uppercase">
-                          Candidate Bullet
-                        </div>
-                        <p className="text-sm text-text-secondary leading-relaxed">
-                          {item.candidateBullet || item.verifiedSummary || "N/A"}
-                        </p>
-                      </div>
-                      <div className="flex items-center justify-center px-2">
-                        <div className="text-center">
-                          {hasNumericScore ? (
-                            <>
-                              <div className="text-ember font-bold text-lg font-mono tabular-nums">
-                                {Math.round(similarityScore * 100)}%
-                              </div>
-                              <div className="text-xs text-muted-foreground uppercase font-mono">
-                                Similarity
-                              </div>
-                            </>
-                          ) : (
-                            <div className="text-xs text-muted-foreground font-mono max-w-44">
-                              {isExactTitleOrgMatch
-                                ? "Exact match: same title and organization"
-                                : "Potential duplicate"}
-                            </div>
+                    {isLoading ? (
+                      <Skeleton className="h-full min-h-64 w-full" />
+                    ) : focusedItem ? (
+                      <EvidencePaper item={focusedItem}>
+                        <div className={styles.actions}>
+                          {focusedItem.status !== "verified" && focusedItem.status !== "archived" && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid="verify-evidence-btn"
+                              onClick={() => void handleVerifyItem(focusedItem)}
+                              className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-status-success/35 bg-status-success/10 px-2.5 text-xs font-mono font-semibold text-status-success-soft hover:bg-status-success/20 hover:text-status-success-soft"
+                              aria-label={`Verify ${focusedItem.title}`}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Verify
+                            </Button>
                           )}
+                          {focusedItem.status === "archived" && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isBulkSubmitting}
+                              data-testid={`restore-evidence-btn-${focusedItem.id}`}
+                              onClick={() => void handleRestoreItem(focusedItem, "draft")}
+                              className="min-h-11 sm:min-h-8 h-auto sm:h-8 gap-1.5 border-hairline bg-inset px-2.5 text-xs font-mono font-semibold text-foreground hover:bg-elevated"
+                              aria-label={`Restore ${focusedItem.title}`}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Restore
+                            </Button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => openEditModal(focusedItem, e.currentTarget)}
+                            className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded-[6px] p-2 text-muted-foreground transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                            title="Edit Item"
+                            aria-label="Edit Item"
+                          >
+                            <Edit2 className="mr-2 size-4" />
+                            Edit
+                          </button>
+                          {focusedItem.status !== "archived" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleArchiveItem(focusedItem.id)}
+                              className="text-muted-foreground hover:text-status-danger p-2 rounded-[6px] hover:bg-elevated transition-colors min-h-11 min-w-11 inline-flex items-center justify-center"
+                              title="Archive Item"
+                              aria-label="Archive Item"
+                            >
+                              <Archive className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <DropdownMenu
+                            open={openItemMenuId === focusedItem.id}
+                            onOpenChange={(nextOpen) => setOpenItemMenuId(nextOpen ? focusedItem.id : null)}
+                          >
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`More actions for ${focusedItem.title}`}
+                                data-testid={`item-more-btn-${focusedItem.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-muted-foreground hover:text-foreground p-2 rounded-[6px] hover:bg-elevated transition-colors min-h-11 min-w-11 inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                              >
+                                <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              aria-label={`Actions for ${focusedItem.title}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="min-w-48 rounded-lg border-hairline bg-panel p-1 text-foreground shadow-xl"
+                            >
+                              {focusedItem.status === "archived" ? (
+                                <DropdownMenuItem
+                                  onSelect={() => void handleRestoreItem(focusedItem, "draft")}
+                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-xs text-foreground focus:bg-elevated focus:text-foreground"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Restore to Draft
+                                </DropdownMenuItem>
+                              ) : null}
+                              <DropdownMenuItem
+                                data-testid={`item-delete-permanently-${focusedItem.id}`}
+                                onSelect={() => void handleRequestPermanentDelete([focusedItem])}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-xs text-status-danger focus:bg-status-danger/10 focus:text-status-danger"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                Delete permanently…
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
-                      </div>
-                      <div className="flex-1 p-4 rounded-lg bg-inset border border-hairline">
-                        <div className="text-xs text-status-success-soft mb-1 font-mono uppercase">
-                          Existing Bullet
+                      </EvidencePaper>
+                    ) : null}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="grid gap-4" data-testid="duplicate-review-queue">
+                {reviewItems.length === 0 ? (
+                  <div className="rounded-xl border-dashed surface-raised text-center p-10 text-muted-foreground text-xs font-mono">
+                    No duplicate or overlapping evidence items need review.
+                  </div>
+                ) : (
+                  reviewItems.map((item) => {
+                    const similarityScore = item.similarityScore;
+                    const hasNumericScore =
+                      typeof similarityScore === "number" && Number.isFinite(similarityScore);
+                    const matchedTarget = item.duplicateTargetId
+                      ? items.find((i) => i.id === item.duplicateTargetId)
+                      : undefined;
+                    const isExactTitleOrgMatch =
+                      Boolean(item.exactTitleOrgMatch) ||
+                      Boolean(
+                        matchedTarget &&
+                          matchedTarget.title.trim().toLowerCase() === item.title.trim().toLowerCase() &&
+                          (matchedTarget.organization || "").trim().toLowerCase() ===
+                            (item.organization || "").trim().toLowerCase()
+                      );
+
+                    return (
+                      <div
+                        key={item.id}
+                        data-testid={`duplicate-review-card-${item.id}`}
+                        className="rounded-xl surface-raised card-lift p-5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                          <h3 className="text-base font-bold text-foreground break-words">
+                            Review Potential Duplicate · {item.title}
+                          </h3>
+                          <span className="text-xs font-mono text-muted-foreground">
+                            {item.organization || "Personal"}
+                          </span>
                         </div>
-                        <p className="text-sm text-text-secondary leading-relaxed">
-                          {item.existingBullet || "N/A"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2 justify-end">
-                      <Button
-                        type="button"
-                        data-testid={`keep-both-btn-${item.id}`}
-                        onClick={async () => {
-                          try {
-                            const raw = localStorage.getItem("rf_reviewed_duplicates");
-                            const list: string[] = raw ? JSON.parse(raw) : [];
-                            localStorage.setItem(
-                              "rf_reviewed_duplicates",
-                              JSON.stringify(Array.from(new Set([...list, item.id])))
-                            );
-                          } catch {}
-                          const demoConfig = await fetchDemoConfig();
-                          const isLocalItem = demoConfig.demoMode || isLocalEvidenceId(item.id);
-                          if (!isLocalItem) {
-                            if (item.status !== "verified") {
+                        <div className="flex flex-col md:flex-row gap-4 mb-4">
+                          <div className="flex-1 p-4 rounded-lg bg-inset border border-hairline">
+                            <div className="text-xs text-primary mb-1 font-mono uppercase">
+                              Candidate Bullet
+                            </div>
+                            <p className="text-sm text-text-secondary leading-relaxed">
+                              {item.candidateBullet || item.verifiedSummary || "N/A"}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-center px-2">
+                            <div className="text-center">
+                              {hasNumericScore ? (
+                                <>
+                                  <div className="text-ember font-bold text-lg font-mono tabular-nums">
+                                    {Math.round(similarityScore * 100)}%
+                                  </div>
+                                  <div className="text-xs text-muted-foreground uppercase font-mono">
+                                    Similarity
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-xs text-muted-foreground font-mono max-w-44">
+                                  {isExactTitleOrgMatch
+                                    ? "Exact match: same title and organization"
+                                    : "Potential duplicate"}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex-1 p-4 rounded-lg bg-inset border border-hairline">
+                            <div className="text-xs text-status-success-soft mb-1 font-mono uppercase">
+                              Existing Bullet
+                            </div>
+                            <p className="text-sm text-text-secondary leading-relaxed">
+                              {item.existingBullet || "N/A"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2 justify-end">
+                          <Button
+                            type="button"
+                            data-testid={`keep-both-btn-${item.id}`}
+                            onClick={async () => {
                               try {
-                                const res = await fetch(`/api/evidence/${item.id}`, {
-                                  method: "PUT",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ status: "verified" }),
-                                });
-                                if (!res.ok) {
-                                  const errMsg = await parseApiError(
-                                    res,
-                                    `Failed to verify "${item.title}".`
-                                  );
-                                  setNotification({ type: "error", message: errMsg });
-                                  return;
+                                const raw = localStorage.getItem("rf_reviewed_duplicates");
+                                const list: string[] = raw ? JSON.parse(raw) : [];
+                                localStorage.setItem(
+                                  "rf_reviewed_duplicates",
+                                  JSON.stringify(Array.from(new Set([...list, item.id])))
+                                );
+                              } catch {}
+                              const demoConfig = await fetchDemoConfig();
+                              const isLocalItem = demoConfig.demoMode || isLocalEvidenceId(item.id);
+                              if (!isLocalItem) {
+                                if (item.status !== "verified") {
+                                  try {
+                                    const res = await fetch(`/api/evidence/${item.id}`, {
+                                      method: "PUT",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ status: "verified" }),
+                                    });
+                                    if (!res.ok) {
+                                      const errMsg = await parseApiError(
+                                        res,
+                                        `Failed to verify "${item.title}".`
+                                      );
+                                      setNotification({ type: "error", message: errMsg });
+                                      return;
+                                    }
+                                  } catch {
+                                    setNotification({
+                                      type: "error",
+                                      message: `Network error verifying "${item.title}".`,
+                                    });
+                                    return;
+                                  }
                                 }
-                              } catch {
+                              } else {
+                                const list = readGuestEvidenceFromStorage();
+                                writeGuestEvidenceToStorage(
+                                  list.map((g) =>
+                                    g.id === item.id ? { ...g, status: "verified", needsReview: false } : g
+                                  )
+                                );
+                              }
+                              setItems((prev) =>
+                                prev.map((i) =>
+                                  i.id === item.id ? { ...i, needsReview: false, status: "verified" } : i
+                                )
+                              );
+                              setNotification({
+                                type: "success",
+                                message: `Kept both "${item.title}" entries as distinct verified items.`,
+                              });
+                            }}
+                            variant="outline"
+                            className="border-hairline bg-inset text-text-secondary hover:text-foreground text-xs"
+                          >
+                            Keep Both
+                          </Button>
+                          <Button
+                            type="button"
+                            data-testid={`merge-duplicate-btn-${item.id}`}
+                            onClick={async () => {
+                              const target = items.find((i) => i.id === item.duplicateTargetId);
+                              if (!target) {
                                 setNotification({
                                   type: "error",
-                                  message: `Network error verifying "${item.title}".`,
+                                  message: "Could not locate primary target item for merge.",
                                 });
                                 return;
                               }
-                            }
-                          } else {
-                            const list = readGuestEvidenceFromStorage();
-                            writeGuestEvidenceToStorage(
-                              list.map((g) =>
-                                g.id === item.id ? { ...g, status: "verified", needsReview: false } : g
-                              )
-                            );
-                          }
-                          setItems((prev) =>
-                            prev.map((i) =>
-                              i.id === item.id ? { ...i, needsReview: false, status: "verified" } : i
-                            )
-                          );
-                          setNotification({
-                            type: "success",
-                            message: `Kept both "${item.title}" entries as distinct verified items.`,
-                          });
-                        }}
-                        variant="outline"
-                        className="border-hairline bg-inset text-text-secondary hover:text-foreground text-xs"
-                      >
-                        Keep Both
-                      </Button>
-                      <Button
-                        type="button"
-                        data-testid={`merge-duplicate-btn-${item.id}`}
-                        onClick={async () => {
-                          const target = items.find((i) => i.id === item.duplicateTargetId);
-                          if (!target) {
-                            setNotification({
-                              type: "error",
-                              message: "Could not locate primary target item for merge.",
-                            });
-                            return;
-                          }
-                          const mergedTags = Array.from(
-                            new Set([...(target.tags || []), ...(item.tags || [])])
-                          );
-                          const existingTexts = new Set(
-                            (target.bullets || []).map((b) => b.text.trim().toLowerCase())
-                          );
-                          const mergedBullets = [
-                            ...(target.bullets || []).map((b) => ({
-                              text: b.text,
-                              verified: true,
-                            })),
-                            ...(item.bullets || [])
-                              .filter((b) => !existingTexts.has(b.text.trim().toLowerCase()))
-                              .map((b) => ({ text: b.text, verified: true })),
-                          ];
+                              const mergedTags = Array.from(
+                                new Set([...(target.tags || []), ...(item.tags || [])])
+                              );
+                              const existingTexts = new Set(
+                                (target.bullets || []).map((b) => b.text.trim().toLowerCase())
+                              );
+                              const mergedBullets = [
+                                ...(target.bullets || []).map((b) => ({
+                                  text: b.text,
+                                  verified: true,
+                                })),
+                                ...(item.bullets || [])
+                                  .filter((b) => !existingTexts.has(b.text.trim().toLowerCase()))
+                                  .map((b) => ({ text: b.text, verified: true })),
+                              ];
 
-                          const demoConfig = await fetchDemoConfig();
-                          const isTargetLocal = demoConfig.demoMode || isLocalEvidenceId(target.id);
-                          const isItemLocal = demoConfig.demoMode || isLocalEvidenceId(item.id);
+                              const demoConfig = await fetchDemoConfig();
+                              const isTargetLocal = demoConfig.demoMode || isLocalEvidenceId(target.id);
+                              const isItemLocal = demoConfig.demoMode || isLocalEvidenceId(item.id);
 
-                          if (!isTargetLocal) {
-                            const updateRes = await fetch(`/api/evidence/${target.id}`, {
-                              method: "PUT",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                tags: mergedTags,
-                                bullets: mergedBullets,
-                                status: "verified",
-                              }),
-                            }).catch(() => null);
-                            if (!updateRes || !updateRes.ok) {
-                              const errMsg = updateRes
-                                ? await parseApiError(
-                                    updateRes,
-                                    `Failed to merge into "${target.title}". Duplicate was preserved.`
-                                  )
-                                : `Failed to merge into "${target.title}". Duplicate was preserved.`;
-                              setNotification({
-                                type: "error",
-                                message: errMsg,
-                              });
-                              return;
-                            }
-                          } else {
-                            const list = readGuestEvidenceFromStorage();
-                            const updatedGuestList = list.map((g) =>
-                              g.id === target.id
-                                ? {
-                                    ...g,
+                              if (!isTargetLocal) {
+                                const updateRes = await fetch(`/api/evidence/${target.id}`, {
+                                  method: "PUT",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
                                     tags: mergedTags,
-                                    status: "verified" as const,
-                                    bullets: mergedBullets.map((b, idx) => ({
-                                      id: `b-${idx}-${Date.now()}`,
-                                      evidenceItemId: target.id,
-                                      text: b.text,
-                                      technologies: [],
-                                      roleAffinity: [],
-                                      verified: true,
-                                      orderIndex: idx,
-                                    })),
-                                  }
-                                : g
-                            );
-                            writeGuestEvidenceToStorage(updatedGuestList);
-                          }
+                                    bullets: mergedBullets,
+                                    status: "verified",
+                                  }),
+                                }).catch(() => null);
+                                if (!updateRes || !updateRes.ok) {
+                                  const errMsg = updateRes
+                                    ? await parseApiError(
+                                        updateRes,
+                                        `Failed to merge into "${target.title}". Duplicate was preserved.`
+                                      )
+                                    : `Failed to merge into "${target.title}". Duplicate was preserved.`;
+                                  setNotification({
+                                    type: "error",
+                                    message: errMsg,
+                                  });
+                                  return;
+                                }
+                              } else {
+                                const list = readGuestEvidenceFromStorage();
+                                const updatedGuestList = list.map((g) =>
+                                  g.id === target.id
+                                    ? {
+                                        ...g,
+                                        tags: mergedTags,
+                                        status: "verified" as const,
+                                        bullets: mergedBullets.map((b, idx) => ({
+                                          id: `b-${idx}-${Date.now()}`,
+                                          evidenceItemId: target.id,
+                                          text: b.text,
+                                          technologies: [],
+                                          roleAffinity: [],
+                                          verified: true,
+                                          orderIndex: idx,
+                                        })),
+                                      }
+                                    : g
+                                );
+                                writeGuestEvidenceToStorage(updatedGuestList);
+                              }
 
-                          if (!isItemLocal) {
-                            const delRes = await fetch(`/api/evidence/${item.id}`, {
-                              method: "DELETE",
-                            }).catch(() => null);
-                            if (!delRes || !delRes.ok) {
-                              const errMsg = delRes
-                                ? await parseApiError(
-                                    delRes,
-                                    `Merged into "${target.title}", but failed to remove duplicate item.`
-                                  )
-                                : `Merged into "${target.title}", but failed to remove duplicate item.`;
+                              if (!isItemLocal) {
+                                const delRes = await fetch(`/api/evidence/${item.id}`, {
+                                  method: "DELETE",
+                                }).catch(() => null);
+                                if (!delRes || !delRes.ok) {
+                                  const errMsg = delRes
+                                    ? await parseApiError(
+                                        delRes,
+                                        `Merged into "${target.title}", but failed to remove duplicate item.`
+                                      )
+                                    : `Merged into "${target.title}", but failed to remove duplicate item.`;
+                                  await fetchItems();
+                                  setNotification({
+                                    type: "error",
+                                    message: errMsg,
+                                  });
+                                  return;
+                                }
+                              } else {
+                                const list = readGuestEvidenceFromStorage();
+                                writeGuestEvidenceToStorage(list.filter((g) => g.id !== item.id));
+                              }
                               await fetchItems();
                               setNotification({
-                                type: "error",
-                                message: errMsg,
+                                type: "success",
+                                message: `Merged "${item.title}" bullets into primary Evidence Bank record.`,
                               });
-                              return;
-                            }
-                          } else {
-                            const list = readGuestEvidenceFromStorage();
-                            writeGuestEvidenceToStorage(list.filter((g) => g.id !== item.id));
-                          }
-                          await fetchItems();
-                          setNotification({
-                            type: "success",
-                            message: `Merged "${item.title}" bullets into primary Evidence Bank record.`,
-                          });
-                        }}
-                        className="bg-primary text-primary-foreground font-bold text-xs hover:opacity-90"
-                      >
-                        Merge
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })
+                            }}
+                            className="bg-primary text-primary-foreground font-bold text-xs hover:opacity-90"
+                          >
+                            Merge
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             )}
-          </div>
-        )}
 
+          </>
+        )}
         {activeTab === "library" && isSelectMode && selectedIds.length > 0 && (
           <div
             role="region"
