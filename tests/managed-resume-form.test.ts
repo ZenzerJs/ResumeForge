@@ -339,7 +339,7 @@ describe("managed resume form safety", () => {
       expect(html).toContain("lg:h-8");
       expect(html).toContain("basis-full");
       expect(html.match(/data-testid="layout-page-status"/g)).toHaveLength(1);
-      expect(html).toContain("Fit width");
+      expect(html).toContain('aria-label="Show actual size"');
       expect(html).toContain("Fit to one page");
       expect(html).toContain("lg:pt-2");
       expect(html).not.toContain("text-[22px]");

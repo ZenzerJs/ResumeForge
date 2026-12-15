@@ -1,13 +1,7 @@
-export const DEMO_RESUME_SOURCE = `// Synthetic sample. This is not a real person's resume or experience.
-= Jordan Example
-#link("mailto:sample@example.invalid")[sample\\@example.invalid] | #link("https://example.invalid")[example.invalid]
+import { exampleSource } from "./editor/examples";
 
-== Summary
-Fictional resume content used to demonstrate the editor and Typst preview.
-
-== Projects
-- Built a fictional task board as a sample project using TypeScript.
-`;
+// Seed both the editable draft and its frozen demo facts from this same sample.
+export const DEMO_RESUME_SOURCE = exampleSource("experience");
 
 export const DEMO_EVIDENCE = [
   {

@@ -46,6 +46,8 @@ export const CORE_FONT_PATHS = [
 ] as const;
 
 export const EXTENDED_FONT_PATHS = [
+  "/fonts/typst/HankenGrotesk-400.ttf",
+  "/fonts/typst/HankenGrotesk-700.ttf",
   "/fonts/typst/LibertinusSerif-Semibold.otf",
   "/fonts/typst/LibertinusSerif-SemiboldItalic.otf",
   "/fonts/typst/NewCM10-Regular.otf",
@@ -61,7 +63,7 @@ export const EXTENDED_FONT_PATHS = [
 ] as const;
 
 const EXTENDED_FONT_FAMILY_PATTERN =
-  /\b(?:New Computer Modern|NewComputerModern(?:10|Math)?|NewCM10|NewCMMath|NewCM|DejaVu Sans Mono)\b/i;
+  /\b(?:Hanken Grotesk|New Computer Modern|NewComputerModern(?:10|Math)?|NewCM10|NewCMMath|NewCM|DejaVu Sans Mono)\b/i;
 const SEMIBOLD_WEIGHT_PATTERN = /weight\s*:\s*(?:"semibold"|600\b)/i;
 const UNESCAPED_MATH_PATTERN = /\$[^$]+\$/;
 

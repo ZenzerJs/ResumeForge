@@ -435,7 +435,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
         className={`flex min-h-8 flex-wrap items-center justify-between border-b border-outline/70 bg-panel px-2.5 text-xs text-text-secondary ${
           editorMode === "code"
             ? "gap-1.5 py-0.5 md:py-1"
-            : "gap-2 py-0.5 md:h-8 md:flex-nowrap"
+            : "order-last gap-2 py-0.5 md:h-8 md:flex-nowrap"
         }`}
       >
         <div

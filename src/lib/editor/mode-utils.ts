@@ -1,3 +1,4 @@
+import { defaultDesign, headingColors, layouts, paperStyle, readSettings, type Design, type SectionKey } from "./resume-design";
 import {
   buildResumeDocument,
   parseManagedResume,
@@ -5,6 +6,12 @@ import {
   typstString,
   type ResumeAssignment,
 } from "@/lib/typst/resume-document";
+
+const SAMPLE_MARKER = "// Synthetic sample. This is not a real person's resume or experience.";
+function headlineField(header: string) {
+  const match = header.match(/^  #text\(size: (?:12|13)pt(?:, fill: rgb\("#[a-fA-F0-9]{6}"\))?\)\[(.*)\] /m);
+  return match ? { headline: decodeTypstContent(match[1]) } : {};
+}
 
 export interface ResumeEntryItem {
   id: string;
@@ -22,7 +29,11 @@ export interface ResumeSkillGroup {
 }
 
 export interface StructuredResumeModel {
-  fontSize: "8.5pt" | "9pt" | "9.5pt" | "10pt" | "10.5pt";
+  headline?: string;
+  sample?: boolean;
+  design?: Design;
+  order?: SectionKey[];
+  fontSize: "8.5pt" | "9pt" | "9.5pt" | "10pt" | "10.5pt" | "11pt" | "12pt";
   marginPreset: "compact" | "balanced" | "spacious";
   fullName: string;
   location: string;
@@ -273,13 +284,13 @@ export function makeEntryId(prefix: string, idx: number): string {
  * via standard form inputs.
  */
 export function parseTypstToStructuredModel(source: string): StructuredResumeModel {
-  const sizeMatch = source.match(/size:\s*(8\.5pt|9pt|9\.5pt|10pt|10\.5pt)/);
+  const sizeMatch = source.match(/size:\s*(8\.5pt|9pt|9\.5pt|10pt|10\.5pt|11pt|12pt)/);
   const fontSize = (sizeMatch?.[1] as StructuredResumeModel["fontSize"]) || "9pt";
 
   let marginPreset: StructuredResumeModel["marginPreset"] = "balanced";
   if (source.includes("x: 1cm") || source.includes("x: 1.0cm") || source.includes("0.4in")) {
     marginPreset = "compact";
-  } else if (source.includes("x: 1.5cm") || source.includes("0.6in")) {
+  } else if (source.includes("x: 1.9cm") || source.includes("x: 1.5cm") || source.includes("0.6in")) {
     marginPreset = "spacious";
   }
 
@@ -296,7 +307,7 @@ export function parseTypstToStructuredModel(source: string): StructuredResumeMod
   let fullName = "";
   const textCalls = extractBalancedCallArgs(headerBlock, ["text"]);
   for (const call of textCalls) {
-    if (!/size:\s*(?:1[4-9]|2[0-9])pt\b/.test(call.argsBody)) continue;
+    if (!/size:\s*(?:1[4-9]|2[0-9]|3[0-5])pt\b/.test(call.argsBody)) continue;
     const afterParen = headerBlock.slice(call.end);
     const wsMatch = afterParen.match(/^\s*/);
     const bracketOffset = call.end + (wsMatch ? wsMatch[0].length : 0);
@@ -337,8 +348,8 @@ export function parseTypstToStructuredModel(source: string): StructuredResumeMod
   let location = "";
   let phone = "";
   const contactLineMatch =
-    headerBlock.match(/#text\([^\n]*?size:\s*9pt[^\n]*?\)\[\r?\n([\s\S]*?)\r?\n\s*\]/) ||
-    headerBlock.match(/#text\([^\n]*?size:\s*9pt[^\n]*?\)\[([^\r\n]*)\]/);
+    headerBlock.match(/#text\([^\n]*?size:\s*(?:9|10\.5)pt[^\n]*?\)\[\r?\n([\s\S]*?)\r?\n\s*\]/) ||
+    headerBlock.match(/#text\([^\n]*?size:\s*(?:9|10\.5)pt[^\n]*?\)\[([^\r\n]*)\]/);
   if (contactLineMatch?.[1]) {
     const contactParts = contactLineMatch[1]
       .split(/\s*#sym\.dot\s*/)
@@ -362,7 +373,7 @@ export function parseTypstToStructuredModel(source: string): StructuredResumeMod
     phone = decodeTypstContent(phoneMatch?.[1]?.trim() || "");
 
     const locMatch =
-      headerBlock.match(/#text\([^\n]*?size:\s*9pt[^\n]*?\)\[\s*([^#\n]+?)\s*#sym\.dot/) ||
+      headerBlock.match(/#text\([^\n]*?size:\s*(?:9|10\.5)pt[^\n]*?\)\[\s*([^#\n]+?)\s*#sym\.dot/) ||
       headerBlock.match(/\[\s*([^#\n\[\]]+?)\s*#sym\.dot/);
     if (locMatch?.[1]) {
       location = decodeTypstContent(locMatch[1].trim());
@@ -520,6 +531,9 @@ export function parseTypstToStructuredModel(source: string): StructuredResumeMod
   }
 
   return {
+    ...readSettings(source),
+    ...(source.startsWith(SAMPLE_MARKER) ? { sample:true } : {}),
+    ...headlineField(headerBlock),
     fontSize,
     marginPreset,
     fullName,
@@ -554,8 +568,17 @@ export function serializeStructuredModelToTypst(model: StructuredResumeModel): s
   const githubClean = model.github.replace(/^https?:\/\//, "");
   const linkedinClean = model.linkedin.replace(/^https?:\/\//, "");
 
+  const rows = [...model.experience, ...model.education, ...model.projects];
+  const lines = rows.reduce((count,row) => {
+    const details = row.bullets.reduce((sum,b) => sum + Math.ceil(b.trim().length / 80),0);
+    return count + details + (row.title || row.role || row.location || row.date || details ? 3 : 0);
+  }, Math.ceil(model.summary.trim().length / 80));
+  const short = lines + model.skills.filter(s => s.items.trim() || s.category.trim()).length <= 22;
+  const style = model.design && paperStyle(model.design, short);
+  const airy = style && short && model.design?.spacing !== "Compact";
   const renderEntryList = (entries: ResumeEntryItem[]) =>
     entries
+      .filter(entry => [entry.title, entry.role, entry.date, entry.location, ...entry.bullets].some(text => text.trim()))
       .map((entry) => {
         const bulletLines = entry.bullets
           .map((b) => b.trim())
@@ -576,46 +599,71 @@ ${bulletLines}
 
   const skillLines = model.skills
     .filter((s) => s.category.trim() || s.items.trim())
-    .map((s) => `    - *${typstContent(s.category.trim())}:* ${typstContent(s.items.trim())}`)
+    .map((s) => style ? `#skill-line(category: ${typstString(s.category.trim())}, items: ${typstString(s.items.trim())})` : `    - ${s.category.trim() ? "*" + typstContent(s.category.trim()) + ":* " : ""}${typstContent(s.items.trim())}`)
     .join("\n");
 
+  const order = model.order ?? [...layouts.experience];
+  const sections = order.map(key => {
+    const body = key === "skills" ? skillLines : renderEntryList(model[key]);
+    if (!body) return "";
+    const title = key[0].toUpperCase() + key.slice(1);
+    const content = key === "skills" && !style ? "#entry(\n  details: [\n" + body + "\n  ]\n)" : "\n" + body;
+    return '// ' + key.toUpperCase() + '\n#section("' + title + '")\n' + content;
+  }).filter(Boolean).join("\n\n");
+
+  const accent = model.design ? headingColors[model.design.color] : "#1c1e20";
+  const skillHelper = style ? `#let skill-line(category: "", items: "") = block(above: 0.56em)[
+  #if category == "" { items } else {
+    grid(columns: (24%, 1fr), column-gutter: 8pt, strong(category), items)
+  }
+]
+` : "";
   const summaryBlock = model.summary.trim()
     ? `\n// SUMMARY\n#section("Summary")\n${typstContent(model.summary.trim())}\n`
     : "";
 
-  return `// ResumeForge Canonical Resume Template (Typst)
-
+  return `${model.sample ? SAMPLE_MARKER + "\n" : ""}// ResumeForge Canonical Resume Template (Typst)
+${model.design ? "// @resume-style " + JSON.stringify({ design: model.design, order }) + "\n" : ""}
 #set page(
   paper: "us-letter",
-  margin: ${marginMap[model.marginPreset]},
+  margin: ${airy && model.marginPreset === "spacious" ? "(x: 1.9cm, y: 1.4cm)" : marginMap[model.marginPreset]},
 )
 
 #set text(
-  font: "Liberation Sans",
+  font: "${style?.font ?? "Liberation Sans"}",
   size: ${model.fontSize},
   fill: rgb("#1c1e20"),
 )
 
-#set par(justify: true, leading: 0.48em)
+#set par(justify: true, leading: ${style?.leading ?? "0.48em"})
 
 #show link: set text(fill: rgb("#1155CC"))
 
-#let section(title) = {
+${style?.heading ?? `#let section(title) = {
   v(0.4em)
   text(size: 10pt, weight: "bold", tracking: 0.05em, upper(title))
   v(-0.4em)
   line(length: 100%, stroke: 0.5pt + rgb("#d8d0c5"))
   v(0.15em)
-}
+}`}
 
-#let entry(
+${skillHelper}#let entry(
   title: "",
   role: "",
   location: "",
   date: "",
   details: [],
 ) = {
-  block(width: 100%, breakable: false)[
+${style ? `  block(width: 100%, above: ${airy ? "1.35em" : "0.5em"})[
+    #if title != "" or role != "" or location != "" or date != "" {
+      block(sticky: true, below: 0.72em, grid(
+        columns: (1fr, auto), align: (left, right), row-gutter: 0.45em,
+        text(size: 1.18em, weight: "bold", title), text(size: 0.94em, date),
+        ..(if role != "" or location != "" { (emph(role), text(size: 0.94em, location)) } else { () })
+      ))
+    }
+    #details
+  ]` : `  block(width: 100%, breakable: false)[
     #grid(
       columns: (1fr, auto),
       align: (left, right),
@@ -636,21 +684,21 @@ ${bulletLines}
     )
     #v(-0.35em)
     #details
-  ]
+  ]`}
 }
 
 #set list(
   marker: [•],
-  spacing: 0.4em,
-  indent: 0em,
+${airy ? "  tight: false,\n" : ""}  spacing: ${airy ? "0.5em" : "0.4em"},
+  indent: ${style ? "0.35em" : "0em"},
   body-indent: 0.4em,
 )
 
 // HEADER
-#align(center)[
-  #text(size: 18pt, weight: "bold", fill: rgb("#1c1e20"))[${typstContent(model.fullName)}] \\
-  #v(2pt)
-  #text(size: 9pt, fill: rgb("#475569"))[
+#align(${model.design?.typography === "Simple" ? "left" : "center"})[
+${model.design ? `  #show link: set text(fill: rgb("${accent}"))\n` : ""}${airy ? "  #v(20pt)\n" : ""}  #text(size: ${airy ? "35pt" : style ? "30pt" : "18pt"}, weight: "bold", fill: rgb("#1c1e20"))[${typstContent(model.fullName)}] \\
+${model.headline?.trim() ? (airy ? `  #text(size: 13pt, fill: rgb("${accent}"))[` : "  #text(size: 12pt)[") + typstContent(model.headline.trim()) + "] \\\n" : ""}  #v(${style ? "9pt" : "2pt"})
+  #text(size: ${airy ? "10.5pt" : "9pt"}, fill: rgb("#475569"))[
     ${[
       model.location && typstContent(model.location),
       model.email && `#link(${typstString(`mailto:${model.email}`)})[${escapedEmailDisplay}]`,
@@ -663,28 +711,7 @@ ${bulletLines}
   ]
 ]
 ${summaryBlock}
-// EXPERIENCE
-#section("Experience")
-
-${renderEntryList(model.experience)}
-
-// EDUCATION
-#section("Education")
-
-${renderEntryList(model.education)}
-
-// PROJECTS
-#section("Projects")
-
-${renderEntryList(model.projects)}
-
-// SKILLS
-#section("Skills")
-#entry(
-  details: [
-${skillLines}
-  ]
-)
+${sections}
 `;
 }
 
@@ -700,6 +727,7 @@ export function legacyFormToResumeDocument(model: StructuredResumeModel) {
     assignments.push({ kind, span: { start, end: source.length } });
   };
   add("name", model.fullName);
+  if (model.headline) add("paragraph", model.headline);
   for (const contact of [model.location, model.email, model.phone, model.github, model.linkedin]) {
     add("contact", contact);
   }
@@ -728,13 +756,18 @@ export function legacyFormToResumeDocument(model: StructuredResumeModel) {
       add("skill", [skill.category, skill.items].filter(Boolean).join(": "));
     }
   }
-  return buildResumeDocument(source, assignments);
+  const doc = buildResumeDocument(source, assignments);
+  const rank = (text:string) => model.order?.findIndex(key => key === text.toLowerCase()) ?? 0;
+  if (model.order) doc.sections.sort((a,b) => rank(a.heading.text) - rank(b.heading.text));
+  if (model.design) doc.design = model.design;
+  return doc;
 }
 
 export function createBlankResumeTypst(): string {
   return serializeStructuredModelToTypst({
-    fontSize: "9pt",
-    marginPreset: "balanced",
+    design: defaultDesign,
+    fontSize: "12pt",
+    marginPreset: "spacious",
     fullName: "",
     location: "",
     email: "",

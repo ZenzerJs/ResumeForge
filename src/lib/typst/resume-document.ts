@@ -1,3 +1,4 @@
+import { designSchema, paperStyle } from "../editor/resume-design";
 import { z } from "zod";
 import { createInlineRenderer, type InlineLink } from "./inline-content";
 import { renderPreviousResumeDocument } from "./resume-document-v2-previous";
@@ -8,7 +9,7 @@ export const BlockKindSchema = z.enum(["name", "contact", "section", "paragraph"
 export const AssignmentSchema = z.array(z.object({ kind: BlockKindSchema, span: SourceSpanSchema }).strict());
 const BlockSchema = z.object({ kind: BlockKindSchema, span: SourceSpanSchema, text: z.string(), unassigned: z.boolean() }).strict();
 const SectionSchema = z.object({ heading: BlockSchema, blocks: z.array(BlockSchema) }).strict();
-const RawDocumentSchema = z.object({ version: z.literal(2), source: z.string(), header: z.array(BlockSchema), sections: z.array(SectionSchema), issues: z.array(z.string()), paper: z.enum(["us-letter", "a4"]) }).strict();
+const RawDocumentSchema = z.object({ version: z.literal(2), design: designSchema.optional(), source: z.string(), header: z.array(BlockSchema), sections: z.array(SectionSchema), issues: z.array(z.string()), paper: z.enum(["us-letter", "a4"]) }).strict();
 function splitsSurrogate(source: string, offset: number) {
   if (offset <= 0 || offset >= source.length) return false;
   const before = source.charCodeAt(offset - 1), after = source.charCodeAt(offset);
@@ -146,13 +147,14 @@ export function renderResumeDocument(input: ResumeDocument, profile: LayoutProfi
     return out.join("\n");
   };
   const header = renderBlocks(doc.header);
-  const sections = doc.sections.map((s) => `#section(${typstString(s.heading.text)})\n${renderBlocks(s.blocks)}`).join("\n");
+  const style = doc.design && paperStyle(doc.design, doc.source.length < 1150);
+  const sections = doc.sections.filter(s => !style || s.blocks.some(block => block.text.trim())).map((s) => `#section(${typstString(s.heading.text)})\n${renderBlocks(s.blocks)}`).join("\n");
   const unresolved = inline.renderRemaining();
 
   const canonicalLinks = links.map(({ url, label, page, span }) => ({ url, label, page, span }));
   const metadata = btoa(Array.from(new TextEncoder().encode(JSON.stringify({ document: doc, links: canonicalLinks })), (byte) => String.fromCharCode(byte)).join(""));
   const linksMetadata = btoa(Array.from(new TextEncoder().encode(JSON.stringify(canonicalLinks)), (byte) => String.fromCharCode(byte)).join(""));
-  return `// ResumeForge layout v2\n// profile: ${profile}\n// renderer-revision: 2\n${doc.issues.length || inline.issues.length || unresolved.length ? "// @layout-v2-review-required\n" : ""}${unresolved.length ? "// @layout-v2-link-placement-required\n" : ""}#set page(paper: ${typstString(doc.paper)}, margin: ${spacing.margin})\n#set text(font: "Libertinus Serif", size: ${spacing.size})\n#set par(leading: ${gap})\n#set list(marker: [•], indent: 0.2em, body-indent: 0.5em, spacing: ${spacing.list})\n#let section(title) = block(sticky: true, below: ${spacing.section})[#v(${spacing.sectionTop})#text(size: 11pt, weight: "bold")[#title]\n#line(length: 100%, stroke: 0.5pt + rgb("#777777"))]\n#let entry(title: [], role: [], location: [], date: []) = block(sticky: true, breakable: false)[#grid(columns: (1fr, auto), row-gutter: ${spacing.row}, [#strong(title)], [#align(right)[#location]], ..(if role != [] or date != [] { ([#emph(role)], [#align(right)[#date]]) } else { () }))]\n${header}\n${sections}\n// @resume-links-v2 ${linksMetadata}\n// @resume-document-v2 ${metadata}\n`;
+  return `// ResumeForge layout v2\n// profile: ${profile}\n// renderer-revision: 2\n${doc.issues.length || inline.issues.length || unresolved.length ? "// @layout-v2-review-required\n" : ""}${unresolved.length ? "// @layout-v2-link-placement-required\n" : ""}#set page(paper: ${typstString(doc.paper)}, margin: ${spacing.margin})\n#set text(font: "${style?.font ?? "Libertinus Serif"}", size: ${spacing.size})\n#set par(leading: ${style?.leading ?? gap})\n#set list(marker: [•], indent: 0.2em, body-indent: 0.5em, spacing: ${spacing.list})\n${style?.heading ?? `#let section(title) = block(sticky: true, below: ${spacing.section})[#v(${spacing.sectionTop})#text(size: 11pt, weight: "bold")[#title]\n#line(length: 100%, stroke: 0.5pt + rgb("#777777"))]`}\n#let entry(title: [], role: [], location: [], date: []) = block(sticky: true, breakable: false)[#grid(columns: (1fr, auto), row-gutter: ${spacing.row}, [#strong(title)], [#align(right)[#location]], ..(if role != [] or date != [] { ([#emph(role)], [#align(right)[#date]]) } else { () }))]\n${header}\n${sections}\n// @resume-links-v2 ${linksMetadata}\n// @resume-document-v2 ${metadata}\n`;
 }
 export interface LayoutMeasurement {
   source: string;
