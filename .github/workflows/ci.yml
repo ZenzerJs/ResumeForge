@@ -59,7 +59,7 @@ jobs:
             .github/
           sparse-checkout-cone-mode: false
       - name: Run actionlint
-        uses: docker://rhysd/actionlint:1.7.4
+        uses: docker://rhysd/actionlint:1.7.7
 
   static-checks:
     name: Lint, Typecheck & Env
