@@ -21,10 +21,11 @@ import {
   AlertTriangle,
   Eye,
 } from "lucide-react";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { JobsMast } from "./jobs-mast";
 import { AppShell } from "@/components/design-system/app-shell";
 import { CommandButton } from "@/components/design-system/command-button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingStatus } from "@/components/design-system/loading-status";
 import {
   Dialog,
   DialogContent,
@@ -1134,46 +1135,13 @@ export function DiscoverFeed() {
         </div>
 
         <div className="jobsResultLabel" role="status">
-          {isLoading ? "Finding roles…" : feedError ? "Feed unavailable" :
+          {isLoading ? null : feedError ? "Feed unavailable" :
             `${totalJobs.toLocaleString("en-US")} ${totalJobs === 1 ? "role" : "roles"}`}
         </div>
 
         {/* Listings Grid */}
         {isLoading ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {[...Array(6)].map((_, i) => (
-              <div
-                key={i}
-                className="flex flex-col justify-between gap-4 rounded-xl surface-raised edge-glow p-5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Skeleton className="h-9 w-9 rounded-lg shrink-0" />
-                    <div className="space-y-2 flex-1 min-w-0">
-                      <Skeleton className="h-4 w-44 max-w-full" />
-                      <Skeleton className="h-3 w-28" />
-                    </div>
-                  </div>
-                  <Skeleton className="h-11 w-11 rounded-full shrink-0" />
-                </div>
-                <div className="space-y-2">
-                  <Skeleton className="h-3 w-full" />
-                  <Skeleton className="h-3 w-4/5" />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Skeleton className="h-5 w-24 rounded-md" />
-                  <Skeleton className="h-5 w-28 rounded-md" />
-                </div>
-                <div className="flex items-center justify-between gap-2 border-t border-hairline pt-3">
-                  <div className="flex gap-1.5">
-                    <Skeleton className="h-5 w-14 rounded-md" />
-                    <Skeleton className="h-5 w-16 rounded-md" />
-                  </div>
-                  <Skeleton className="h-9 w-28 rounded-md shrink-0" />
-                </div>
-              </div>
-            ))}
-          </div>
+          <LoadingStatus label="Finding roles" />
         ) : feedError ? (
           <div className="jobsEmpty" role="alert">
             <h3>We couldn’t load the job board.</h3>
@@ -1187,6 +1155,7 @@ export function DiscoverFeed() {
           </div>
         ) : jobs.length === 0 ? (
           <div className="jobsEmpty">
+            <StudioSpotArt variant="search" />
 
             <h3 className="text-sm font-semibold text-foreground">
               {hasAnyActiveFilter ? "No jobs match your filters" : "No discovered jobs yet"}

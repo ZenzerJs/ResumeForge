@@ -87,7 +87,7 @@ export function AmbientColorBlobs({
   variant = "library",
   className,
 }: AmbientColorBlobsProps) {
-  const alphaScale = variant === "landing-lower" ? 1.15 : 1;
+  const alphaScale = variant === "settings" || variant === "practice" ? 0.16 : variant === "landing-lower" ? 1.15 : 1;
 
   return (
     <div

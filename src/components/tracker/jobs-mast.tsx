@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
+import { WorkspaceArt } from "@/components/design-system/workspace-art";
 import "./jobs-board.css";
 
-export function JobsMast({ title, description, children }: {
+export function JobsMast({ title, description, scene, children }: {
   title: ReactNode;
   description: string;
+  scene?: "portfolio" | "report";
   children: ReactNode;
 }) {
   return (
@@ -27,8 +29,8 @@ export function JobsMast({ title, description, children }: {
         </g>
       </svg>
       <div className="jobsArt" aria-hidden="true">
-        <StudioSpotArt variant="tracker-empty" size={184} />
-        <span className="jobsSlip">
+        {scene ? <WorkspaceArt scene={scene} /> : <StudioSpotArt variant="tracker-empty" size={184} />}
+        <span className={scene ? "jobsSlip jobsCount" : "jobsSlip"}>
           {children}
         </span>
       </div>

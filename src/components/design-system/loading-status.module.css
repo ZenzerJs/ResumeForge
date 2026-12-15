@@ -1,0 +1,14 @@
+.message {
+  padding-top: 12px;
+  border-top: 2px solid #eab58b;
+  animation: show 120ms ease-out 300ms backwards;
+}
+
+@keyframes show {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message { animation-duration: 0s; }
+}

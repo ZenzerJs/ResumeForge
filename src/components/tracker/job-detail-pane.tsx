@@ -142,7 +142,17 @@ export function JobDetailPane({
   onJobLoaded,
 }: JobDetailPaneProps) {
   const [localEvidence, setLocalEvidence] = useState<EvidenceItemWithBullets[]>([]);
-  const evidence = evidenceProp !== undefined ? evidenceProp : localEvidence;
+  // Older browser drafts may omit arrays required by the evidence matcher.
+  // Fill those gaps in memory only, preserving the original verification flags.
+  const evidence = useMemo(() => (evidenceProp ?? localEvidence).map(item => ({
+    ...item,
+    tags: item.tags ?? [],
+    bullets: (item.bullets ?? []).map(bullet => ({
+      ...bullet,
+      technologies: bullet.technologies ?? [],
+      roleAffinity: bullet.roleAffinity ?? [],
+    })),
+  })), [evidenceProp, localEvidence]);
   const [demoMode, setDemoMode] = useState(false);
   const [detailJob, setDetailJob] = useState<JobItem>(() => job);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);

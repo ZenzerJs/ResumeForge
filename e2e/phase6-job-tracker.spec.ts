@@ -86,7 +86,7 @@ test.describe("Phase 6 Job Application Tracker E2E Tests", () => {
 
     // Check Settings workspace header
     await page.goto("/settings");
-    await page.waitForSelector("text=Connect an AI provider key (stored in this browser)", { timeout: 10000 });
+    await page.waitForSelector("text=Workspace Settings", { timeout: 10000 });
     await expect(page.locator("header a[href^='/tracker']").first()).toBeVisible();
   });
 

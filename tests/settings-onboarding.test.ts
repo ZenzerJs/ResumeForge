@@ -58,9 +58,11 @@ describe("Settings provider onboarding helpers", () => {
     expect(hasNonDefaultAdvancedConfig("custom", "mistral", "http://localhost:8000")).toBe(true);
   });
 
-  it("renders SettingsWorkspace skeleton cleanly on initial server render", () => {
+  it("renders a lightweight loading status before SettingsWorkspace hydrates", () => {
     const html = renderToStaticMarkup(React.createElement(SettingsWorkspace));
-    expect(html).toContain("workspace-atmosphere");
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Loading workspace");
+    expect(html).not.toContain("page-skeleton");
   });
 
   it("gates connection test readiness on resolved session & demoMode: ready for cloud BYOK guests, sign-in-required for local/custom guests", () => {

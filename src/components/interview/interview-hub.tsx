@@ -1,5 +1,6 @@
 "use client";
 
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import React, { useEffect, useState, useMemo, useRef } from "react";
 import { ALL_QUESTIONS, COMPANY_LOGOS } from "../../lib/interview/questionDatabase";
 import { InterviewQuestion, InterviewTrack } from "../../lib/schema/interviewPrep";
@@ -61,15 +62,18 @@ export function formatQuestionSourceSet(sourceSet: string): string {
 export interface InterviewHubProps {
   onSolveInRunner?: (slug: string) => void;
   targetCompany?: string;
+  onTrackChange?: (track: InterviewTrack | "all") => void;
   onFilteredCountChange?: (filteredCount: number, totalCount: number) => void;
 }
 
 export function InterviewHub({
   onSolveInRunner,
   targetCompany,
+  onTrackChange,
   onFilteredCountChange,
 }: InterviewHubProps = {}) {
   const [track, setTrack] = useState<InterviewTrack | "all">("all");
+  useEffect(() => { onTrackChange?.(track); }, [track, onTrackChange]);
   const [difficulty, setDifficulty] = useState<"Easy" | "Medium" | "Hard" | "all">("all");
   const [company, setCompany] = useState<string | "all">("all");
   const [showAllCompanies, setShowAllCompanies] = useState(false);
@@ -178,9 +182,9 @@ export function InterviewHub({
   };
 
   return (
-    <div className="w-full space-y-6">
+    <div className="w-full space-y-4">
       {/* Filter Controls */}
-      <div className="space-y-3 p-4 bg-card border border-border rounded-[10px]">
+      <div className="space-y-3 border-b border-hairline pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Track Filters - collapsed on <sm */}
           <div className="hidden sm:flex flex-wrap gap-1.5">
@@ -291,7 +295,7 @@ export function InterviewHub({
         <div className={`${filtersOpen ? "block" : "hidden sm:block"} pt-2 border-t border-border`}>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs uppercase tracking-wider font-semibold text-muted-foreground flex-shrink-0">
-              Company:
+              Company
             </span>
             <button
               type="button"
@@ -340,19 +344,19 @@ export function InterviewHub({
       </div>
 
       {/* Questions Grid */}
-      <h2 className="text-lg font-bold text-foreground">Practice Problems</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <h2 className="text-2xl font-semibold tracking-tight text-foreground">Practice Problems</h2>
+      <div className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
         {filteredQuestions.map(q => (
           <button
             key={q.id}
             type="button"
             aria-pressed={selectedQuestion?.id === q.id}
-            className="group flex w-full flex-col justify-between rounded-[10px] surface-raised card-lift p-4 text-left text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [content-visibility:auto] [contain-intrinsic-size:auto_132px]"
+            className="group flex w-full flex-col justify-between border-t border-hairline py-4 px-1 transition-colors hover:bg-inset text-left text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [content-visibility:auto] [contain-intrinsic-size:auto_132px]"
             onClick={() => setSelectedQuestion(q)}
           >
             <div>
               <div className="flex justify-between items-start gap-2 mb-2">
-                <h3 className="font-semibold text-base text-foreground transition-colors line-clamp-1">
+                <h3 className="font-semibold text-base text-foreground transition-colors group-hover:text-[#eab58b] line-clamp-2">
                   {q.title}
                 </h3>
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${getDifficultyBadgeColor(q.difficulty)}`}>
@@ -369,7 +373,7 @@ export function InterviewHub({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-2 mt-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-auto">
               <div className="flex flex-wrap gap-1.5">
                 {q.companyTags.slice(0, 3).map(tag => {
                   const comp = logoMap.get(tag);
@@ -402,6 +406,7 @@ export function InterviewHub({
 
       {filteredQuestions.length === 0 && (
         <div className="text-center py-16 border border-dashed border-border rounded-[10px] bg-card/50">
+          <StudioSpotArt variant="journal" className="mx-auto mb-3" />
           <p className="text-base font-semibold text-foreground">No questions found</p>
           <p className="text-sm text-muted-foreground mt-1">Try resetting or loosening the active company or track filters.</p>
           <button
