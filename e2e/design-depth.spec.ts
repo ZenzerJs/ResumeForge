@@ -1,11 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-function parseRgbaAlpha(color: string): number {
-  const match = color.match(/rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*([\d.]+))?\s*\)/i);
-  if (!match) return 1;
-  return match[1] !== undefined ? Number(match[1]) : 1;
-}
-
 function parseRgb(color: string): [number, number, number] {
   const match = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
   if (!match) return [0, 0, 0];
@@ -28,70 +22,39 @@ function contrastRatio(fg: [number, number, number], bg: [number, number, number
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspace depth", () => {
-  test("Homepage uses clear-window glass, masked canvas for >=4.5:1 h1 contrast, and dynamic AsciiWaves", async ({
-    page,
-  }) => {
+test.describe("Landing showcase and workspace depth", () => {
+  test("The unboxed hero retains contrast and the paper edges sweep on scroll", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.waitForLoadState("networkidle");
+    const copy = page.locator(".studio .heroCopy");
+    await expect(copy).toHaveCSS("border-top-width", "0px");
+    await expect(copy).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(page.locator(".studio .contours")).toBeVisible();
+    const colors = await copy.evaluate((el) => ({
+      heading: getComputedStyle(el.querySelector("h1")!).color,
+      accent: getComputedStyle(el.querySelector("em")!).color,
+      base: getComputedStyle(el.closest(".studio")!).backgroundColor,
+    }));
+    for (const color of [colors.heading, colors.accent]) {
+      expect(contrastRatio(parseRgb(color), parseRgb(colors.base))).toBeGreaterThanOrEqual(4.5);
+    }
 
-    const diffusion = page.getByTestId("landing-glass-diffusion");
-    await expect(diffusion).toBeVisible();
-
-    const glassStyles = await diffusion.evaluate((el) => {
-      const style = getComputedStyle(el);
-      const canvas = document.querySelector('[data-testid="ascii-waves-canvas"]');
-      const maskHolder = canvas?.parentElement;
-      const maskStyle = maskHolder ? getComputedStyle(maskHolder) : null;
-      const h1 = document.querySelector("h1");
-      const h1Color = h1 ? getComputedStyle(h1).color : "rgb(244, 238, 231)";
-      const bodyBg = getComputedStyle(document.body).backgroundColor;
-      return {
-        backdropFilter: style.backdropFilter || (style as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter || "",
-        backgroundColor: style.backgroundColor,
-        maskImage: maskStyle?.maskImage || maskStyle?.webkitMaskImage || "",
-        h1Color,
-        bodyBg,
-      };
-    });
-
-    const blurMatch = glassStyles.backdropFilter.match(/blur\(([\d.]+)px\)/);
-    expect(blurMatch).not.toBeNull();
-    expect(Number(blurMatch?.[1])).toBeLessThanOrEqual(2);
-    expect(parseRgbaAlpha(glassStyles.backgroundColor)).toBeLessThanOrEqual(0.08);
-    expect(glassStyles.maskImage).toContain("radial-gradient");
-
-    const h1Contrast = contrastRatio(parseRgb(glassStyles.h1Color), parseRgb(glassStyles.bodyBg));
-    expect(h1Contrast).toBeGreaterThanOrEqual(4.5);
-
-    // Dynamic AsciiWaves: verify frames evolve over time when motion is enabled
-    const waveCanvas = page.getByTestId("ascii-waves-canvas");
-    await expect(waveCanvas).toBeVisible();
-
-    const sampleFrame = () =>
-      waveCanvas.evaluate((el: HTMLCanvasElement) => {
-        const ctx = el.getContext("2d");
-        if (!ctx || el.width === 0 || el.height === 0) return "";
-        const data = ctx.getImageData(0, 0, Math.min(el.width, 320), Math.min(el.height, 240)).data;
-        let checksum = 0;
-        let nonZero = 0;
-        for (let i = 0; i < data.length; i += 16) {
-          checksum = (checksum + data[i] + data[i + 1] + data[i + 2] + data[i + 3]) | 0;
-          if (data[i + 3] > 0) nonZero++;
-        }
-        return `${nonZero}:${checksum}`;
-      });
-
-    const frameA = await sampleFrame();
-    expect(frameA.startsWith("0:")).toBe(false);
-    await expect.poll(sampleFrame, { timeout: 5000 }).not.toBe(frameA);
-
-    const lowerBlobs = page
-      .getByTestId("landing-lower-atmosphere-stage")
-      .getByTestId("landing-lower-blobs");
-    await expect(lowerBlobs).toHaveCount(1);
-    await expect(lowerBlobs.locator("[data-blob-orb]")).toHaveCount(7);
+    const edgeMotion = () => page.locator("#tools").evaluate(el => getComputedStyle(el, "::before").animationName);
+    if (await page.evaluate(() => CSS.supports("animation-timeline: view()"))) {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect.poll(edgeMotion).toBe("none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await expect.poll(edgeMotion).toBe("paper-sweep");
+    }
+    for (const section of ["#tools", "#match", "#built"]) {
+      await expect(page.locator(section)).toHaveCSS("mask-image", "none");
+      const content = page.locator(section + " > :first-child");
+      if (await page.evaluate(() => CSS.supports("animation-timeline: view()") && !matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+        await expect.poll(() => content.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(1);
+      }
+      await content.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(content).toHaveCSS("opacity", "1");
+    }
   });
 
   test("Evidence Bank uses a static paper grid without roaming orbs", async ({ page }) => {
@@ -157,7 +120,7 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
     await expect(page.getByTestId("workspace-atmosphere")).toHaveCount(0);
   });
 
-  test("Reduced motion disables .enter-once, .ambient-blob-* animations, .skeleton-pulse::after glint, .card-lift hover translate, and homepage dynamic waves", async ({
+  test("Reduced motion disables .enter-once, .ambient-blob-* animations, .skeleton-pulse::after glint, .card-lift hover translate, and showcase entrances", async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -165,15 +128,8 @@ test.describe("Clear-window homepage glass, dynamic Ember Ink waves, and workspa
 
     await page.goto("/");
     await page.waitForLoadState("networkidle");
-    await expect(page.getByTestId("atmosphere-static-fallback")).toBeVisible();
-    await expect(page.getByTestId("ascii-waves-canvas")).toHaveCount(0);
-    const homeBlobAnims = await page.evaluate(() =>
-      ["a", "b", "c", "d", "e", "f"].map((suffix) => {
-        const el = document.querySelector(`.ambient-blob-${suffix}`);
-        return el ? getComputedStyle(el).animationName : null;
-      }),
-    );
-    expect(homeBlobAnims.every((anim) => anim === "none")).toBe(true);
+    await expect(page.locator("#tools .inside")).toHaveCSS("animation-name", "none");
+    await expect(page.locator("#pause")).toBeHidden();
 
     const heroArt = page.locator(".artwork");
     await expect(heroArt).toBeVisible();

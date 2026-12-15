@@ -122,8 +122,9 @@ describe("Design tokens & Ember Ink taste invariants", () => {
     expect(homeSrc).toContain("<LandingShowcase");
     expect(homeSrc).not.toContain("<LandingAtmosphere");
     const showcaseSrc = fs.readFileSync(path.join(SRC_DIR, "components/landing/landing-showcase.tsx"), "utf8");
-    expect(showcaseSrc).toMatch(/data-testid="landing-hero-copy-glass"[\s\S]{0,120}glass-pane/);
-    expect(showcaseSrc).not.toMatch(/data-testid="landing-hero-copy-glass"[\s\S]{0,120}surface-glass/);
+    expect(showcaseSrc).toContain('className="heroCopy"');
+    expect(showcaseSrc).not.toContain("glass-pane");
+    expect(showcaseSrc).toContain("<CopperContours />");
     expect(homeSrc).toContain("ombre-bar");
   });
 

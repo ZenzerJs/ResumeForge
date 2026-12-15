@@ -192,8 +192,8 @@ export function InterviewHub({
                 onClick={() => setTrack(t.id)}
                 className={`min-h-11 sm:min-h-0 px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                   track === t.id
-                    ? "bg-primary/15 border-primary/40 text-primary"
-                    : "border-border bg-elevated/60 hover:bg-elevated text-muted-foreground hover:text-foreground"
+                    ? "studio-current border-outline"
+                    : "studio-secondary"
                 }`}
               >
                 {t.label}
@@ -230,8 +230,8 @@ export function InterviewHub({
                 onClick={() => setDifficulty(d)}
                 className={`min-h-11 sm:min-h-0 px-2.5 py-1 rounded-[6px] text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                   difficulty === d
-                    ? "bg-primary/15 border-primary/40 text-primary"
-                    : "border-border bg-elevated/60 hover:bg-elevated text-muted-foreground hover:text-foreground"
+                    ? "studio-current border-outline"
+                    : "studio-secondary"
                 }`}
               >
                 {d === "all" ? "All Levels" : d}
@@ -259,8 +259,8 @@ export function InterviewHub({
                   onClick={() => setTrack(t.id)}
                   className={`min-h-11 px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                     track === t.id
-                      ? "bg-primary/15 border-primary/40 text-primary"
-                      : "border-border bg-elevated/60 hover:bg-elevated text-muted-foreground hover:text-foreground"
+                      ? "studio-current border-outline"
+                      : "studio-secondary"
                   }`}
                 >
                   {t.label}
@@ -276,8 +276,8 @@ export function InterviewHub({
                   onClick={() => setDifficulty(d)}
                   className={`min-h-11 px-2.5 py-1 rounded-[6px] text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                     difficulty === d
-                      ? "bg-primary/15 border-primary/40 text-primary"
-                      : "border-border bg-elevated/60 hover:bg-elevated text-muted-foreground hover:text-foreground"
+                      ? "studio-current border-outline"
+                      : "studio-secondary"
                   }`}
                 >
                   {d === "all" ? "All Levels" : d}
@@ -299,8 +299,8 @@ export function InterviewHub({
               onClick={() => setCompany("all")}
               className={`min-h-11 sm:min-h-0 px-2.5 py-1 rounded-[6px] text-xs transition-colors flex-shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                 company === "all"
-                  ? "bg-primary/15 text-primary border-primary/40 font-semibold"
-                  : "bg-elevated/60 text-muted-foreground hover:text-foreground border-border hover:bg-elevated"
+                  ? "studio-current border-outline font-semibold"
+                  : "studio-secondary"
               }`}
             >
               All Companies
@@ -315,8 +315,8 @@ export function InterviewHub({
                   onClick={() => setCompany(isSelected ? "all" : c.slug)}
                   className={`inline-flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs transition-colors flex-shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
                     isSelected
-                      ? "bg-primary/15 text-primary border-primary/40 font-semibold"
-                      : "bg-elevated/60 text-muted-foreground hover:text-foreground border-border hover:bg-elevated"
+                      ? "studio-current border-outline font-semibold"
+                      : "studio-secondary"
                   }`}
                 >
                   {getCompanyLogo(c.slug, "w-3.5 h-3.5 flex-shrink-0 grayscale")}

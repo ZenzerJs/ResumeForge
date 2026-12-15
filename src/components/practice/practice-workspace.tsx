@@ -7,6 +7,7 @@ import { Briefcase, Sparkles } from "lucide-react";
 import { ALL_QUESTIONS, COMPANY_LOGOS } from "@/lib/interview/questionDatabase";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
@@ -279,8 +280,9 @@ export function PracticeWorkspace() {
         {mainTab === "questions" ? (
           <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-8 space-y-4">
             <PageHeader
-              title="Interview Prep"
+              title={<>Interview <em>Prep</em></>}
               description="Core algorithmic patterns, system design, and online assessments. Open a problem in the code runner when you want to write it."
+              actions={<StudioSpotArt variant="practice-empty" size={76} className="hidden sm:block" />}
             />
 
             {/* Contextual Tracked Job Selector */}
@@ -379,7 +381,7 @@ export function PracticeWorkspace() {
             tabs[next]?.click();
           }}
           className={cn(
-            "flex items-center gap-4 sm:gap-6 px-4 md:px-8 overflow-x-auto scrollbar-none",
+            "flex items-center gap-1.5 py-1.5 px-4 md:px-8 overflow-x-auto scrollbar-none",
             mainTab === "questions" && "mx-auto w-full max-w-6xl"
           )}
           data-testid="practice-main-tabs"
@@ -391,12 +393,7 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "questions" ? 0 : -1}
             onClick={() => openTab("questions")}
             data-testid="tab-technical-questions"
-            className={cn(
-              "min-h-11 shrink-0 whitespace-nowrap border-b-2 px-1 text-xs font-medium",
-              mainTab === "questions"
-                ? "border-primary text-foreground"
-                : "border-transparent text-text-secondary hover:text-foreground"
-            )}
+            className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs font-medium transition-colors"
           >
             Questions
           </button>
@@ -407,12 +404,7 @@ export function PracticeWorkspace() {
             tabIndex={mainTab === "runner" ? 0 : -1}
             onClick={() => openTab("runner")}
             data-testid="tab-code-runner"
-            className={cn(
-              "min-h-11 shrink-0 whitespace-nowrap border-b-2 px-1 text-xs font-medium",
-              mainTab === "runner"
-                ? "border-primary text-foreground"
-                : "border-transparent text-text-secondary hover:text-foreground"
-            )}
+            className="min-h-11 shrink-0 whitespace-nowrap px-3 text-xs font-medium transition-colors"
           >
             Code Runner
           </button>

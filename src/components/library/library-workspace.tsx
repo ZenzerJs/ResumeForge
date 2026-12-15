@@ -1812,9 +1812,9 @@ export function LibraryWorkspace() {
         </div>
         {/* Page Title Header */}
         <div className="space-y-6">
-          <div className={styles.heading}>
+          <div className={`${styles.heading} border-b border-hairline pb-5`}>
             <div>
-              <h1>Evidence Bank</h1>
+              <h1 className="studio-title">Evidence <em>Bank</em></h1>
               <p>
                 {empty
                   ? "Keep your projects, skills and experience in one place. Verify each detail before using it in a tailored resume."
@@ -1826,7 +1826,7 @@ export function LibraryWorkspace() {
                 <Link
                   href={tailorReturnContext.href}
                   data-testid="library-back-to-tailor-link"
-                  className="flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-body-dense font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-[6px] studio-secondary px-3.5 py-1.5 text-body-dense font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   <ArrowLeft className="h-4 w-4 shrink-0 text-primary" aria-hidden />
                   <span>{tailorReturnContext.label}</span>
@@ -1847,7 +1847,7 @@ export function LibraryWorkspace() {
                 type="button"
                 disabled={isImporting}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex min-h-11 sm:min-h-9 items-center gap-2 rounded-[6px] border border-hairline bg-elevated px-3.5 py-1.5 text-xs font-mono text-text-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+                className="flex min-h-11 sm:min-h-9 items-center gap-2 rounded-[6px] studio-secondary px-3.5 py-1.5 text-xs font-mono text-text-secondary transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
               >
                 {isImporting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden />
@@ -1942,12 +1942,12 @@ export function LibraryWorkspace() {
               ref={tabListRef}
               role="tablist"
               aria-label="Evidence views"
-              className="relative flex border-b border-hairline"
+              className="relative flex gap-1 border-b border-hairline"
             >
               <span
                 aria-hidden="true"
                 data-testid="library-tab-indicator"
-                className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-px origin-left rounded-full ombre-bar transition-transform duration-200 ease-out motion-reduce:transition-none"
+                className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-px origin-left rounded-full bg-outline transition-transform duration-200 ease-out motion-reduce:transition-none"
                 style={
                   tabIndicator
                     ? { transform: `translateX(${tabIndicator.left}px) scaleX(${tabIndicator.width})`, opacity: 1 }
@@ -1960,7 +1960,7 @@ export function LibraryWorkspace() {
                 {...getLibraryTabProps(0)}
                 aria-selected={activeTab === "library"}
                 onClick={() => handleTabChange("library")}
-                className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "library" ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors"
               >
                 Library
               </button>
@@ -1970,11 +1970,11 @@ export function LibraryWorkspace() {
                 {...getLibraryTabProps(1)}
                 aria-selected={activeTab === "review"}
                 onClick={() => handleTabChange("review")}
-                className={`min-h-11 px-4 py-2 text-sm font-semibold transition-colors ${activeTab === "review" ? "text-primary" : "text-muted-foreground hover:text-foreground"} flex items-center gap-2`}
+                className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors flex items-center gap-2"
               >
                 Review Queue
                 {reviewItems.length > 0 && (
-                  <span className="bg-primary text-primary-foreground text-xs font-bold px-1.5 py-0.5 rounded-full tabular-nums">
+                  <span className="bg-elevated text-foreground text-xs font-bold px-1.5 py-0.5 rounded-full tabular-nums">
                     {reviewItems.length}
                   </span>
                 )}

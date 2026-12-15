@@ -122,6 +122,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { AppShell } from "@/components/design-system/app-shell";
 import { PageHeader } from "@/components/design-system/page-header";
+import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { PageSkeleton } from "@/components/design-system/page-skeleton";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
 import { JD_PASTE_TEMPLATE, convertHtmlToCleanMarkdown } from "@/lib/ingestion/jd-format";
@@ -2361,7 +2362,7 @@ export function TailorWorkspace() {
     <AppShell variant="tailor">
       <div className="relative z-10 flex-1 pt-3 md:pt-8 pb-12 scroll-pb-20 px-4 md:px-8 max-w-[1600px] mx-auto w-full font-body-regular motion-reduce:[&_*]:transition-none motion-reduce:[&_.animate-spin]:animate-none motion-reduce:[&_.animate-pulse]:animate-none">
         <PageHeader
-          title="Tailor"
+          title={<em>Tailor</em>}
           className="mb-3 sm:mb-4 gap-3 md:flex-col md:items-stretch md:[&>div:last-child]:max-w-none md:[&>div:last-child]:justify-start 2xl:flex-row 2xl:items-center 2xl:[&>div:last-child]:justify-end 2xl:[&>div:last-child]:max-w-[75%]"
           statusBadge={
             isAutoScanning ? (
@@ -2742,11 +2743,12 @@ export function TailorWorkspace() {
             className="relative inline-flex max-w-full items-center gap-1 rounded-xl border p-1 glass-bar [&>button:focus-visible]:outline [&>button:focus-visible]:outline-2 [&>button:focus-visible]:outline-primary [&>button:focus-visible]:outline-offset-2"
             role="tablist"
             aria-label="Tailor views"
+            data-sliding={tabIndicator ? "" : undefined}
           >
             <span
               aria-hidden="true"
               data-testid="tailor-tab-indicator"
-              className={`pointer-events-none absolute left-0 top-0 rounded-lg border border-hairline bg-elevated shadow-[var(--shadow-1)] motion-reduce:transition-none ${
+              className={`pointer-events-none absolute left-0 top-0 rounded-lg border border-outline studio-current shadow-[inset_0_-3px_#d79c74] motion-reduce:transition-none ${
                 animateTabIndicator ? "transition-[transform,width,height] duration-200 ease-out" : ""
               }`}
               style={
@@ -3383,8 +3385,8 @@ export function TailorWorkspace() {
                       data-testid="job-subtab-original"
                       className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "original"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "studio-current border border-outline"
+                          : "studio-secondary"
                       }`}
                     >
                       Job input
@@ -3396,8 +3398,8 @@ export function TailorWorkspace() {
                       data-testid="job-subtab-structured"
                       className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "structured"
-                          ? "bg-elevated text-foreground font-medium"
-                          : "text-muted-foreground hover:text-foreground hover:bg-elevated/50"
+                          ? "studio-current border border-outline"
+                          : "studio-secondary"
                       }`}
                     >
                       Breakdown
@@ -3813,7 +3815,9 @@ export function TailorWorkspace() {
                   </div>
                 )}
                 {!isMatching && matches.length === 0 && (
-                  <div className="space-y-2 text-sm text-muted-foreground" data-testid="evidence-matches-empty">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 text-sm text-muted-foreground" data-testid="evidence-matches-empty">
+                    <StudioSpotArt variant="tailor-empty" size={96} className="self-center sm:self-auto" />
+                    <div className="space-y-2 min-w-0">
                     {verifiedEvidenceCount === 0 ? (
                       <>
                         <p>
@@ -3833,6 +3837,7 @@ export function TailorWorkspace() {
                         No Evidence Bank items matched these extracted requirements yet. Add matching skills in the Evidence Bank or click Re-Scan.
                       </p>
                     )}
+                    </div>
                   </div>
                 )}
                 {matches.map((m) => (

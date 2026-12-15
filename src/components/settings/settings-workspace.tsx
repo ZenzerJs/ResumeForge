@@ -576,7 +576,7 @@ export function SettingsWorkspace() {
       <div className="mx-auto w-full max-w-3xl flex-1 p-4 sm:p-6 md:p-8">
         <div className="space-y-6">
           <PageHeader
-            title={demoMode ? "Connect an AI provider for the demo" : "Connect an AI provider key (stored in this browser)"}
+            title={<>Connect an <em>AI provider</em> {demoMode ? "for the demo" : "key (stored in this browser)"}</>}
             description={
               demoMode
                 ? "Add a cloud provider API key to use AI. Resume drafts stay in this browser. Export a copy before clearing site data."
@@ -1042,7 +1042,7 @@ export function SettingsWorkspace() {
                       clearActiveApplicationContext();
                       void signOutAndRedirect("/");
                     }}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-md border border-hairline px-4 text-sm font-medium text-foreground hover:bg-elevated focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-md studio-secondary px-4 text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50"
                   >
                     <LogOut className="h-4 w-4" aria-hidden />
                     Sign Out
@@ -1096,14 +1096,14 @@ export function SettingsWorkspace() {
                 <div className="flex flex-wrap gap-2">
                   <Link
                     href="/login"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-md border border-hairline px-4 text-sm font-medium text-foreground hover:bg-elevated focus-visible:ring-2 focus-visible:ring-primary/60"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-md studio-secondary px-4 text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary/60"
                   >
                     <LogIn className="h-4 w-4" aria-hidden />
                     Sign In
                   </Link>
                   <Link
                     href="/login?mode=signup"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-primary/60"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-md studio-secondary px-4 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-primary/60"
                   >
                     Sign Up
                   </Link>
