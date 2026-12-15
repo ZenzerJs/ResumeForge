@@ -120,8 +120,7 @@ export interface WorkspaceAtmosphereProps {
 }
 
 /**
- * Layered fixed background for non-landing, non-editor workspaces:
- * lit ground ramp, 7 pure CSS roaming color orbs, and ombre top rule.
+ * The library uses a static dot grid to echo its paper preview.
  */
 export function WorkspaceAtmosphere({ variant }: WorkspaceAtmosphereProps) {
   if (variant === "landing" || variant === "editor") {
@@ -145,8 +144,19 @@ export function WorkspaceAtmosphere({ variant }: WorkspaceAtmosphereProps) {
         }}
       />
 
-      {/* 7 pure CSS roaming Ember Ink & Electric Blue orbs */}
-      <AmbientColorBlobs testId="ambient-floating-blobs" variant={variant} />
+      {variant === "library" ? (
+        <div
+          className="absolute inset-0"
+          data-testid="library-dot-grid"
+          style={{
+            backgroundImage: "radial-gradient(circle, rgb(208 197 185 / 0.095) 0.75px, transparent 1px)",
+            backgroundSize: "24px 24px",
+            maskImage: "linear-gradient(to bottom, black, transparent 85%)",
+          }}
+        />
+      ) : (
+        <AmbientColorBlobs testId="ambient-floating-blobs" variant={variant} />
+      )}
 
       {/* Ombre divider: TopNav provides the primary ombre-divider at its boundary; unconditional top-16 divider removed */}
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, DragEvent, ChangeEvent } from "react";
-import { Upload, FileText, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
+import { CloudUpload, Upload, FileText, ChevronDown, ChevronRight, CheckCircle2 } from "lucide-react";
 import type { ExtractedPdfEvidence } from "../../lib/evidence/pdfExtractor";
 import { extractTechnologies } from "@/lib/evidence/tech-extractor";
 import { convertExtractedPdfToEvidenceItems, type CreateEvidencePayload } from "@/lib/evidence/evidence-transform";
@@ -49,10 +49,11 @@ interface FileState {
 export type PdfEvidenceSaveItem = CreateEvidencePayload & { importId: string };
 
 interface Props {
+  welcome?: boolean;
   onComplete?: (items: PdfEvidenceSaveItem[]) => Promise<PdfEvidenceSaveItem[]>;
 }
 
-export function BulkPdfDropzone({ onComplete }: Props) {
+export function BulkPdfDropzone({ onComplete, welcome }: Props) {
   const [files, setFiles] = useState<FileState[]>([]);
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
   const [unselectedBullets, setUnselectedBullets] = useState<Record<string, boolean>>({});
@@ -197,17 +198,22 @@ export function BulkPdfDropzone({ onComplete }: Props) {
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="w-full rounded-xl p-8 text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+
+          className="flex w-full flex-col items-center justify-center gap-2 rounded-xl px-3 py-3 text-center focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-primary/25 bg-inset/80 text-primary group-hover:scale-105 transition-transform">
-            <Upload className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <p className="text-sm font-semibold text-foreground">
-            Drag and drop resume PDFs here, or click to select files
-          </p>
-          <p className="mt-1 text-xs font-mono text-muted-foreground">
-            Client-side PDF parsing · Extracts roles, projects &amp; impact bullets into your Evidence Bank
-          </p>
+          {welcome ? (
+            <span className="flex flex-col items-center gap-3 py-3 sm:py-6">
+              <CloudUpload className="size-9 text-primary" aria-hidden />
+              <span className="text-2xl font-bold tracking-tight">Start with your resume</span>
+              <span className="text-sm text-text-secondary">Drop a PDF here to find your experience.</span>
+              <span className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 font-semibold text-primary-foreground"><Upload className="size-4" aria-hidden />Choose a PDF</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-2 text-sm font-semibold">
+              <Upload className="size-4 text-primary" aria-hidden /> Import PDF
+              <span className="hidden font-normal text-text-secondary sm:inline">· Drop resumes here or choose files</span>
+            </span>
+          )}
         </button>
         <input
           id="bulk-pdf-upload-input"
