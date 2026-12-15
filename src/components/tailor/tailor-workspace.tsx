@@ -572,20 +572,21 @@ export function TailorWorkspace() {
   const editorModeRef = useRef<EditorModeParam | null>(editorMode);
   editorModeRef.current = editorMode;
 
-  const [stage, setStage] = useState<"evidence" | "finish" | null>(null);
+  const stage = searchParams.get("stage");
   const [focusedSkill, setFocusedSkill] = useState("");
   const evidenceOpen = activeTab === "job-info" && stage === "evidence";
   const finishOpen = activeTab === "overview" && stage === "finish";
   const selectTab = useCallback(
-    (nextTab: TailorWorkspaceTab, options?: { preserveReturnRoute?: boolean }) => {
-      setStage(null);
+    (nextTab: TailorWorkspaceTab, options?: { preserveReturnRoute?: boolean; stage?: "evidence" | "finish" }) => {
       setNavState((prev) => transitionTailorNavigation(prev, nextTab, options));
       if (accountScopeRef.current.scopeResolved !== false) {
         updateActiveApplicationContext({ tab: nextTab }, accountScopeRef.current);
       }
       if (typeof window !== "undefined") {
         const url = new URL(window.location.href);
-        if (url.searchParams.get("tab") !== nextTab) {
+        if (url.searchParams.get("tab") !== nextTab || url.searchParams.get("stage") !== (options?.stage ?? null)) {
+          if (options?.stage) url.searchParams.set("stage", options.stage);
+          else url.searchParams.delete("stage");
           url.searchParams.set("tab", nextTab);
           window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
         }
@@ -2210,7 +2211,7 @@ export function TailorWorkspace() {
     : !hasVerifiedEvidence ? "evidence" : !providerConfigStatus.ready ? "provider" : null;
 
   const handleJobSetup = () => {
-    if (evidenceOpen) setStage(null);
+    if (evidenceOpen) selectTab("job-info");
     if (activeTab !== "job-info") selectTab("job-info", { preserveReturnRoute: true });
     setJobInfoSubTab("original");
     if (hasJobDescription) {
@@ -2367,9 +2368,8 @@ export function TailorWorkspace() {
   }
 
   const openEvidence = () => {
-    selectTab("job-info");
+    selectTab("job-info", { stage: "evidence" });
     setJobInfoSubTab("original");
-    setStage("evidence");
   };
   const skills = extractedRequirements?.requiredSkills ?? [];
   const activeSkill = skills.includes(focusedSkill) ? focusedSkill : skills[0];
@@ -2538,7 +2538,7 @@ export function TailorWorkspace() {
               <button
                 type="button"
                 data-testid="clear-sample-job-btn"
-                onClick={() => { setStage(null); handleClearSampleJob(); }}
+                onClick={handleClearSampleJob}
                 className="min-h-8 inline-flex items-center gap-1 rounded-md border border-control bg-panel px-2.5 py-1 font-sans text-xs font-medium text-foreground hover:bg-elevated transition-colors"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2657,7 +2657,7 @@ export function TailorWorkspace() {
             </button>
             <button type="button" role="tab" id="tailor-tab-finish" data-testid="tailor-tab-finish"
               aria-controls="tailor-view-panel" {...getPrimaryTabProps(3)}
-              aria-selected={finishOpen} onClick={() => { selectTab("overview"); setStage("finish"); }}
+              aria-selected={finishOpen} onClick={() => selectTab("overview", { stage: "finish" })}
               className="relative z-10">
               <span className="stepNo" aria-hidden>04</span>Finish
             </button>
@@ -3441,7 +3441,7 @@ export function TailorWorkspace() {
                     <button
                       type="button"
                       aria-pressed={jobInfoSubTab === "original"}
-                      onClick={() => { setStage(null); setJobInfoSubTab("original"); }}
+                      onClick={() => { if (evidenceOpen) selectTab("job-info"); setJobInfoSubTab("original"); }}
                       data-testid="job-subtab-original"
                       className={`min-h-9 px-3 text-xs font-medium rounded-[4px] transition-colors ${
                         jobInfoSubTab === "original"

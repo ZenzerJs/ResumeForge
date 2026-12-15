@@ -6,7 +6,7 @@ import {
   Search,
   ExternalLink,
   Sparkles,
-  Building2,
+  Bookmark,
   MapPin,
   Calendar,
   CheckCircle2,
@@ -17,11 +17,11 @@ import {
   ChevronRight,
   DollarSign,
   Globe2,
-  Compass,
   SlidersHorizontal,
   AlertTriangle,
   Eye,
 } from "lucide-react";
+import { JobsMast } from "./jobs-mast";
 import { AppShell } from "@/components/design-system/app-shell";
 import { CommandButton } from "@/components/design-system/command-button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +34,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { buildTailorNewJobHref } from "@/lib/tailor/application-context";
 import { TrackerSubNav } from "@/components/tracker/tracker-sub-nav";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
 import { fetchEvidenceCached } from "@/lib/client-cache";
@@ -216,6 +217,7 @@ export function DiscoverFeed() {
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -400,6 +402,7 @@ export function DiscoverFeed() {
 
     try {
       setIsLoading(true);
+      setFeedError(null);
       const effectiveSort =
         evidenceChecked && !hasEvidence && clientSkills.length === 0 && sortOrder === "blended"
           ? "newest"
@@ -464,13 +467,13 @@ export function DiscoverFeed() {
           (typeof json?.message === "string" && json.message) ||
           (typeof json?.error === "string" && json.error) ||
           `Failed to load discovered jobs (HTTP ${res.status}).`;
-        setNotification({ message: errMsg, tone: "error" });
+        setFeedError(errMsg === "Failed to fetch ingested jobs" ? "The feed is unavailable. Your filters are still in place." : errMsg);
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       console.error("Failed to fetch connector jobs:", err);
       if (!controller.signal.aborted) {
-        setNotification({ message: "Network error loading discovered jobs.", tone: "error" });
+        setFeedError("Check your connection and try again.");
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -743,48 +746,37 @@ export function DiscoverFeed() {
 
   return (
     <AppShell variant="tracker" layout="page">
-      <TrackerSubNav
-        actions={
-          <CommandButton
-            variant="secondary"
-            size="sm"
-            disabled={isSyncing}
-            onClick={handleSyncPublicFeeds}
-            aria-label={isSyncing ? "Syncing public feeds" : "Sync public feeds"}
-            data-testid="sync-connectors-btn"
-          >
-            {isSyncing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            {isSyncing ? "Syncing Feeds…" : "Sync Public Feeds"}
-          </CommandButton>
-        }
-      />
-
-      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
-        <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl surface-raised edge-glow p-4 sm:p-6">
-          <div className="flex min-w-0 items-start gap-3 border-l-2 border-primary pl-3 sm:gap-4 sm:pl-4">
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary sm:h-12 sm:w-12"
-              aria-hidden="true"
+      <div className="jobsBoard">
+        <JobsMast
+          title={<>Discovered <em>Jobs</em></>}
+          description="Preview a posting, save it to Applications, then tailor your resume."
+        >
+          {feedError ? <MapPin size={36} strokeWidth={1.3} /> : (
+            <>
+              <span>Open roles</span>
+              <strong>{isLoading ? "..." : totalJobs.toLocaleString("en-US")}</strong>
+            </>
+          )}
+        </JobsMast>
+        <TrackerSubNav
+          actions={
+            <CommandButton
+              variant="secondary"
+              size="sm"
+              disabled={isSyncing}
+              onClick={handleSyncPublicFeeds}
+              aria-label={isSyncing ? "Syncing public feeds" : "Sync public feeds"}
+              data-testid="sync-connectors-btn"
             >
-              <Compass className="h-6 w-6" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-2xl font-bold tracking-tight text-rf-cloud md:text-3xl">
-                Discovered Jobs
-              </h2>
-              <p className="max-w-2xl text-sm text-text-secondary">
-                Explore roles from public job boards and save the ones you want to pursue.
-              </p>
-            </div>
-          </div>
-          <span className="rounded-full border glass-bar px-3 py-1.5 text-xs font-semibold tabular-nums text-rf-cloud">
-            {totalJobs} {totalJobs === 1 ? "role" : "roles"}
-          </span>
-        </header>
+              {isSyncing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">{isSyncing ? "Syncing…" : "Sync feeds"}</span>
+            </CommandButton>
+          }
+        />
 
         {notification ? (
           <div
@@ -818,43 +810,9 @@ export function DiscoverFeed() {
           </div>
         ) : null}
 
-        {/* Curated Company Quick-Filter Chips */}
-        <div
-          className="flex flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible items-center gap-2 rounded-xl border glass-bar px-3 py-2 sm:px-4 sm:py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          data-testid="curated-company-chips"
-        >
-          <span className="shrink-0 whitespace-nowrap text-xs font-mono uppercase tracking-wider text-muted-foreground mr-1">
-            Featured Boards:
-          </span>
-          {CURATED_COMPANIES.map((company) => {
-            const isActive =
-              company.query === ""
-                ? companyFilter === ""
-                : companyFilter.toLowerCase() === company.query.toLowerCase();
-            return (
-              <button
-                key={company.label}
-                type="button"
-                onClick={() =>
-                  setCompanyFilter(isActive && company.query !== "" ? "" : company.query)
-                }
-                aria-pressed={isActive}
-                data-testid={`curated-chip-${(company.query || "all").toLowerCase()}`}
-                className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                  isActive
-                    ? "border border-primary/50 bg-primary/15 text-primary"
-                    : "border border-hairline bg-inset text-text-secondary hover:border-control hover:text-foreground"
-                }`}
-              >
-                <span>{company.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         {/* Filter Toolbar */}
-        <div className="flex flex-col gap-3 rounded-xl surface-raised p-4">
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="jobsToolbar flex flex-col gap-3">
+          <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
             <div className="relative w-full lg:min-w-[220px] lg:flex-1">
               <label htmlFor="discover-search-input" className="sr-only">
                 Search company, role, or keywords
@@ -968,7 +926,7 @@ export function DiscoverFeed() {
                   <button
                     type="button"
                     data-testid="discover-more-filters-btn"
-                    className={`col-span-2 sm:col-span-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    className={`min-w-0 inline-flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       activeSecondaryFilterCount > 0
                         ? "border-primary/50 bg-primary/15 text-primary"
                         : "border-hairline bg-rf-elevated text-rf-cloud hover:border-control hover:text-foreground"
@@ -1141,6 +1099,45 @@ export function DiscoverFeed() {
           </div>
         </div>
 
+        {/* Curated Company Quick-Filter Chips */}
+        <div
+          className="flex flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible items-center gap-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-testid="curated-company-chips"
+        >
+          <span className="shrink-0 whitespace-nowrap text-xs font-mono uppercase tracking-wider text-muted-foreground mr-1">
+            Boards
+          </span>
+          {CURATED_COMPANIES.map((company) => {
+            const isActive =
+              company.query === ""
+                ? companyFilter === ""
+                : companyFilter.toLowerCase() === company.query.toLowerCase();
+            return (
+              <button
+                key={company.label}
+                type="button"
+                onClick={() =>
+                  setCompanyFilter(isActive && company.query !== "" ? "" : company.query)
+                }
+                aria-pressed={isActive}
+                data-testid={`curated-chip-${(company.query || "all").toLowerCase()}`}
+                className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                  isActive
+                    ? "border border-primary/50 bg-primary/15 text-primary"
+                    : "border border-hairline bg-inset text-text-secondary hover:border-control hover:text-foreground"
+                }`}
+              >
+                <span>{company.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="jobsResultLabel" role="status">
+          {isLoading ? "Finding roles…" : feedError ? "Feed unavailable" :
+            `${totalJobs.toLocaleString("en-US")} ${totalJobs === 1 ? "role" : "roles"}`}
+        </div>
+
         {/* Listings Grid */}
         {isLoading ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -1177,9 +1174,20 @@ export function DiscoverFeed() {
               </div>
             ))}
           </div>
+        ) : feedError ? (
+          <div className="jobsEmpty" role="alert">
+            <h3>We couldn’t load the job board.</h3>
+            <p>{feedError}</p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <CommandButton onClick={() => void fetchIngestedJobs()}>Try again</CommandButton>
+              <Link href={buildTailorNewJobHref({ tab: "job-info" })} className="studio-secondary inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-medium">
+                Paste a job in Tailor
+              </Link>
+            </div>
+          </div>
         ) : jobs.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-xl border-dashed surface-raised p-12 text-center">
-            <Building2 className="h-10 w-10 text-muted-foreground" />
+          <div className="jobsEmpty">
+
             <h3 className="text-sm font-semibold text-foreground">
               {hasAnyActiveFilter ? "No jobs match your filters" : "No discovered jobs yet"}
             </h3>
@@ -1193,7 +1201,7 @@ export function DiscoverFeed() {
               </ul>
             )}
             <p className="max-w-sm text-sm text-muted-foreground">
-              Try adjusting your city, radius, salary, or workplace filters, or click &quot;Sync Feeds Now&quot; to fetch new roles.
+              {hasAnyActiveFilter ? "Clear a filter or broaden your search to see more roles." : "Sync your public feeds to check for new openings."}
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
               {hasAnyActiveFilter && (
@@ -1223,7 +1231,7 @@ export function DiscoverFeed() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="jobListings">
             {jobs.map((j) => {
               const salaryStr = formatSalary(j);
               const trackedJobId = j.trackedJob?.id;
@@ -1235,11 +1243,11 @@ export function DiscoverFeed() {
               return (
                 <div
                   key={j.id}
-                  className="cv-card flex flex-col justify-between gap-4 rounded-xl surface-raised card-lift p-4"
+                  className="jobListing"
                   data-testid={`job-card-${j.id}`}
                 >
-                  <div className="min-w-0 flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="jobListingBody">
+                    <div className="jobCompany">
                       <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-text-secondary">
                         <CompanyAvatar company={j.companyName} />
                         <span className="break-words">{j.companyName}</span>
@@ -1278,7 +1286,7 @@ export function DiscoverFeed() {
                       const matchedClientSkills = meta?.matchedClientSkills ?? [];
                       const clientSkillPct = meta?.clientSkillPct ?? null;
                       return (
-                        <div className="flex flex-wrap items-center gap-2 my-0.5">
+                        <div className="jobEvidence flex flex-wrap items-center gap-2">
                           {hasEvidence ? (
                             <div className="flex items-center gap-2 [&_svg]:[filter:drop-shadow(0_0_10px_rgb(var(--accent-contrast)/0.45))]">
                               <FitPercentageDial
@@ -1321,10 +1329,10 @@ export function DiscoverFeed() {
                       );
                     })()}
 
-                    <div className="mt-1 flex flex-col gap-1 font-mono text-xs text-muted-foreground">
+                    <div className="jobDetails flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
                       <span className="flex items-center gap-1.5">
                         <MapPin className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                        {j.location || "Remote / Canada"}
+                        {j.location || "Location not listed"}
                         {j.workplaceType && j.workplaceType !== "UNSPECIFIED" ? (
                           <span className="rounded bg-inset border border-hairline px-1.5 py-0.2 text-xs text-text-secondary lowercase">
                             ({j.workplaceType})
@@ -1369,7 +1377,7 @@ export function DiscoverFeed() {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 text-xs">
+                  <div className="jobActions">
                     <div className="flex flex-wrap items-center gap-3">
                       <button
                         type="button"
@@ -1378,7 +1386,7 @@ export function DiscoverFeed() {
                         className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 font-medium text-text-secondary transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                       >
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        Preview JD
+                        Preview
                       </button>
                       {isSafeHref(j.applyUrl) ? (
                         <a
@@ -1388,7 +1396,7 @@ export function DiscoverFeed() {
                           className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 text-text-secondary transition-colors hover:text-foreground"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          Apply Link
+                          Apply
                         </a>
                       ) : (
                         <span className="font-mono text-muted-foreground">No Link</span>
@@ -1402,20 +1410,20 @@ export function DiscoverFeed() {
                         data-testid={`in-tracker-btn-${j.id}`}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        In Tracker
+                        Tailor resume
                       </Link>
                     ) : (
                       <button
                         type="button"
                         disabled={promotingId === j.id}
                         onClick={() => handlePromoteJob(j)}
-                        className="flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-xs font-bold text-primary-foreground btn-glow active:scale-[0.98] hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50"
+                        className="studio-secondary jobSave"
                         data-testid={`promote-btn-${j.id}`}
                       >
                         {promotingId === j.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
+                          <Bookmark className="h-3.5 w-3.5" aria-hidden />
                         )}
                         Save to Tracker
                       </button>
@@ -1428,7 +1436,7 @@ export function DiscoverFeed() {
         )}
 
         {/* Pagination */}
-        {!isLoading && totalJobs > 0 && (
+        {!isLoading && !feedError && totalJobs > 0 && (
           <div className="flex items-center justify-between gap-2 border-t border-hairline py-4">
             <button
               type="button"
@@ -1476,7 +1484,7 @@ export function DiscoverFeed() {
                 <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-secondary">
                   <span className="font-semibold text-foreground">{previewJob.companyName}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{previewJob.location || "Remote / Canada"}</span>
+                  <span>{previewJob.location || "Location not listed"}</span>
                   {formatSalary(previewJob) ? (
                     <>
                       <span aria-hidden="true">·</span>

@@ -497,7 +497,7 @@ export function JobDetailPane({
         )}
 
           {/* Detail Header Card */}
-          <div className="surface-raised edge-glow rounded-[10px] p-4 sm:p-6">
+          <div className="border-b border-hairline pb-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
               <CompanyAvatar company={job.company} className="h-14 w-14 sm:h-16 sm:w-16 text-2xl sm:text-3xl shrink-0" />
               <div className="min-w-0 flex-1">
@@ -631,7 +631,7 @@ export function JobDetailPane({
             {/* Left Sub-column: Match & Notes */}
             <div className="xl:col-span-1 space-y-6">
               {/* Match Score Module */}
-              <div className="surface-raised rounded-[10px] p-5" data-testid="evidence-match-card">
+              <div className="border-b border-hairline pb-5" data-testid="evidence-match-card">
                 <details className="group" open>
                   <summary className="flex justify-between items-center cursor-pointer mb-4 border-b border-border pb-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
                     <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
@@ -778,7 +778,7 @@ export function JobDetailPane({
               </div>
 
               {/* Technical Interview & OA Practice Problems Module */}
-              <div className="surface-raised rounded-[10px] p-5">
+              <div className="border-b border-hairline pb-5">
                 <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-border pb-2">
                   <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
                     <Code2 className="w-3.5 h-3.5 text-primary" />
@@ -838,7 +838,7 @@ export function JobDetailPane({
 
               {/* Notes Module */}
               {showNotes && (
-                <div className="surface-raised rounded-[10px] p-5 flex flex-col">
+                <div className="border-b border-hairline pb-5 flex flex-col">
                   <h3 className="font-section-label text-xs text-on-surface-variant mb-3 border-b border-border pb-2 uppercase tracking-widest">
                     NOTES
                   </h3>
@@ -884,7 +884,7 @@ export function JobDetailPane({
             {/* Right Sub-column: Skills & Requirements + Job Details */}
             <div className="xl:col-span-2 space-y-6 flex flex-col">
               {/* Stable Skills & Requirements Module */}
-              <div className="surface-raised rounded-[10px] p-5" data-testid="skills-and-requirements-card">
+              <div className="border-b border-hairline pb-5" data-testid="skills-and-requirements-card">
                 <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-border pb-2">
                   <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
                     Skills &amp; requirements
@@ -977,7 +977,7 @@ export function JobDetailPane({
                 )}
               </div>
 
-              <div className="surface-raised rounded-[10px] p-6 flex-1 flex flex-col">
+              <div className="pb-6 flex-1 flex flex-col">
                 <div className="flex justify-between items-center mb-4 border-b border-border pb-2">
                   <h3 className="font-section-label text-xs text-on-surface-variant uppercase tracking-widest">
                     JOB DETAILS
@@ -1112,7 +1112,7 @@ export function JobDetailPane({
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col overflow-hidden surface-raised edge-glow border-0 relative" data-testid="job-detail-pane">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-inset border-0 relative" data-testid="job-detail-pane">
         {content}
       </div>
       {applySheetOpen && (

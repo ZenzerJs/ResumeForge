@@ -51,6 +51,17 @@ for (const size of [{ name: "desktop", width: 1440, height: 900 }, { name: "tabl
     await expect(heading).toBeVisible(); await expect(page.getByRole("banner")).toBeVisible(); await expect(page.getByTestId("tracker-tab-feed")).toBeVisible();
     const bounds = await page.evaluate(() => ({ header: document.querySelector("header")!.getBoundingClientRect().bottom, heading: Array.from(document.querySelectorAll("h1,h2")).find(e => e.textContent?.includes("Discovered Jobs"))!.getBoundingClientRect().top }));
     expect(bounds.heading).toBeGreaterThanOrEqual(bounds.header);
+    const active = page.getByTestId("tracker-tab-feed");
+    await expect(active).toHaveAttribute("aria-current", "page");
+    await expect(active).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(page.locator("main h1")).toHaveCount(1);
+    await expect.poll(async () => {
+      const line = await page.getByTestId("tracker-sub-nav-indicator").boundingBox();
+      const tab = await active.boundingBox();
+      if (!line || !tab) return false;
+      return Math.abs(line.x - tab.x) < 1 && Math.abs(line.width - tab.width) < 1
+        && Math.abs(line.y + line.height - tab.y - tab.height) < 1;
+    }).toBe(true);
     await screenshot(page, `${size.name}-top.png`);
     const before = await page.getByTestId("job-card-job-1").evaluate(e => e.getBoundingClientRect().top);
     await page.mouse.move(size.width / 2, size.height * 0.7); await page.mouse.wheel(0, 700);
@@ -122,4 +133,48 @@ test("outcomes page scrolls to the final variant", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50);
   await page.getByText("Synthetic variant 49", { exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByText("Synthetic variant 49", { exact: true })).toBeInViewport();
+});
+
+test("Jobs opens Discover and a feed failure can be retried without clearing filters", async ({page}) => {
+  await mocks(page);
+  await page.goto("/tracker");
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", {name:"Jobs"}).click();
+  await expect(page).toHaveURL(url => url.pathname === "/tracker/feed");
+  await expect(page.getByTestId("job-card-job-1")).toBeVisible();
+  await page.route("**/api/connectors/jobs?**", route => route.fulfill({
+    status: 503, json: {success:false, message:"Feed temporarily offline"}
+  }), { times:1 });
+  await page.getByTestId("discover-search-input").fill("Stripe");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Feed temporarily offline");
+  await expect(page.getByText("No jobs match your filters")).toHaveCount(0);
+  await page.getByRole("button", {name:"Try again"}).click();
+  await expect(page.getByTestId("job-card-job-1")).toBeVisible();
+  await expect(page.getByTestId("discover-search-input")).toHaveValue("Stripe");
+  await page.getByTestId("tracker-tab-all").click();
+  await expect(page.getByTestId("tracker-job-list")).toBeVisible();
+});
+
+test("application views keep a single heading and show stage-specific content", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await mocks(page);
+  await page.goto("/tracker");
+  for (const [tab, title] of [
+    ["all", "All Applications"],
+    ["applied", "Applied Jobs"],
+    ["saved", "Saved Jobs"],
+    ["outcomes", "Pipeline Outcomes"],
+  ]) {
+    const link = page.getByTestId("tracker-tab-" + tab);
+    await link.click();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("main h1")).toHaveText(title);
+    await noOverflow(page);
+    if (tab === "applied") {
+      await expect(page.getByTestId("tracker-empty-state")).toContainText("No submissions yet");
+    } else if (tab === "outcomes") {
+      await expect(page.getByTestId("outcome-funnel")).toContainText("20%");
+    } else {
+      await expect(page.getByTestId("tracker-job-list")).toContainText("Tracked Engineer");
+    }
+  }
 });

@@ -44,7 +44,7 @@ import {
 export const PRIMARY_NAV_LINKS = [
   { href: "/editor", label: "Editor", icon: Edit },
   { href: "/library", label: "Evidence Bank", icon: Database },
-  { href: "/tracker", label: "Jobs", icon: Briefcase },
+  { href: "/tracker/feed", label: "Jobs", icon: Briefcase },
   { href: "/tailor", label: "Tailor", icon: Sparkles },
   { href: "/practice", label: "Practice", icon: Code2 },
 ] as const;
@@ -246,6 +246,10 @@ function NavUtilities({
 export function TopNav({ actions, badge, compact = false }: TopNavProps) {
   const pathname = usePathname();
   const currentPath = pathname ?? "";
+  const isCurrentDestination = (href: string) => {
+    const root = href === "/tracker/feed" ? "/tracker" : href;
+    return currentPath === root || currentPath.startsWith(`${root}/`);
+  };
   const { initialSession, initialDemoConfig } = useInitialSession();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<SessionUser | null | undefined>(
@@ -389,7 +393,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
         aria-label="Primary navigation"
       >
         {PRIMARY_NAV_LINKS.map(({ href, label, icon: Icon }) => {
-          const isActive = currentPath === href || currentPath.startsWith(`${href}/`);
+          const isActive = isCurrentDestination(href);
           const resolvedHref = href === "/tailor" ? tailorHref : href;
           return (
             <Link
@@ -476,7 +480,7 @@ export function TopNav({ actions, badge, compact = false }: TopNavProps) {
           </SheetHeader>
           <nav aria-label="Mobile navigation" className="mt-4 flex flex-col gap-1">
             {MOBILE_NAV_LINKS.map(({ href, label, icon: Icon }) => {
-              const isActive = currentPath === href || currentPath.startsWith(`${href}/`);
+              const isActive = isCurrentDestination(href);
               const resolvedHref = href === "/tailor" ? tailorHref : href;
               return (
                 <Link

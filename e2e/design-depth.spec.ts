@@ -105,7 +105,7 @@ test.describe("Landing showcase and workspace depth", () => {
       const atmosphere = page.getByTestId("workspace-atmosphere");
       await expect(atmosphere).toHaveCount(1);
       const blobs = atmosphere.getByTestId("ambient-floating-blobs");
-      if (route === "/tailor") {
+      if (route === "/tailor" || route.startsWith("/tracker")) {
         await expect(blobs).toHaveCount(0);
         continue;
       }
