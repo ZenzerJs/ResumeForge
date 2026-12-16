@@ -4,6 +4,7 @@ process.env.DATABASE_URL ||=
   "postgresql://resumeforge:resumeforge@localhost:5432/resumeforge";
 
 export const DEMO_SPECS = [
+  "product-film.spec.ts",
   "contrast-logos-verification.spec.ts",
   "jobs-polish-verification.spec.ts",
   "mobile-tablet-verification.spec.ts",
