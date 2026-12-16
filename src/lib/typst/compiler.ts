@@ -1,3 +1,4 @@
+import { prepareResumeForDisplay } from "./resume-emphasis";
 import type { TypstWorkerRequest, TypstWorkerResponse } from "./compiler.worker";
 
 export interface CompileSuccessResult {
@@ -279,7 +280,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
       instance.postMessage({
         id: next.id,
         kind: next.kind,
-        source: next.source,
+        source: prepareResumeForDisplay(next.source),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to dispatch Typst compilation.";

@@ -355,13 +355,17 @@ export function parseTypstToStructuredModel(source: string): StructuredResumeMod
       .split(/\s*#sym\.dot\s*/)
       .map((part) => part.trim())
       .filter(Boolean);
-    for (const part of contactParts) {
+    for (const [index, part] of contactParts.entries()) {
       if (part.startsWith("#link(")) continue;
+      // Canonical contacts are location, email, phone, then profile links.
+      // A partially edited number or extension must survive switching modes.
+      const phoneSlot = contactParts[index - 1]?.startsWith('#link("mailto:') ||
+        (Boolean(location) && !part.startsWith("#"));
       const isPhonePart =
         part.replace(/\D/g, "").length >= 7 &&
         /^(?:\\?\+?\s*[\d(][\d\s().\\-]{5,}\d)$/.test(part);
-      if (!phone && isPhonePart) {
-        phone = decodeTypstContent(part);
+      if (!phone && (phoneSlot || isPhonePart || part.startsWith("#box["))) {
+        phone = decodeTypstContent(part.replace(/^#box\[(.*)\]$/, "$1"));
       } else if (!location && !part.includes("#")) {
         location = decodeTypstContent(part);
       }
@@ -702,7 +706,7 @@ ${model.headline?.trim() ? (airy ? `  #text(size: 13pt, fill: rgb("${accent}"))[
     ${[
       model.location && typstContent(model.location),
       model.email && `#link(${typstString(`mailto:${model.email}`)})[${escapedEmailDisplay}]`,
-      model.phone && typstContent(model.phone),
+      model.phone && (model.location || model.email ? typstContent(model.phone) : "#box[" + typstContent(model.phone) + "]"),
       githubClean && `#link(${typstString(`https://${githubClean}`)})[${typstContent(githubClean)}]`,
       linkedinClean && `#link(${typstString(`https://${linkedinClean}`)})[${typstContent(linkedinClean)}]`,
     ]
