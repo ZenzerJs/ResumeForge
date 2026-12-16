@@ -14,6 +14,7 @@ import {
   type ResolvedEvidenceRegistry,
 } from "@/lib/ai/patch-schema";
 import { validateAndBuildPatchCitations } from "@/lib/ai/patch-citations";
+import { assessPatchClaim } from "@/lib/ai/claim-review";
 import { applyPatchProposals } from "@/lib/ai/patch-application";
 import {
   assertCanApplyPatches,
@@ -146,7 +147,14 @@ function jobHash(job: { id: string; userId: string | null; company: string | nul
 }
 type EvidenceSnapshot = { id: string; userId?: string | null; type?: string; status: string; title: string; organization: string | null; dates: string | null; verifiedSummary: string; tags: string; bullets: Array<{ id: string; evidenceId?: string; text: string; verified: boolean; orderIndex: number; technologies: string; roleAffinity: string }> };
 function evidenceHash(rows: EvidenceSnapshot[], proposals: PatchProposal[]) {
-  const evidenceIds = [...new Set(proposals.flatMap(p => p.evidenceIds))].sort();
+  const citedIds = new Set(proposals.flatMap(p => p.evidenceIds));
+  for (const proposal of proposals) {
+    for (const { evidenceId, bulletId } of proposal.citations ?? []) {
+      if (evidenceId) citedIds.add(evidenceId);
+      if (bulletId) citedIds.add(bulletId);
+    }
+  }
+  const evidenceIds = [...citedIds].sort();
   const map = new Map(rows.map(row => [row.id, row]));
   const refs = evidenceIds.map(id => {
     const ev = map.get(id);
@@ -263,6 +271,9 @@ export async function createDiagnosticProposalBatch(input: {
     prefixLength = Math.min(prefixLength, anchorLineStart);
     let suffixLength = 0;
     while (suffixLength < source.length - prefixLength && suffixLength < nextSource.length - prefixLength && source[source.length - suffixLength - 1] === nextSource[nextSource.length - suffixLength - 1]) suffixLength += 1;
+    // Keep the complete claim for validation even when both versions end in the same unit.
+    const claimStart = nextSource.indexOf(evidence.verifiedSummary, nextSource.indexOf(anchor) + anchor.length);
+    if (claimStart >= 0) suffixLength = Math.min(suffixLength, nextSource.length - claimStart - evidence.verifiedSummary.length);
     const before = source.slice(prefixLength, source.length - suffixLength);
     const after = nextSource.slice(prefixLength, nextSource.length - suffixLength);
     if (!before.trim()) {
@@ -271,7 +282,7 @@ export async function createDiagnosticProposalBatch(input: {
     proposals.push(PatchProposalSchema.parse({
       id: randomUUID(), operation: "MODIFY_BULLET", targetSection: "experience", targetId: bullet.id,
       before, after, evidenceIds: [evidence.id, bullet.id],
-      citations: [{ evidenceId: evidence.id, bulletId: bullet.id }],
+      citations: [{ evidenceId: evidence.id }, { evidenceId: evidence.id, bulletId: bullet.id }],
       rationale: "Reconstructed from verified Evidence Bank summary.", confidence: 1,
     }));
   }
@@ -311,6 +322,7 @@ export async function createProposalBatch(input: CreateBatchInput): Promise<{ ba
       throw new PatchBatchError("evidence_changed", "Source changed while proposals were generated. Generate again.", { httpStatus: 409 });
     }
     validateProposalCitations(proposals, evidence, input.userId);
+    const verified = validateProposalClaims(proposals, evidence);
     const validationContext = buildServerValidationContext(master, evidence, input.userId);
     const revisionToken = sha({ mHash, jHash, cHash, proposals });
     const batch = await tx.patchProposalBatch.create({ data: {
@@ -321,10 +333,22 @@ export async function createProposalBatch(input: CreateBatchInput): Promise<{ ba
     } });
     return {
       batch: { batchId: batch.id, revisionToken, baseTypstSource: master.typstSource, jobId: job.id, evidenceRevision: validationContext.revision },
-      verified: proposals,
+      verified,
       gaps,
       validationContext,
     };
+  });
+}
+
+function validateProposalClaims(proposals: PatchProposal[], evidence: EvidenceSnapshot[]) {
+  return proposals.map(proposal => {
+    const claim = assessPatchClaim(proposal, evidence);
+    if (claim.kind === "unsupported") {
+      throw new PatchBatchError("evidence_unavailable", claim.reason, {
+        recoveryAction: "Reject the unsupported change or verify its source and generate new proposals.",
+      });
+    }
+    return { ...proposal, claimReview: claim };
   });
 }
 
@@ -404,6 +428,7 @@ export async function applyProposalBatch(input: ApplyBatchInput) {
     if (selected.length !== selectedSet.size) {
       throw new PatchBatchError("stale_resume_or_job", "Unknown proposal ID.", { httpStatus: 409 });
     }
+    validateProposalClaims(selected, evidence);
     let reconstructed;
     try {
       reconstructed = applyPatchProposals(master.typstSource, selected);
