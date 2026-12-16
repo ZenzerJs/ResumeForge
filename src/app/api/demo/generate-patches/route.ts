@@ -1,8 +1,9 @@
+import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ProviderConfigSchema, type EvidenceItemForPrompt } from "@/lib/ai/types";
 import { generatePatchProposals } from "@/lib/ai/gateway";
-import { PatchResponseSchema, verifyEvidenceCitations } from "@/lib/ai/patch-schema";
+import { PatchResponseSchema, createVerifiedEvidenceRegistry, verifyEvidenceCitations } from "@/lib/ai/patch-schema";
 import { sanitizeError } from "@/lib/ai/redact";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
@@ -95,9 +96,10 @@ export async function POST(request: Request) {
     } catch (error) {
       return NextResponse.json({ success: false, error: sanitizeError(`AI output did not match the Patch schema: ${error instanceof Error ? error.message : String(error)}`) }, { status: 422 });
     }
-    const evidenceIds = new Set(activeEvidence.map((item) => item.id));
-    const bulletIds = new Set(activeEvidence.flatMap((item) => item.bullets.map((bullet) => bullet.id)));
-    const verified = verifyEvidenceCitations(response, evidenceIds, bulletIds);
+    const verified = reviewVerifiedClaims(
+      verifyEvidenceCitations(response, createVerifiedEvidenceRegistry(activeEvidence)),
+      activeEvidence, input.jobRequirements.requiredSkills
+    );
     return NextResponse.json({
       success: true,
       data: {

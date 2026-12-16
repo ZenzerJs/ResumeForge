@@ -1,3 +1,4 @@
+import { reviewVerifiedClaims } from "@/lib/ai/claim-review";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ProviderConfigSchema, type EvidenceItemForPrompt } from "@/lib/ai/types";
@@ -200,7 +201,9 @@ export async function POST(request: Request) {
     }
 
     // Apply evidence citation verification (Amendment 1: whole-patch rejection)
-    const verificationResult = verifyEvidenceCitations(parsedResponse, registry);
+    const verificationResult = reviewVerifiedClaims(
+      verifyEvidenceCitations(parsedResponse, registry), activeEvidence, jobRequirements.requiredSkills
+    );
 
     const batchResult = context && verificationResult.verified.length > 0 ? await createProposalBatch({
       userId,
