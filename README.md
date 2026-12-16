@@ -18,7 +18,9 @@ Tailor a protected Master Resume to each job description with cited diffs, a det
 
 <br />
 
-<img src="docs/demo.gif" alt="Animated walkthrough of the ResumeForge landing page and Ember Ink workspace preview" width="850" />
+<a href="https://resumeforge.studio/landing/resumeforge.mp4"><img src="public/landing/resumeforge.webp" alt="Watch ResumeForge check a proposed 35% improvement against a measured 35 ms reduction" width="850" /></a>
+
+**[Watch the 51-second demo](https://resumeforge.studio/landing/resumeforge.mp4)** · Silent MP4 · [Try ResumeForge](https://resumeforge.studio/)
 
 *Tailor your resume. Keep every claim true. Local-first · Bring your own AI key · Open source.*
 
@@ -41,7 +43,9 @@ ResumeForge treats resume tailoring like version-controlled software engineering
 
 ## <img src="docs/icons/video.svg" width="20" height="20" alt="" align="absmiddle" /> Video Walkthrough
 
-Watch the full flow—blocked unverified claims, explicit skill gaps, cited diff approval, and 1-page Typst PDF export:
+In the [short demo](https://resumeforge.studio/landing/resumeforge.mp4), Alex’s project notes show that caching reduced response time from 120 ms to 85 ms. ResumeForge blocks a suggested 35% claim. Alex approves the measured 35 ms reduction and exports a one-page PDF.
+
+The longer walkthrough below also covers skill gaps, cited edits, and PDF export.
 
 <div align="center">
 

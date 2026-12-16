@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { TopNav } from "@/components/navigation/top-nav";
 import { LandingShowcase } from "./landing-showcase";
+import { ProductFilm } from "./product-film";
 import { LandingFooter } from "@/components/landing/landing-footer";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import type { DashboardStats } from "@/lib/db/stats";
@@ -958,6 +959,7 @@ export function HomeLanding({ initialStats, demoMode }: HomeLandingProps) {
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <ProductFilm />
                 <Link
                   href={sampleHref}
                   data-testid="hero-sample-job-link"
