@@ -844,23 +844,10 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     }
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     try {
-      const jsonResume = {
-        basics: {
-          name: "Candidate",
-          summary: "Tailored Professional Resume",
-        },
-        skills: masterFacts?.skills || [],
-        work: (masterFacts?.employers || []).map((emp, i) => ({
-          name: emp.raw,
-          position: masterFacts?.titles[i]?.raw || "Role",
-          startDate: emp.startDate,
-          endDate: emp.endDate,
-        })),
-        metrics: masterFacts?.metrics || [],
-      };
-
+      const { exportJsonResume } = await import("@/lib/export/json-resume");
+      const jsonResume = exportJsonResume(getLiveSource());
       const blob = new Blob([JSON.stringify(jsonResume, null, 2)], {
         type: "application/json;charset=utf-8",
       });

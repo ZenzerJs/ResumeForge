@@ -9,110 +9,11 @@ import {
   convertInchesToTwip,
 } from "docx";
 import { ResumeFacts } from "@/lib/facts/types";
-import { managedResumeExport } from "@/lib/export/resume-text";
+import { exportResumeSections } from "@/lib/export/resume-text";
 
 export interface DocxExportOptions {
   facts?: ResumeFacts;
   title?: string;
-}
-
-interface ParsedResumeSection {
-  title: string;
-  lines: string[];
-}
-
-/**
- * Cleanly strips Typst formatting syntax from a string.
- */
-function cleanTypstText(text: string): string {
-  return text
-    .replace(/^[-*•]\s+/, "")
-    .replace(/#link\("([^"]+)"\)\[([^\]]+)\]/g, "$2 ($1)")
-    .replace(/#link\("([^"]+)"\)/g, "$1")
-    .replace(/#strong\[([^\]]+)\]/g, "$1")
-    .replace(/#emph\[([^\]]+)\]/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
-    .replace(/_([^_]+)_/g, "$1")
-    .replace(/#resume-entry\s*\([^)]*\)/g, "")
-    .replace(/#resume-header\s*\([^)]*\)/g, "")
-    .replace(/#heading\s*\([^)]*\)/g, "")
-    .replace(/#line\s*\([^)]*\)/g, "")
-    .replace(/#v\s*\([^)]*\)/g, "")
-    .replace(/#h\s*\([^)]*\)/g, "")
-    .replace(/#align\s*\([^)]*\)\[([^\]]*)\]/g, "$1")
-    .replace(/\\/g, "")
-    .trim();
-}
-
-/**
- * Parses Typst source into linear structured sections.
- */
-function parseTypstToSections(source: string): {
-  candidateName: string;
-  contactLine: string;
-  sections: ParsedResumeSection[];
-} {
-  const lines = source.split("\n");
-  let candidateName = "Candidate Resume";
-  let contactLine = "";
-  const sections: ParsedResumeSection[] = [];
-  let currentSection: ParsedResumeSection | null = null;
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!rawLine || rawLine.startsWith("//") || rawLine.startsWith("#set") || rawLine.startsWith("#show")) {
-      continue;
-    }
-
-    // Check for candidate name
-    if (
-      rawLine.startsWith("= ") ||
-      rawLine.includes("#resume-header") ||
-      (i < 5 && /^[A-Z][a-z]+ [A-Z][a-z]+/.test(cleanTypstText(rawLine)) && !rawLine.includes(":"))
-    ) {
-      if (candidateName === "Candidate Resume") {
-        const cleaned = cleanTypstText(rawLine.replace(/^=\s*/, ""));
-        if (cleaned && cleaned.length < 50) {
-          candidateName = cleaned;
-          continue;
-        }
-      }
-    }
-
-    // Check for contact details line
-    if (/@|github\.com|linkedin\.com|\(\d{3}\)|\d{3}-\d{3}-\d{4}/.test(rawLine) && !currentSection) {
-      contactLine = cleanTypstText(rawLine);
-      continue;
-    }
-
-    // Check for section header (== Experience, #section("Experience"), *EXPERIENCE*, etc.)
-    const isSectionHeader =
-      rawLine.startsWith("==") ||
-      rawLine.startsWith("#section") ||
-      rawLine.startsWith("#resume-section") ||
-      (/^(=+)\s+/i.test(rawLine) && !rawLine.startsWith("= ")) ||
-      /^(EXPERIENCE|EDUCATION|PROJECTS|SKILLS|TECHNICAL SKILLS|SUMMARY|WORK EXPERIENCE)$/i.test(
-        cleanTypstText(rawLine)
-      );
-
-    if (isSectionHeader) {
-      const titleMatch = cleanTypstText(rawLine.replace(/^=+\s*/, ""));
-      if (titleMatch) {
-        currentSection = { title: titleMatch.toUpperCase(), lines: [] };
-        sections.push(currentSection);
-        continue;
-      }
-    }
-
-    if (currentSection) {
-      const cleaned = cleanTypstText(rawLine);
-      if (cleaned) {
-        currentSection.lines.push(cleaned);
-      }
-    }
-  }
-
-  return { candidateName, contactLine, sections };
 }
 
 /**
@@ -122,7 +23,7 @@ export async function generateAtsDocx(
   typstSource: string,
   options?: DocxExportOptions
 ): Promise<Uint8Array> {
-  const { candidateName, contactLine, sections } = managedResumeExport(typstSource)?.sections ?? parseTypstToSections(typstSource);
+  const { candidateName, contactLine, sections } = exportResumeSections(typstSource);
 
   const docChildren: Paragraph[] = [];
 
@@ -191,16 +92,16 @@ export async function generateAtsDocx(
 
     // Section Content Lines
     for (const line of section.lines) {
-      const isBullet = /^[•\-*]/.test(line) || section.title.includes("EXPERIENCE") || section.title.includes("PROJECT");
+      const isBullet = /^[•\-*]\s+/.test(line);
 
-      if (isBullet && !line.includes("|") && line.length > 30) {
+      if (isBullet) {
         docChildren.push(
           new Paragraph({
             bullet: { level: 0 },
             spacing: { before: 60, after: 60 },
             children: [
               new TextRun({
-                text: line,
+                text: line.replace(/^[•\-*]\s+/, ""),
                 size: 20, // 10pt
                 font: "Calibri",
                 color: "374151",

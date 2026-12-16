@@ -1,3 +1,4 @@
+import { prepareResumeForDisplay } from "@/lib/typst/resume-emphasis";
 import { parseManagedResume } from "@/lib/typst/resume-document";
 import { z } from "zod";
 
@@ -882,7 +883,7 @@ export function cleanTypstToText(source: string): string {
   const managed = managedResumeExport(source);
   if (managed) return managed.text;
 
-  let text = source
+  let text = prepareResumeForDisplay(source)
     .replace(/^\s*\/\/.*$/gm, "")
     .replace(/(?<!:)\s+\/\/.*$/gm, "");
 
@@ -906,7 +907,7 @@ export function cleanTypstToText(source: string): string {
 
   return text
     .replace(/\[|\]/g, "")
-    .replace(/\*+/g, "")
+    .replace(/(?<!\\)\*+/g, "")
     .replace(/(?<![a-zA-Z0-9/])_+|_+(?![a-zA-Z0-9])/g, "")
     .replace(/\\/g, "")
     .replace(/^[ \t]+|[ \t]+$/gm, "")
@@ -914,3 +915,26 @@ export function cleanTypstToText(source: string): string {
     .trim();
 }
 
+/** Keep the same visible text in the ATS document and the plain-text download. */
+export function exportResumeSections(source: string): ExportResumeSections {
+  const managed = managedResumeExport(source);
+  if (managed) return managed.sections;
+  const header: string[] = [];
+  const sections: ExportResumeSections["sections"] = [];
+  for (const raw of cleanTypstToText(source).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const heading = line.match(/^--- (.+) ---$/)?.[1] ??
+      line.match(/^(experience|education|projects|skills|technical skills|summary|work experience)$/i)?.[1];
+    if (heading) {
+      sections.push({ title: heading, lines: [] });
+    } else if (sections.length) {
+      sections[sections.length - 1].lines.push(line);
+    } else {
+      header.push(line.replace(/^=== (.*) ===$/, "$1"));
+    }
+  }
+  const candidateName = header.shift() ?? "";
+  if (!candidateName && !sections.length) throw new Error("No readable resume content to export.");
+  return { candidateName, contactLine: header.join(" | "), sections };
+}
