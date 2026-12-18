@@ -137,7 +137,7 @@
 .body input,
 .body textarea,
 .options select {
-  border: 1px solid #50423b;
+  border: 1px solid rgb(var(--border-control));
   background: #171412;
   color: #faf4ef;
   border-radius: 6px;

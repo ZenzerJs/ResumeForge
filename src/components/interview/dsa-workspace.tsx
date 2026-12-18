@@ -45,7 +45,7 @@ const FILE_EXT: Record<DsaLanguage, string> = {
 };
 
 const selectClass =
-  "min-h-11 sm:h-8 appearance-none rounded-md border border-hairline bg-elevated pl-2.5 pr-7 text-base sm:text-xs font-medium text-foreground transition-colors hover:border-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 cursor-pointer";
+  "min-h-11 sm:h-8 appearance-none rounded-md border border-control bg-elevated pl-2.5 pr-7 text-base sm:text-xs font-medium text-foreground transition-colors hover:border-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 cursor-pointer";
 
 export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const searchParams = useSearchParams();
@@ -400,7 +400,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                 onChange={(e) => setJdInput(e.target.value)}
                 placeholder="Paste a job description snippet, e.g. backend systems, distributed caching…"
                 aria-label="Target job description snippet"
-                className="h-16 flex-1 resize-none rounded-lg border border-hairline bg-inset p-2.5 text-base sm:text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                className="h-16 flex-1 resize-none rounded-lg border border-control bg-inset p-2.5 text-base sm:text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
               />
               <button
                 type="button"
@@ -624,7 +624,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                   }
                 }}
                 placeholder="Explain your approach or ask a clarifying question…"
-                className="min-h-11 sm:h-8 min-w-0 flex-1 rounded-md border border-hairline bg-inset px-2.5 text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                className="min-h-11 sm:h-8 min-w-0 flex-1 rounded-md border border-control bg-inset px-2.5 text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
               />
               <button
                 type="button"

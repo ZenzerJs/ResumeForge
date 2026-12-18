@@ -772,7 +772,7 @@ export function SettingsWorkspace() {
                           ? "gsk_..."
                           : "Optional API Key for custom endpoint"
                       }
-                      className="w-full rounded-md border border-hairline bg-inset pl-3.5 pr-11 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
+                      className="w-full rounded-md border border-control bg-inset pl-3.5 pr-11 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                     />
                     <button
                       type="button"
