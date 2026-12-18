@@ -49,7 +49,7 @@ export function LandingFooter() {
               href="https://github.com/ZenzerJs/ResumeForge"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-foreground hover:text-primary underline-offset-4 hover:underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
+              className="text-foreground hover:text-primary underline underline-offset-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
             >
               GitHub
             </a>{" "}
@@ -58,7 +58,7 @@ export function LandingFooter() {
               href="https://github.com/ZenzerJs/ResumeForge/issues"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-foreground hover:text-primary underline-offset-4 hover:underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
+              className="text-foreground hover:text-primary underline underline-offset-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[4px]"
             >
               Report an issue
             </a>
