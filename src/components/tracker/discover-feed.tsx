@@ -64,7 +64,6 @@ export interface IngestedJobItem {
   workplaceType: string;
   isCanadianEligible: boolean;
   description: string;
-  descriptionHtml: string;
   applyUrl: string;
   postedAt: string | null;
   salaryMin: number | null;
@@ -1467,7 +1466,7 @@ export function DiscoverFeed() {
                 data-testid="discover-job-preview-body"
                 className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-hairline bg-inset p-4 text-sm leading-relaxed text-on-surface-variant whitespace-pre-wrap break-words"
               >
-                {convertHtmlToCleanMarkdown(previewJob.description || previewJob.descriptionHtml || "") ||
+                {convertHtmlToCleanMarkdown(previewJob.description || "") ||
                   "No full description available in public feed."}
               </div>
 

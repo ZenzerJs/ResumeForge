@@ -342,6 +342,17 @@ function applyWriteData(existing: Record<string, unknown>, data: Record<string, 
   return next;
 }
 
+function applySelect(row: any, select?: Record<string, any>) {
+  if (!select) return row;
+  const projected: Record<string, any> = {};
+  for (const [k, v] of Object.entries(select)) {
+    if (v) {
+      projected[k] = row[k];
+    }
+  }
+  return projected;
+}
+
 export function createModelMock(modelName: string) {
   const tableKey = normalizeTableName(modelName);
 
@@ -350,7 +361,10 @@ export function createModelMock(modelName: string) {
       const table = activeStore[tableKey] || [];
       const item = table.find((row) => matchesWhere(row, args?.where));
       if (!item) return null;
-      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
+      return applySelect(
+        resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select),
+        args?.select,
+      );
     },
 
     async findUniqueOrThrow(args: { where: any; select?: any; include?: any }) {
@@ -359,7 +373,10 @@ export function createModelMock(modelName: string) {
       if (!item) {
         throw new Error(`Record not found in ${modelName} with where: ${JSON.stringify(args?.where)}`);
       }
-      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
+      return applySelect(
+        resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select),
+        args?.select,
+      );
     },
 
     async findFirst(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
@@ -370,7 +387,10 @@ export function createModelMock(modelName: string) {
       }
       const item = filtered[0];
       if (!item) return null;
-      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
+      return applySelect(
+        resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select),
+        args?.select,
+      );
     },
 
     async findFirstOrThrow(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
@@ -383,7 +403,10 @@ export function createModelMock(modelName: string) {
       if (!item) {
         throw new Error(`Record not found in ${modelName} with where: ${JSON.stringify(args?.where)}`);
       }
-      return resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select);
+      return applySelect(
+        resolveIncludes(tableKey, cloneMockRow(tableKey, item), args?.include ?? args?.select),
+        args?.select,
+      );
     },
 
     async findMany(args?: { where?: any; select?: any; include?: any; orderBy?: any; skip?: number; take?: number }) {
@@ -400,7 +423,10 @@ export function createModelMock(modelName: string) {
       }
       const effectiveInclude = args?.include ?? args?.select;
       return filtered.map((row) =>
-        resolveIncludes(tableKey, cloneMockRow(tableKey, row), effectiveInclude),
+        applySelect(
+          resolveIncludes(tableKey, cloneMockRow(tableKey, row), effectiveInclude),
+          args?.select,
+        ),
       );
     },
 

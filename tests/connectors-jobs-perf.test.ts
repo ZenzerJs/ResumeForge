@@ -418,4 +418,55 @@ describe("PERF-03 IngestedJob enrichment, backfill & two-pass reader", () => {
       jsonA.data[0].compatibility.overallScore === 0 ? -1 : 0,
     );
   });
+
+  it("omits descriptionHtml from Pass 2 select and GET /api/connectors/jobs response items", async () => {
+    const now = new Date();
+    const enrichment = computeIngestedJobEnrichment({
+      description: "Required: TypeScript, PostgreSQL, Kubernetes",
+      location: "Toronto, ON",
+    });
+
+    await prisma.ingestedJob.create({
+      data: {
+        id: "no-html-1",
+        fingerprint: "fp-no-html-1",
+        externalId: "ext-no-html-1",
+        source: "ASHBY",
+        companyName: "Linear Scale",
+        title: "Staff Platform Engineer",
+        location: "Toronto, ON",
+        workplaceType: "HYBRID",
+        isCanadianEligible: true,
+        description: "Required: TypeScript, PostgreSQL, Kubernetes",
+        descriptionHtml: "<h2>About Us</h2><p>Required: TypeScript, PostgreSQL, Kubernetes</p>",
+        applyUrl: "https://example.com/no-html-1",
+        postedAt: now,
+        createdAt: now,
+        lat: enrichment.lat,
+        lng: enrichment.lng,
+        cityNorm: enrichment.cityNorm,
+        parsedRequirements: enrichment.parsedRequirements,
+      },
+    });
+
+    const findManySpy = vi.spyOn(prisma.ingestedJob, "findMany");
+    const res = await GET(new NextRequest("http://localhost/api/connectors/jobs?limit=30&page=1"));
+    expect(res.status).toBe(200);
+
+    for (const [args] of findManySpy.mock.calls) {
+      const select = (args as { select?: Record<string, unknown> } | undefined)?.select;
+      if (select) {
+        expect(select).not.toHaveProperty("descriptionHtml");
+      }
+    }
+
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data.length).toBeGreaterThan(0);
+    for (const item of json.data as Record<string, unknown>[]) {
+      expect(item).not.toHaveProperty("descriptionHtml");
+      expect(typeof item.description).toBe("string");
+      expect((item.description as string).length).toBeGreaterThan(0);
+    }
+  });
 });

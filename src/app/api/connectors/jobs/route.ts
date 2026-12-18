@@ -33,7 +33,6 @@ export interface ScoredIngestedJob {
   workplaceType: string;
   isCanadianEligible: boolean;
   description: string;
-  descriptionHtml: string;
   applyUrl: string;
   postedAt: Date | null;
   salaryMin: number | null;
@@ -202,7 +201,6 @@ function buildDemoJobsResponse(query: ConnectorsJobsQuery) {
       workplaceType: fixture.workplaceType,
       isCanadianEligible: fixture.isCanadianEligible,
       description: fixture.description,
-      descriptionHtml: fixture.descriptionHtml,
       // Omit external applyUrl for fictional demo fixtures so Discover hides "Open Original Posting"
       applyUrl: "",
       postedAt,
@@ -651,7 +649,6 @@ export async function GET(req: NextRequest) {
             workplaceType: true,
             isCanadianEligible: true,
             description: true,
-            descriptionHtml: true,
             applyUrl: true,
             postedAt: true,
             salaryMin: true,
