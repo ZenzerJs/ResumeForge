@@ -111,23 +111,50 @@ export function detectServerFallbackProviderConfig(options?: {
  * Resolves server-side defaults and environment variables for AI providers.
  */
 export function resolveServerProviderConfig(config: ProviderConfig): ProviderConfig {
-  if (!isDemoMode() && !config.apiKey?.trim()) {
-    if (config.provider === "openai" && process.env.OPENAI_API_KEY?.trim()) {
-      return { ...config, apiKey: process.env.OPENAI_API_KEY.trim() };
-    }
-    if (config.provider === "anthropic" && process.env.ANTHROPIC_API_KEY?.trim()) {
-      return { ...config, apiKey: process.env.ANTHROPIC_API_KEY.trim() };
-    }
-    if (config.provider === "gemini" && process.env.GEMINI_API_KEY?.trim()) {
-      return { ...config, apiKey: process.env.GEMINI_API_KEY.trim() };
-    }
-    if (config.provider === "custom" && process.env.CUSTOM_OPENAI_API_KEY?.trim()) {
-      return {
-        ...config,
-        apiKey: process.env.CUSTOM_OPENAI_API_KEY.trim(),
-        baseUrl: config.baseUrl || process.env.CUSTOM_OPENAI_BASE_URL,
-      };
-    }
+  if (config.provider === "openai") {
+    const { apiKey } = resolveProviderCredentials({
+      configApiKey: config.apiKey,
+      configBaseUrl: config.baseUrl,
+      envApiKey: process.env.OPENAI_API_KEY,
+      envBaseUrl: process.env.OPENAI_BASE_URL,
+      defaultBaseUrl: "https://api.openai.com",
+      officialHosts: ["api.openai.com"],
+    });
+    return { ...config, apiKey };
+  }
+  if (config.provider === "anthropic") {
+    const { apiKey } = resolveProviderCredentials({
+      configApiKey: config.apiKey,
+      configBaseUrl: config.baseUrl,
+      envApiKey: process.env.ANTHROPIC_API_KEY,
+      envBaseUrl: process.env.ANTHROPIC_BASE_URL,
+      defaultBaseUrl: "https://api.anthropic.com",
+      officialHosts: ["api.anthropic.com"],
+    });
+    return { ...config, apiKey };
+  }
+  if (config.provider === "gemini") {
+    const { apiKey } = resolveProviderCredentials({
+      configApiKey: config.apiKey,
+      configBaseUrl: config.baseUrl,
+      envApiKey: process.env.GEMINI_API_KEY,
+      envBaseUrl: process.env.GEMINI_BASE_URL,
+      defaultBaseUrl: "https://generativelanguage.googleapis.com",
+      officialHosts: ["generativelanguage.googleapis.com"],
+    });
+    return { ...config, apiKey };
+  }
+  if (config.provider === "custom") {
+    const { apiKey } = resolveProviderCredentials({
+      configApiKey: config.apiKey,
+      configBaseUrl: config.baseUrl,
+      envApiKey: process.env.CUSTOM_OPENAI_API_KEY,
+      envBaseUrl: process.env.CUSTOM_OPENAI_BASE_URL,
+      defaultBaseUrl: "http://localhost:8000",
+      officialHosts: [],
+      allowDefaultLocalhost: true,
+    });
+    return { ...config, apiKey };
   }
   if (config.provider === "groq") {
     const { apiKey, baseUrl } = resolveProviderCredentials({
