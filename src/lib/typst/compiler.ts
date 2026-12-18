@@ -46,6 +46,42 @@ export interface TypstCompilerClientConfig {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_PENDING = 4;
+const PDF_PAGE_RENDER_CONCURRENCY = 4;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  let firstError: unknown = null;
+  let hasError = false;
+
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!hasError) {
+      const currentIndex = nextIndex++;
+      if (currentIndex >= items.length) return;
+      try {
+        results[currentIndex] = await worker(items[currentIndex], currentIndex);
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+        return;
+      }
+    }
+  });
+
+  await Promise.all(workers);
+  if (hasError) {
+    throw firstError;
+  }
+  return results;
+}
 
 /**
  * Parses error line number and message from Typst compiler error message string.
@@ -111,12 +147,33 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
       }) as unknown as TypstWorkerLike);
 
   const IDLE_DISPOSE_MS = 60_000;
+  type PdfQueuedJob = Extract<QueuedJob, { kind: "pdf" }>;
   let worker: TypstWorkerLike | null = null;
   let nextJobId = 1;
   let activeJob: QueuedJob | null = null;
   let activeTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const pendingQueue: QueuedJob[] = [];
+  const inFlightPdfCompiles = new Map<string, { job: PdfQueuedJob; promise: Promise<Uint8Array> }>();
+
+  function clearInFlightPdf(job: QueuedJob) {
+    if (job.kind === "pdf" && inFlightPdfCompiles.get(job.source)?.job === job) {
+      inFlightPdfCompiles.delete(job.source);
+    }
+  }
+
+  function protectInFlightPdf(source: string, options?: CompileRequestOptions) {
+    const existing = inFlightPdfCompiles.get(source);
+    if (!existing) return null;
+    const mode = options?.mode ?? "export";
+    const callerId = options?.callerId;
+    if (mode === "export") {
+      existing.job.mode = "export";
+    } else if (!callerId || existing.job.callerId !== callerId) {
+      existing.job.callerId = undefined;
+    }
+    return existing.promise;
+  }
 
   function clearIdleTimer() {
     if (idleTimer !== null) {
@@ -162,6 +219,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
   }
 
   function settleInfraFailure(job: QueuedJob, message: string, superseded = false) {
+    clearInFlightPdf(job);
     if (job.kind === "svg") {
       job.resolve({
         success: false,
@@ -223,6 +281,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
           });
         }
       } else {
+        clearInFlightPdf(job);
         if (data.ok && data.kind === "pdf" && data.pdf) {
           const bytes = data.pdf instanceof Uint8Array ? data.pdf : new Uint8Array(data.pdf);
           job.resolve(bytes);
@@ -347,11 +406,19 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
       return Promise.reject(new Error("PDF compilation requires browser environment."));
     }
 
+    const existingPromise = protectInFlightPdf(source, options);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
     const mode = options?.mode ?? "export";
     const callerId = options?.callerId;
 
-    return new Promise<Uint8Array>((resolve, reject) => {
-      const job: QueuedJob = {
+    let job!: PdfQueuedJob;
+    let queued = false;
+
+    const promise = new Promise<Uint8Array>((resolve, reject) => {
+      job = {
         id: nextJobId++,
         kind: "pdf",
         source,
@@ -363,6 +430,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
 
       if (activeJob === null && pendingQueue.length === 0) {
         pendingQueue.push(job);
+        queued = true;
         dispatchNext();
         return;
       }
@@ -377,6 +445,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
         if (existingIndex >= 0) {
           const replaced = pendingQueue[existingIndex];
           pendingQueue[existingIndex] = job;
+          queued = true;
           settleInfraFailure(replaced, "Compilation superseded by a newer request.", true);
           return;
         }
@@ -391,7 +460,17 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
       }
 
       pendingQueue.push(job);
+      queued = true;
+    }).finally(() => {
+      if (inFlightPdfCompiles.get(source)?.promise === promise) {
+        inFlightPdfCompiles.delete(source);
+      }
     });
+
+    if (queued) {
+      inFlightPdfCompiles.set(source, { job, promise });
+    }
+    return promise;
   }
 
   function warmup() {
@@ -411,6 +490,7 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
   return {
     compileTypstToSvg: enqueueSvg,
     compileTypstToPdf: enqueuePdf,
+    protectInFlightPdf,
     warmup,
     dispose,
   };
@@ -489,18 +569,59 @@ export function revokePdfPageUrls(urls: Iterable<string | undefined>): void {
 
 const inFlightMeasurements = new Map<string, Promise<TypstMeasurement>>();
 
+let pdfjsModulePromise: Promise<typeof import("pdfjs-dist/legacy/build/pdf.mjs")> | null = null;
+
+function loadPdfJs() {
+  if (!pdfjsModulePromise) {
+    pdfjsModulePromise = import("pdfjs-dist/legacy/build/pdf.mjs")
+      .then((pdfjs) => {
+        pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+        return pdfjs;
+      })
+      .catch((err) => {
+        pdfjsModulePromise = null;
+        throw err;
+      });
+  }
+  return pdfjsModulePromise;
+}
+
+async function renderPageCanvasToUrl<V extends { width: number; height: number }>(
+  page: {
+    render: (params: {
+      canvas: HTMLCanvasElement;
+      canvasContext: CanvasRenderingContext2D;
+      viewport: V;
+    }) => { promise: Promise<unknown> };
+  },
+  viewport: V,
+  createdUrls: string[],
+): Promise<string> {
+  const canvas = window.document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not render document preview.");
+  await page.render({ canvas, canvasContext: context, viewport }).promise;
+  const url = await canvasToImageUrl(canvas);
+  createdUrls.push(url);
+  return url;
+}
+
 /** Share one in-flight PDF compile and cheap PDF.js page count per exact source. */
 export function measureTypstPageCount(
   source: string,
   options?: CompileRequestOptions,
 ): Promise<TypstMeasurement> {
   const existing = inFlightMeasurements.get(source);
-  if (existing) return existing;
+  if (existing) {
+    defaultCompilerClient.protectInFlightPdf(source, options);
+    return existing;
+  }
 
   const promise = (async (): Promise<TypstMeasurement> => {
     const pdf = await compileTypstToPdf(source, options);
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+    const pdfjs = await loadPdfJs();
     const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
     try {
       const document = await task.promise;
@@ -531,27 +652,28 @@ export async function measureAndRenderTypstPages(
     new Set(pageNumbers.filter((pageNumber) => Number.isInteger(pageNumber) && pageNumber >= 1)),
   );
   const pdf = await compileTypstToPdf(source, options);
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const createdUrls: string[] = [];
   const renderedPages: Record<number, string> = {};
   try {
     const document = await task.promise;
-    for (const pageNumber of uniquePages) {
-      if (pageNumber > document.numPages) continue;
-      const page = await document.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = window.document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Could not render document preview.");
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-      renderedPages[pageNumber] = await canvasToImageUrl(canvas);
+    const targetPages = uniquePages.filter((pageNumber) => pageNumber <= document.numPages);
+    const urls = await mapWithConcurrency(
+      targetPages,
+      PDF_PAGE_RENDER_CONCURRENCY,
+      async (pageNumber) => {
+        const page = await document.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: 1.5 });
+        return renderPageCanvasToUrl(page, viewport, createdUrls);
+      },
+    );
+    for (let i = 0; i < targetPages.length; i++) {
+      renderedPages[targetPages[i]] = urls[i];
     }
     return { source, pageCount: document.numPages, pdf, renderedPages };
   } catch (err) {
-    revokePdfPageUrls(Object.values(renderedPages));
+    revokePdfPageUrls(createdUrls);
     throw err;
   } finally {
     await task.destroy();
@@ -567,27 +689,28 @@ export async function renderPdfPages(
     new Set(pageNumbers.filter((pageNumber) => Number.isInteger(pageNumber) && pageNumber >= 1)),
   );
   if (uniquePages.length === 0) return {};
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
+  const createdUrls: string[] = [];
   const rendered: Record<number, string> = {};
   try {
     const document = await task.promise;
-    for (const pageNumber of uniquePages) {
-      if (pageNumber > document.numPages) continue;
-      const page = await document.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = window.document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Could not render document preview.");
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-      rendered[pageNumber] = await canvasToImageUrl(canvas);
+    const targetPages = uniquePages.filter((pageNumber) => pageNumber <= document.numPages);
+    const urls = await mapWithConcurrency(
+      targetPages,
+      PDF_PAGE_RENDER_CONCURRENCY,
+      async (pageNumber) => {
+        const page = await document.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: 1.5 });
+        return renderPageCanvasToUrl(page, viewport, createdUrls);
+      },
+    );
+    for (let i = 0; i < targetPages.length; i++) {
+      rendered[targetPages[i]] = urls[i];
     }
     return rendered;
   } catch (err) {
-    revokePdfPageUrls(Object.values(rendered));
+    revokePdfPageUrls(createdUrls);
     throw err;
   } finally {
     await task.destroy();
@@ -610,23 +733,21 @@ export async function measureTypstDocument(
     };
   }
   const pdf = await compileTypstToPdf(source, options);
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
-  const pageImages: string[] = [];
+  const createdUrls: string[] = [];
   try {
     const document = await task.promise;
-    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
-      const page = await document.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = window.document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Could not render document preview.");
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-      pageImages.push(await canvasToImageUrl(canvas));
-    }
+    const pageNumbers = Array.from({ length: document.numPages }, (_, index) => index + 1);
+    const pageImages = await mapWithConcurrency(
+      pageNumbers,
+      PDF_PAGE_RENDER_CONCURRENCY,
+      async (pageNumber) => {
+        const page = await document.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: 1.5 });
+        return renderPageCanvasToUrl(page, viewport, createdUrls);
+      },
+    );
     return {
       source,
       pageCount: document.numPages,
@@ -634,7 +755,7 @@ export async function measureTypstDocument(
       pageImages,
     };
   } catch (err) {
-    revokePdfPageUrls(pageImages);
+    revokePdfPageUrls(createdUrls);
     throw err;
   } finally {
     await task.destroy();
@@ -653,36 +774,44 @@ export async function renderTypstReview(
 
 /** Reuse the already measured preview bytes for navigation. */
 export async function readPdfReview(pdf:Uint8Array, renderPages=false) {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  pdfjs.GlobalWorkerOptions.workerSrc = "/workers/pdf.worker.min.mjs";
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({ data: new Uint8Array(pdf) });
-  const pages: string[] = [];
+  const createdUrls: string[] = [];
   try {
     const document = await task.promise;
+    const pageNumbers = Array.from({ length: document.numPages }, (_, index) => index + 1);
+    const pageResults = await mapWithConcurrency(
+      pageNumbers,
+      PDF_PAGE_RENDER_CONCURRENCY,
+      async (pageNumber) => {
+        const page = await document.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: 1.5 });
+        const renderPromise = renderPages
+          ? renderPageCanvasToUrl(page, viewport, createdUrls)
+          : Promise.resolve<string | undefined>(undefined);
+        const textPromise = page.getTextContent();
+        const [renderResult, textResult] = await Promise.allSettled([renderPromise, textPromise]);
+        if (renderResult.status === "rejected") throw renderResult.reason;
+        if (textResult.status === "rejected") throw textResult.reason;
+
+        const pageItems: import("@/lib/typst/preview-mapping").PreviewTextItem[] = [];
+        for (const item of textResult.value.items) {
+          if (!("str" in item) || !item.str.trim() || Math.abs(item.transform[1]) > 0.01 || Math.abs(item.transform[2]) > 0.01) continue;
+          const [x1, y1] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+          const [x2, y2] = viewport.convertToViewportPoint(item.transform[4] + item.width, item.transform[5] + item.height);
+          pageItems.push({ text: item.str, page: pageNumber - 1, left: Math.min(x1, x2) / viewport.width * 100, top: Math.min(y1, y2) / viewport.height * 100, width: Math.abs(x2 - x1) / viewport.width * 100, height: Math.abs(y2 - y1) / viewport.height * 100 });
+        }
+        return { pageUrl: renderResult.value, pageItems };
+      },
+    );
+    const pages = renderPages ? pageResults.map((result) => result.pageUrl as string) : [];
     const items: import("@/lib/typst/preview-mapping").PreviewTextItem[] = [];
-    for (let index = 1; index <= document.numPages; index++) {
-      const page = await document.getPage(index);
-      const viewport = page.getViewport({ scale: 1.5 });
-      if (renderPages) {
-        const canvas = window.document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Could not render document preview.");
-        await page.render({ canvas, canvasContext: context, viewport }).promise;
-        pages.push(await canvasToImageUrl(canvas));
-      }
-      const content = await page.getTextContent();
-      for (const item of content.items) {
-        if (!("str" in item) || !item.str.trim() || Math.abs(item.transform[1]) > 0.01 || Math.abs(item.transform[2]) > 0.01) continue;
-        const [x1, y1] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
-        const [x2, y2] = viewport.convertToViewportPoint(item.transform[4] + item.width, item.transform[5] + item.height);
-        items.push({ text: item.str, page: index - 1, left: Math.min(x1, x2) / viewport.width * 100, top: Math.min(y1, y2) / viewport.height * 100, width: Math.abs(x2 - x1) / viewport.width * 100, height: Math.abs(y2 - y1) / viewport.height * 100 });
-      }
+    for (const result of pageResults) {
+      items.push(...result.pageItems);
     }
     return { pages, items };
   } catch (err) {
-    revokePdfPageUrls(pages);
+    revokePdfPageUrls(createdUrls);
     throw err;
   } finally { await task.destroy(); }
 }
