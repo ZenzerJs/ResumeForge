@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
 import styles from "./studio.module.css";
 import { paperTargets, type PaperTarget } from "@/lib/editor/paper-targets";
@@ -13,6 +13,11 @@ import { ResumeFacts } from "@/lib/facts/types";
 import { AtsEvaluationResult, type RoleProfile } from "@/lib/ats-evaluator/types";
 import { evaluateAtsScore } from "@/lib/ats-evaluator/evaluator";
 import { getAtsDisplayState } from "@/lib/ats-evaluator/display-state";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -142,6 +147,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
 }: PreviewPanelProps) {
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const getLiveSource = useCallback(
@@ -440,7 +446,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     }
 
     return () => observer.disconnect();
-  }, [v2, measurement, source]);
+  }, [v2, measurement, source, focused]);
 
   useEffect(() => {
     if (!v2 || !measurement || measurement.source !== source) return;
@@ -613,6 +619,40 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     return ()=>{cancelled=true;};
   }, [measurement, source, editable]);
 
+  const [manualWidth, setManualWidth] = useState<number | null>(null);
+  const [sheetWidth, setSheetWidth] = useState(0);
+  const savedScrollPosRef = useRef<{ top: number; left: number }>({ top: 0, left: 0 });
+  const hasToggledFocusRef = useRef(false);
+  const focusToggleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closingForEditTargetRef = useRef(false);
+
+  const handleFocusedChange = useCallback((nextFocused: boolean) => {
+    if (scrollContainerRef.current) {
+      savedScrollPosRef.current = {
+        top: scrollContainerRef.current.scrollTop,
+        left: scrollContainerRef.current.scrollLeft,
+      };
+    }
+    hasToggledFocusRef.current = true;
+    setFocused(nextFocused);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!hasToggledFocusRef.current) return;
+    const { top, left } = savedScrollPosRef.current;
+    const restore = () => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      container.scrollTop = top;
+      container.scrollLeft = left;
+    };
+    restore();
+    if (typeof requestAnimationFrame === "function") {
+      const rafId = requestAnimationFrame(restore);
+      return () => cancelAnimationFrame(rafId);
+    }
+  }, [focused]);
+
   function editOverlay(page?: number) {
     if (!onEditTarget || !measurement || navigation?.source !== source || isCompiling || error) return null;
     const pages = page === undefined ? measurement.pages : 1;
@@ -623,29 +663,25 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         className={styles.paperEdit} style={{top:(offset+target.top)/pages+"%", height:target.height/pages+"%"}}
         onClick={()=>{
           if (getLiveSource() !== source) return;
-          setFocused(false);
+          if (focused) {
+            closingForEditTargetRef.current = true;
+            handleFocusedChange(false);
+          }
           onEditTarget(target);
         }}/>;
     });
   }
-  const [manualWidth, setManualWidth] = useState<number | null>(null);
-  const [focused, setFocused] = useState(false);
-  const [sheetWidth, setSheetWidth] = useState(0);
   const paperWidth = manualWidth ?? (previewView === "actual" ? 816 : undefined);
   const sheetStyle = {width: paperWidth ?? "min(100%,clamp(320px,calc(77cqh - 2px),816px))"};
   useEffect(() => {
     const sheet = scrollContainerRef.current?.querySelector<HTMLElement>("[data-paper]");
     if (!sheet) return;
+    setSheetWidth(sheet.offsetWidth);
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setSheetWidth(sheet.offsetWidth));
     observer.observe(sheet);
     return () => observer.disconnect();
-  }, [svg, sanitizedSvg, measurement, showGrade, v2]);
-  useEffect(() => {
-    if (!focused) return;
-    const exit = (event: KeyboardEvent) => { if (event.key === "Escape") setFocused(false); };
-    window.addEventListener("keydown", exit);
-    return () => window.removeEventListener("keydown", exit);
-  }, [focused]);
+  }, [svg, sanitizedSvg, measurement, showGrade, v2, focused]);
   const [statusNeedsOwnRow, setStatusNeedsOwnRow] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const leftToolbarGroupRef = useRef<HTMLDivElement>(null);
@@ -682,7 +718,7 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     const observer = new ResizeObserver(() => measureToolbarFit());
     observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [measureToolbarFit]);
+  }, [measureToolbarFit, focused]);
 
   const measuredPageCount = measurement?.pages ?? 0;
   const hasMeasurementError = Boolean(measurementError);
@@ -901,8 +937,8 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     }
   };
 
-  return (
-    <div className={cn("flex h-full flex-col overflow-hidden border-l border-hairline bg-inset",focused && "fixed inset-0 z-50")}>
+  const previewBody = (
+    <>
       {/* 32px Pane Toolbar on lg+, compact multi-row status bar on narrow screens */}
       <div
         ref={toolbarRef}
@@ -1350,11 +1386,11 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         {!showGrade && !showDockedGrade && sheetWidth > 0 && (
           <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-[#59483a] bg-panel px-2 py-1 text-[13px] font-semibold shadow-xl [&_button]:grid [&_button]:size-9 [&_button]:place-items-center [&_button]:rounded-md [&_button:hover]:bg-elevated">
             {measurement && <span className="whitespace-nowrap border-r border-outline px-2">{measurement.pages} {measurement.pages === 1 ? "page" : "pages"}</span>}
-            <button type="button" aria-label="Zoom out" onClick={()=>setManualWidth(Math.max(240,sheetWidth-82))}><Minus size={16}/></button>
+            <button type="button" aria-label="Zoom out" onClick={()=>setManualWidth(Math.max(240,sheetWidth-82))}><Minus size={16} aria-hidden="true"/></button>
             <span className="tabular-nums">{Math.round(sheetWidth / 8.16)}%</span>
-            <button type="button" aria-label="Zoom in" onClick={()=>setManualWidth(Math.min(1632,sheetWidth+82))}><Plus size={16}/></button>
+            <button type="button" aria-label="Zoom in" onClick={()=>setManualWidth(Math.min(1632,sheetWidth+82))}><Plus size={16} aria-hidden="true"/></button>
             <button type="button" onClick={()=>{setManualWidth(null);setPreviewView("fit")}}>Fit</button>
-            <button type="button" aria-label={focused ? "Exit focus" : "Focus preview"} onClick={()=>setFocused(!focused)}>{focused ? <Minimize size={16}/> : <Maximize size={16}/>}</button>
+            <button ref={focusToggleButtonRef} type="button" aria-label={focused ? "Exit focus" : "Focus preview"} onClick={()=>handleFocusedChange(!focused)}>{focused ? <Minimize size={16} aria-hidden="true"/> : <Maximize size={16} aria-hidden="true"/>}</button>
           </div>
         )}
         {/* Docked Right-Hand ATS Grade Column matching palette-lab.html#ember Section 03 */}
@@ -1514,6 +1550,45 @@ export const PreviewPanel = React.memo(function PreviewPanel({
           </aside>
         )}
       </div>
-    </div>
+    </>
+  );
+
+  return (
+    <>
+      <div className="flex h-full flex-col overflow-hidden border-l border-hairline bg-inset">
+        {!focused && previewBody}
+      </div>
+      <Dialog open={focused} onOpenChange={handleFocusedChange}>
+        <DialogContent
+          hideCloseButton
+          aria-modal="true"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (closingForEditTargetRef.current) {
+              closingForEditTargetRef.current = false;
+              return;
+            }
+            const restore = () => {
+              if (focusToggleButtonRef.current?.isConnected) {
+                focusToggleButtonRef.current.focus({ preventScroll: true });
+              }
+            };
+            restore();
+            if (typeof requestAnimationFrame === "function") {
+              requestAnimationFrame(restore);
+            }
+          }}
+          className="fixed inset-0 left-0 top-0 z-50 flex h-screen w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-inset p-0 shadow-none data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0 data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100"
+        >
+          <DialogTitle className="sr-only">Full-screen resume preview</DialogTitle>
+          {focused && (
+            <div className="flex h-full flex-col overflow-hidden bg-inset">
+              {previewBody}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 });

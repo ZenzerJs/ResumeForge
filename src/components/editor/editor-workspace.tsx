@@ -68,6 +68,7 @@ import {
   isCustomGuestDraftSource,
 } from "@/lib/auth/guest-migration-check";
 import { EditorWorkspaceSkeleton } from "@/components/editor/editor-workspace-skeleton";
+import { EditorStatusBanner } from "@/components/editor/editor-status-banner";
 import { resolveDefaultEditorMode, createBlankResumeTypst, parseTypstToStructuredModel, serializeStructuredModelToTypst, legacyFormToResumeDocument } from "@/lib/editor/mode-utils";
 import { defaultDesign } from "@/lib/editor/resume-design";
 import { isResumeLayoutV2Enabled } from "@/lib/typst/resume-document";
@@ -1565,142 +1566,154 @@ export function EditorWorkspace() {
         </div>
       )}
 
-      {(documentError ||
-        showConversionFallbackBanner ||
-        showConversionAiBanner ||
-        lastSnapshotId ||
-        undoSuccess ||
-        evidenceExtractToast) && (
-        <div data-testid="editor-banner-slot" className="shrink-0 divide-y divide-hairline">
+      <div data-testid="editor-banner-slot" className="shrink-0">
+        <div
+          data-testid="editor-live-region-assertive"
+          aria-live="assertive"
+          aria-relevant="additions text"
+        >
           {documentError && (
-            <div
+            <EditorStatusBanner
+              variant="error"
               data-testid="editor-error-state"
-              className="flex items-center justify-between gap-2 px-4 py-1.5 bg-status-danger/10 border-b border-status-danger/30 text-xs text-status-danger"
+              icon={<AlertTriangle className="h-3.5 w-3.5 shrink-0 text-status-danger" aria-hidden="true" />}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setDocumentError(null)}
+                  className="px-2.5 py-0.5 bg-status-danger/15 hover:bg-status-danger/25 text-foreground border border-status-danger/30 rounded text-xs font-medium transition"
+                >
+                  Dismiss Error
+                </button>
+              }
             >
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-status-danger" />
-                <span>{documentError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDocumentError(null)}
-                className="px-2.5 py-0.5 bg-status-danger/15 hover:bg-status-danger/25 text-foreground border border-status-danger/30 rounded text-xs font-medium transition"
-              >
-                Dismiss Error
-              </button>
-            </div>
+              {documentError}
+            </EditorStatusBanner>
           )}
+        </div>
 
+        <div
+          data-testid="editor-live-region-polite"
+          aria-live="polite"
+          aria-relevant="additions text"
+        >
           {/* Task 9.1: PDF Conversion Status Banners (suppressed on frozen Master Resume) */}
           {showConversionFallbackBanner && (
-            <div
+            <EditorStatusBanner
+              variant="warning"
               data-testid="pdf-conversion-fallback-banner"
-              className="flex items-center justify-between gap-2 px-4 py-1.5 bg-primary/10 border-b border-primary/30 text-xs text-primary"
+              icon={<AlertTriangle className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+              action={
+                <button
+                  type="button"
+                  onClick={handleDismissConversionBanner}
+                  aria-label="Dismiss conversion banner"
+                  className="p-1 text-primary/80 hover:text-foreground transition inline-flex items-center justify-center rounded"
+                  title="Dismiss banner"
+                  data-testid="dismiss-conversion-banner-btn"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              }
             >
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span>AI conversion unavailable — used basic formatting</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleDismissConversionBanner}
-                aria-label="Dismiss conversion banner"
-                className="p-1 text-primary/80 hover:text-foreground transition inline-flex items-center justify-center rounded"
-                title="Dismiss banner"
-                data-testid="dismiss-conversion-banner-btn"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+              AI conversion unavailable — used basic formatting
+            </EditorStatusBanner>
           )}
 
           {showConversionAiBanner && (
-            <div
+            <EditorStatusBanner
+              variant="success"
               data-testid="pdf-conversion-ai-banner"
-              className="flex items-center justify-between gap-2 px-4 py-1.5 bg-status-success/15 border-b border-status-success/35 text-xs text-status-success-soft"
+              icon={<Sparkles className="h-3.5 w-3.5 shrink-0 text-status-success-soft" aria-hidden="true" />}
+              action={
+                <button
+                  type="button"
+                  onClick={handleDismissConversionBanner}
+                  aria-label="Dismiss conversion banner"
+                  className="p-1 text-status-success-soft hover:text-foreground transition inline-flex items-center justify-center rounded"
+                  title="Dismiss banner"
+                  data-testid="dismiss-conversion-banner-btn"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              }
             >
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-status-success-soft" />
-                <span>AI-Converted Draft — Converted using BYOK AI provider</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleDismissConversionBanner}
-                aria-label="Dismiss conversion banner"
-                className="p-1 text-status-success-soft hover:text-foreground transition inline-flex items-center justify-center rounded"
-                title="Dismiss banner"
-                data-testid="dismiss-conversion-banner-btn"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+              AI-Converted Draft — Converted using BYOK AI provider
+            </EditorStatusBanner>
           )}
 
           {/* Task 7.9: Undo Overwrite Notification Banner */}
           {lastSnapshotId && (
-            <div
+            <EditorStatusBanner
+              variant="warning"
+              className="text-foreground"
               data-testid="undo-overwrite-banner"
-              className="flex items-center justify-between gap-2 px-4 py-1.5 bg-primary/10 border-b border-primary/30 text-xs text-foreground"
+              icon={<ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
+              action={
+                <button
+                  type="button"
+                  onClick={handleUndoOverwrite}
+                  disabled={isUndoing}
+                  data-testid="undo-overwrite-btn"
+                  className="flex items-center gap-1.5 px-2.5 py-0.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded text-xs font-semibold transition"
+                >
+                  {isUndoing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  Undo Overwrite
+                </button>
+              }
             >
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span>Master Resume overwritten. A pre-save snapshot was saved to database history.</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleUndoOverwrite}
-                disabled={isUndoing}
-                data-testid="undo-overwrite-btn"
-                className="flex items-center gap-1.5 px-2.5 py-0.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded text-xs font-semibold transition"
-              >
-                {isUndoing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />}
-                Undo Overwrite
-              </button>
-            </div>
+              Master Resume overwritten. A pre-save snapshot was saved to database history.
+            </EditorStatusBanner>
           )}
 
           {undoSuccess && (
-            <div
+            <EditorStatusBanner
+              variant="success"
               data-testid="undo-success-banner"
-              className="flex items-center gap-2 px-4 py-1.5 bg-status-success/15 border-b border-status-success/35 text-xs text-status-success-soft"
+              icon={<Check className="h-3.5 w-3.5 text-status-success-soft" aria-hidden="true" />}
             >
-              <Check className="h-3.5 w-3.5 text-status-success-soft" />
-              <span>Restored Master Resume to pre-overwrite snapshot!</span>
-            </div>
+              Restored Master Resume to pre-overwrite snapshot!
+            </EditorStatusBanner>
           )}
 
           {evidenceExtractToast && (
-            <div
+            <EditorStatusBanner
+              variant="info"
               data-testid="evidence-extract-toast"
-              className="flex items-center gap-2 px-4 py-1.5 bg-status-info/10 border-b border-status-info/30 text-xs text-foreground"
+              icon={<BookOpen className="h-3.5 w-3.5 text-status-success-soft shrink-0" aria-hidden="true" />}
+              action={
+                evidenceExtractToast.includes("Library") ? (
+                  <Link
+                    href={buildLibraryHref({
+                      from: tailorReturnContext?.from ?? null,
+                      jobId: tailorReturnContext?.jobId ?? null,
+                      tab: tailorReturnContext?.tab ?? null,
+                      variantId:
+                        variantIdParam ??
+                        (docMetadata.type === "RESUME_VARIANT" ? docMetadata.id ?? null : null),
+                      resumeId:
+                        resumeIdParam ??
+                        (!variantIdParam && docMetadata.type === "MASTER_RESUME"
+                          ? docMetadata.id ?? null
+                          : null),
+                      mode: normalizeEditorModeParam(searchParams.get("mode")),
+                    })}
+                    className="ml-auto text-status-success-soft underline underline-offset-2 hover:text-foreground"
+                  >
+                    Open Library
+                  </Link>
+                ) : undefined
+              }
             >
-              <BookOpen className="h-3.5 w-3.5 text-status-success-soft shrink-0" />
-              <span>{evidenceExtractToast}</span>
-              {evidenceExtractToast.includes("Library") && (
-                <Link
-                  href={buildLibraryHref({
-                    from: tailorReturnContext?.from ?? null,
-                    jobId: tailorReturnContext?.jobId ?? null,
-                    tab: tailorReturnContext?.tab ?? null,
-                    variantId:
-                      variantIdParam ??
-                      (docMetadata.type === "RESUME_VARIANT" ? docMetadata.id ?? null : null),
-                    resumeId:
-                      resumeIdParam ??
-                      (!variantIdParam && docMetadata.type === "MASTER_RESUME"
-                        ? docMetadata.id ?? null
-                        : null),
-                    mode: normalizeEditorModeParam(searchParams.get("mode")),
-                  })}
-                  className="ml-auto text-status-success-soft underline underline-offset-2 hover:text-foreground"
-                >
-                  Open Library
-                </Link>
-              )}
-            </div>
+              {evidenceExtractToast}
+            </EditorStatusBanner>
           )}
         </div>
-      )}
+      </div>
 
       {/* Phase 11: Confirm-Before-Master Fact Freezing Dialog */}
       <ConfirmMasterDialog
