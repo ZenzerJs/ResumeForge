@@ -200,29 +200,33 @@ export function TrackerRefreshButton({
     : "No connector sync yet";
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={isImporting}
-      aria-haspopup="dialog"
-      aria-label={isImporting ? "Refreshing from source" : "Refresh from source"}
-      data-testid="refresh-from-source-btn"
-      className="studio-secondary flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-elevated hover:text-foreground disabled:opacity-50"
-      title={syncLabel}
-    >
-      {isImporting ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-      ) : (
-        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-      )}
-      <span className="hidden sm:inline">
-        {isImporting ? "Refreshing…" : "Refresh from Source"}
-      </span>
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={isImporting}
+        aria-haspopup="dialog"
+        data-testid="refresh-from-source-btn"
+        className="studio-secondary flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs font-medium text-text-secondary transition hover:bg-elevated hover:text-foreground disabled:opacity-50"
+        title={syncLabel}
+      >
+        {isImporting ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        <span className="sr-only sm:not-sr-only">
+          {isImporting ? "Refreshing…" : "Refresh from Source"}
+        </span>
+      </button>
       {lastSyncAt ? (
-        <span className="hidden xl:inline text-xs font-normal text-muted-foreground">
+        <span
+          className="hidden xl:inline text-xs font-normal text-muted-foreground"
+          title={syncLabel}
+        >
           {new Date(lastSyncAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
         </span>
       ) : null}
-    </button>
+    </div>
   );
 }
