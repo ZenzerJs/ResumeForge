@@ -61,6 +61,10 @@ describe("GET /api/connectors/jobs DEMO_MODE fallback", () => {
     expect(Array.isArray(body.data)).toBe(true);
     expect(body.data.length).toBeGreaterThan(0);
     expect(body.meta.total).toBe(body.data.length);
+    for (const item of body.data as Record<string, unknown>[]) {
+      expect(item).not.toHaveProperty("descriptionHtml");
+      expect(typeof item.description).toBe("string");
+    }
   });
 
   it("returns 200 with filtered demo job fixtures when DEMO_MODE=true and Postgres is empty", async () => {
