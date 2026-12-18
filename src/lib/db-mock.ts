@@ -668,7 +668,10 @@ export function createPrismaMockClient() {
   const proxy: any = new Proxy(
     {},
     {
-      get(_target, prop: string) {
+      get(target: Record<string, any>, prop: string) {
+        if (Object.prototype.hasOwnProperty.call(target, prop)) {
+          return target[prop];
+        }
         if (prop === "$transaction") {
           return async (arg: any) => {
             if (typeof arg === "function") {
