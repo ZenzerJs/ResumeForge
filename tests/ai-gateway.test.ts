@@ -8,6 +8,7 @@ import {
   repairTypstSource,
   sendChatCompletion,
   detectServerFallbackProviderConfig,
+  resolveServerProviderConfig,
 } from "../src/lib/ai/gateway";
 import { resolveProviderCredentials } from "../src/lib/ai/providers/credentials";
 import { ProviderConfigSchema } from "../src/lib/ai/types";
@@ -201,15 +202,54 @@ describe("AI Provider Gateway Connection Tests", () => {
 describe("server provider credential isolation", () => {
   beforeEach(() => {
     vi.stubEnv("DEMO_MODE", "false");
+    vi.stubEnv("OPENAI_API_KEY", "synthetic-server-openai-key");
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-server-anthropic-key");
+    vi.stubEnv("ANTHROPIC_BASE_URL", "");
+    vi.stubEnv("GEMINI_API_KEY", "synthetic-server-gemini-key");
+    vi.stubEnv("GEMINI_BASE_URL", "");
     vi.stubEnv("GROQ_API_KEY", "synthetic-server-groq-key");
-    vi.stubEnv("CUSTOM_OPENAI_API_KEY", undefined);
-    vi.stubEnv("CUSTOM_OPENAI_BASE_URL", undefined);
+    vi.stubEnv("CUSTOM_OPENAI_API_KEY", "synthetic-server-custom-key");
+    vi.stubEnv("CUSTOM_OPENAI_BASE_URL", "");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response('{"data":[]}'));
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it.each(["openai", "anthropic", "gemini", "custom", "groq"] as const)(
+    "resolveServerProviderConfig omits server env key for %s with an untrusted baseUrl",
+    (provider) => {
+      const resolved = resolveServerProviderConfig({
+        provider,
+        baseUrl: "https://canary.example.test",
+      });
+      expect(resolved.apiKey).toBeUndefined();
+    }
+  );
+
+  it.each(["openai", "anthropic", "gemini"] as const)(
+    "never sends server %s env key to an untrusted baseUrl via testProviderConnection",
+    async (provider) => {
+      const res = await testProviderConnection({
+        provider,
+        baseUrl: "https://canary.example.test",
+      });
+      expect(res.success).toBe(false);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("never sends the server custom key to an untrusted baseUrl via testProviderConnection", async () => {
+    await testProviderConnection({
+      provider: "custom",
+      baseUrl: "https://canary.example.test",
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const headers = new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers);
+    expect(headers.has("authorization")).toBe(false);
   });
 
   it.each(["https://attacker.example", "https://api.groq.com:8443/openai/v1"])(
@@ -221,6 +261,63 @@ describe("server provider credential isolation", () => {
       expect(headers.has("authorization")).toBe(false);
     }
   );
+
+  it("uses server env keys at official origins when baseUrl is omitted", async () => {
+    await testProviderConnection({ provider: "openai" });
+    expect(fetch).toHaveBeenLastCalledWith("https://api.openai.com/v1/models", expect.any(Object));
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer synthetic-server-openai-key"
+    );
+
+    await testProviderConnection({ provider: "anthropic" });
+    expect(fetch).toHaveBeenLastCalledWith("https://api.anthropic.com/v1/models", expect.any(Object));
+    expect(new Headers(vi.mocked(fetch).mock.calls[1][1]?.headers).get("x-api-key")).toBe(
+      "synthetic-server-anthropic-key"
+    );
+
+    await testProviderConnection({ provider: "gemini" });
+    expect(fetch).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/models",
+      expect.any(Object)
+    );
+    expect(new Headers(vi.mocked(fetch).mock.calls[2][1]?.headers).get("x-goog-api-key")).toBe(
+      "synthetic-server-gemini-key"
+    );
+  });
+
+  it("uses server env keys when baseUrl matches a server-configured override origin", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "https://openai-proxy.example.test");
+    await testProviderConnection({ provider: "openai", baseUrl: "https://openai-proxy.example.test" });
+    expect(fetch).toHaveBeenLastCalledWith("https://openai-proxy.example.test/v1/models", expect.any(Object));
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer synthetic-server-openai-key"
+    );
+
+    vi.stubEnv("CUSTOM_OPENAI_BASE_URL", "https://custom-proxy.example.test/v1");
+    await testProviderConnection({ provider: "custom", baseUrl: "https://custom-proxy.example.test/v1" });
+    expect(fetch).toHaveBeenLastCalledWith("https://custom-proxy.example.test/v1/models", expect.any(Object));
+    expect(new Headers(vi.mocked(fetch).mock.calls[1][1]?.headers).get("authorization")).toBe(
+      "Bearer synthetic-server-custom-key"
+    );
+  });
+
+  it("allows server-configured custom localhost endpoint in dev while blocking caller-supplied localhost", async () => {
+    vi.stubEnv("CUSTOM_OPENAI_BASE_URL", "http://localhost:8000");
+
+    const callerLocal = await testProviderConnection({
+      provider: "custom",
+      baseUrl: "http://localhost:8000",
+    });
+    expect(callerLocal.success).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+
+    const serverLocal = await testProviderConnection({ provider: "custom" });
+    expect(serverLocal.success).toBe(true);
+    expect(fetch).toHaveBeenCalledWith("http://localhost:8000/v1/models", expect.any(Object));
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get("authorization")).toBe(
+      "Bearer synthetic-server-custom-key"
+    );
+  });
 
   it("uses the server Groq key only at the official origin", async () => {
     await testProviderConnection({ provider: "groq" });
@@ -237,6 +334,14 @@ describe("server provider credential isolation", () => {
     });
     const headers = new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers);
     expect(headers.get("authorization")).toBe("Bearer synthetic-user-key");
+
+    await testProviderConnection({
+      provider: "openai",
+      baseUrl: "https://custom-openai.example",
+      apiKey: "synthetic-user-openai-key",
+    });
+    const openAiHeaders = new Headers(vi.mocked(fetch).mock.calls[1][1]?.headers);
+    expect(openAiHeaders.get("authorization")).toBe("Bearer synthetic-user-openai-key");
   });
 
   it.each(["http://api.openai.com", "https://api.openai.com:8443", "https://user@api.openai.com"])(
