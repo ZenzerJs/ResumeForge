@@ -681,6 +681,10 @@ export function JobDetailPane({
                       {requiredEvidence.length > 0 ? (
                       <div className="flex items-center gap-3 mb-4" data-testid="tracker-required-evidence-coverage">
                         <div
+                          role="meter"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={requiredCoveragePercent}
                           aria-label={`Required-skill coverage: ${requiredCoveragePercent}% (${requiredMatched} of ${requiredEvidence.length} required skills)`}
                           className="w-10 h-10 rounded-full border-2 border-status-success/40 flex items-center justify-center font-bold text-xs tabular-nums text-status-success bg-status-success/10 shrink-0"
                         >
