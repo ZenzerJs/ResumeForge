@@ -32,6 +32,10 @@ export function ProductProofCard() {
       {/* Conic-gradient Electric Blue score ring + Strong match copy */}
       <div className="flex items-center gap-4">
         <div
+          role="meter"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={86}
           className="relative grid h-[84px] w-[84px] shrink-0 place-items-center rounded-full"
           style={{
             background:
@@ -55,26 +59,28 @@ export function ProductProofCard() {
       </div>
 
       {/* Keyword chips: matched in Electric Blue (--c), gaps in Warm Gold (--p) */}
-      <div className="flex flex-wrap gap-1.5" aria-label="Matched and gap keywords">
+      <ul className="flex flex-wrap gap-1.5" aria-label="Matched and gap keywords">
         {MATCHED_SKILLS.map((skill) => (
-          <span
+          <li
             key={skill}
             className="inline-flex items-center gap-1.5 rounded-[6px] border border-signal/35 bg-signal/10 px-2.5 py-1 text-xs font-semibold text-status-success-soft"
           >
             <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Matched: </span>
             <span>{skill}</span>
-          </span>
+          </li>
         ))}
         {GAP_SKILLS.map((skill) => (
-          <span
+          <li
             key={skill}
             className="inline-flex items-center gap-1.5 rounded-[6px] border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary"
           >
             <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Gap: </span>
             <span>{skill}</span>
-          </span>
+          </li>
         ))}
-      </div>
+      </ul>
 
       {/* Atomic diff block with citation footer */}
       <div className="overflow-hidden rounded-[8px] border border-hairline font-mono text-mono-data leading-[1.6]">

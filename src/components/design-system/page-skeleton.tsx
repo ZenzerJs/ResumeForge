@@ -1,4 +1,5 @@
 import React from "react";
+import { LoadingRegion } from "./loading-region";
 import { LoadingStatus } from "./loading-status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -72,15 +73,14 @@ function ShellFrame({
   withCompactActions?: boolean;
 }) {
   return (
-    <div
+    <LoadingRegion
+      label="Loading page"
       className={cn(
         "relative min-h-dvh overflow-x-hidden bg-rf-bg text-rf-body",
         className
       )}
       data-testid="page-skeleton"
       data-scroll-gutter=""
-      aria-busy="true"
-      aria-label="Loading page"
     >
       {variant !== "editor" ? (
         <WorkspaceAtmosphere variant={toAtmosphereVariant(variant)} />
@@ -133,7 +133,7 @@ function ShellFrame({
           {children}
         </main>
       </div>
-    </div>
+    </LoadingRegion>
   );
 }
 

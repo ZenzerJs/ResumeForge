@@ -1,5 +1,6 @@
 import React from "react";
 import { RotateCcw, Save } from "lucide-react";
+import { LoadingRegion } from "@/components/design-system/loading-region";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
@@ -53,22 +54,25 @@ function PreviewBulletBlock() {
 export function EditorWorkspaceSkeleton({
   className,
   showNav = true,
+  label = "Loading editor workspace",
+  announce = true,
 }: {
   className?: string;
   /** When false, omit the top nav chrome (for overlays inside AppShell). */
   showNav?: boolean;
+  /** Accessible status message announced when standalone. */
+  label?: string;
+  /** When false, omit LoadingRegion live announcement (e.g., when nested inside another LoadingRegion). */
+  announce?: boolean;
 }) {
-  return (
-    <div
-      className={cn(
-        "flex flex-col overflow-hidden bg-background text-foreground",
-        showNav ? "h-dvh max-h-dvh" : "h-full",
-        className
-      )}
-      data-testid="editor-workspace-skeleton"
-      aria-busy="true"
-      aria-label="Loading editor workspace"
-    >
+  const containerClassName = cn(
+    "flex flex-col overflow-hidden bg-background text-foreground",
+    showNav ? "h-dvh max-h-dvh" : "h-full",
+    className
+  );
+
+  const content = (
+    <>
       {showNav ? (
         <>
           <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-rf-bg/90 px-4 backdrop-blur-xl md:px-6">
@@ -205,6 +209,28 @@ export function EditorWorkspaceSkeleton({
         </section>
 
       </div>
-    </div>
+    </>
+  );
+
+  if (!announce) {
+    return (
+      <div
+        className={containerClassName}
+        data-testid="editor-workspace-skeleton"
+        aria-hidden="true"
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <LoadingRegion
+      label={label}
+      className={containerClassName}
+      data-testid="editor-workspace-skeleton"
+    >
+      {content}
+    </LoadingRegion>
   );
 }

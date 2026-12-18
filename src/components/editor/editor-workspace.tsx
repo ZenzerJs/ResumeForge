@@ -56,6 +56,7 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 import { AppShell } from "@/components/design-system/app-shell";
+import { LoadingRegion } from "@/components/design-system/loading-region";
 import { clearDemoSamplesForPersonalResume, getDemoContextFromBrowser, initializeDemoSamples } from "@/lib/demo-client";
 import { fetchDemoConfig, fetchSessionPayload } from "@/components/auth/session-user";
 import {
@@ -1555,14 +1556,13 @@ export function EditorWorkspace() {
       {/* Task B1: Explicit Loading & Recoverable Error States */}
       <h1 className="sr-only">Resume Editor</h1>
       {isLoadingDocument && (
-        <div
+        <LoadingRegion
           data-testid="editor-loading-state"
           className="absolute inset-0 z-30"
-          aria-busy="true"
-          aria-label="Loading document"
+          label="Loading document"
         >
-          <EditorWorkspaceSkeleton showNav={false} className="h-full max-h-none" />
-        </div>
+          <EditorWorkspaceSkeleton showNav={false} announce={false} className="h-full max-h-none" />
+        </LoadingRegion>
       )}
 
       {(documentError ||
