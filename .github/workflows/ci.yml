@@ -82,18 +82,18 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
 
       - name: Install
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -137,9 +137,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U resumeforge -d resumeforge"
-          --health-interval 5s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 25
     env:
       DATABASE_URL: postgresql://resumeforge:resumeforge@localhost:5432/resumeforge
     steps:
@@ -152,18 +152,18 @@ jobs:
             !/public/landing/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
 
       - name: Install
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -198,9 +198,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U resumeforge -d resumeforge"
-          --health-interval 5s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 25
     env:
       DATABASE_URL: postgresql://resumeforge:resumeforge@localhost:5432/resumeforge
     steps:
@@ -212,18 +212,18 @@ jobs:
             !/docs/
           sparse-checkout-cone-mode: false
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@v4
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
 
       - name: Install
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
