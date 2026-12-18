@@ -15,6 +15,12 @@ export const DEFAULT_SIMPLIFY_SOURCE_URL =
   process.env.SIMPLIFY_JOBS_URL ||
   "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md";
 
+const EXISTING_JOBS_COMPANY_BATCH_SIZE = 1000;
+
+function makeExistingJobKey(company: string, roleTitle: string): string {
+  return JSON.stringify([company, roleTitle]);
+}
+
 export interface ParsedJobRow {
   company: string;
   roleTitle: string;
@@ -257,19 +263,42 @@ export async function importTier1Jobs(input: ImportTier1Input = {}): Promise<Imp
   let createdCount = 0;
   let skippedCount = 0;
 
-  const existingJobs = await prisma.job.findMany({
-    where: input.userId
-      ? { OR: [{ userId: input.userId }, { userId: null }] }
-      : { userId: null },
-    select: { company: true, roleTitle: true, notes: true },
-  });
+  const visibilityWhere = input.userId
+    ? { OR: [{ userId: input.userId }, { userId: null }] }
+    : { userId: null };
+  const uniqueCompanies = Array.from(new Set(parsedRows.map((row) => row.company)));
+  const existingJobsByKey = new Map<string, string[]>();
 
-  const isExistingDuplicate = (company: string, roleTitle: string, location: string) =>
-    existingJobs.some((job) => {
-      if (job.company !== company || job.roleTitle !== roleTitle) return false;
-      if (!location) return true;
-      return !job.notes || job.notes.includes(`Location: ${location}`);
+  for (let i = 0; i < uniqueCompanies.length; i += EXISTING_JOBS_COMPANY_BATCH_SIZE) {
+    const companyBatch = uniqueCompanies.slice(i, i + EXISTING_JOBS_COMPANY_BATCH_SIZE);
+    const existingJobsBatch = await prisma.job.findMany({
+      where: {
+        ...visibilityWhere,
+        company: { in: companyBatch },
+      },
+      select: { company: true, roleTitle: true, notes: true },
     });
+
+    for (const job of existingJobsBatch) {
+      if (job.company == null || job.roleTitle == null) continue;
+      const key = makeExistingJobKey(job.company, job.roleTitle);
+      const notes = job.notes ?? "";
+      const bucket = existingJobsByKey.get(key);
+      if (bucket) {
+        bucket.push(notes);
+      } else {
+        existingJobsByKey.set(key, [notes]);
+      }
+    }
+  }
+
+  const isExistingDuplicate = (company: string, roleTitle: string, location: string) => {
+    const bucket = existingJobsByKey.get(makeExistingJobKey(company, roleTitle));
+    if (!bucket) return false;
+    if (!location) return true;
+    const locationMarker = `Location: ${location}`;
+    return bucket.some((notes) => !notes || notes.includes(locationMarker));
+  };
 
   const seenInBatch = new Set<string>();
   const payloads: Array<{
