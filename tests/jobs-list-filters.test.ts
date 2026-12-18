@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { createJob, deleteJob, getJobsList } from "@/lib/db/jobs";
 import { upsertApplication } from "@/lib/db/applications";
@@ -120,3 +120,131 @@ describe("getJobsList beyond the old 200-row cap", () => {
     expect(page.meta.counts).toEqual({ applied: 2, interviewing: 1 });
   });
 });
+
+describe("getJobsList location exclusion and Phase 1 query bounds", () => {
+  const createdIds: string[] = [];
+  let userId: string | undefined;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    if (createdIds.length > 0 && userId) {
+      await Promise.all(createdIds.map((id) => deleteJob(id, userId)));
+    }
+    if (userId) {
+      await prisma.user.deleteMany({ where: { id: userId } });
+    }
+  });
+
+  it("never matches company or roleTitle alone for location while matching notes and rawDescription", async () => {
+    const { user } = await createTestUser();
+    userId = user.id;
+
+    const companyOnly = await createJob({
+      userId,
+      company: "LocExcl Chicago Logistics",
+      roleTitle: "Chicago Principal Engineer",
+      rawDescription: "Remote distributed systems role.",
+      notes: "Location: Austin, TX | Date Posted: 1 day ago",
+    });
+    const notesMatch = await createJob({
+      userId,
+      company: "LocExcl Midwest Co",
+      roleTitle: "Backend Engineer",
+      rawDescription: "TypeScript and PostgreSQL.",
+      notes: "Location: Chicago, IL | Date Posted: 1 day ago",
+    });
+    const descMatch = await createJob({
+      userId,
+      company: "LocExcl Pasted Co",
+      roleTitle: "Fullstack Engineer",
+      rawDescription: "Join our Chicago engineering office to build APIs.",
+      notes: null,
+    });
+    createdIds.push(companyOnly.id, notesMatch.id, descMatch.id);
+
+    const res = await getJobsList({ q: "LocExcl", location: "Chicago", userId });
+    const ids = res.data.map((j) => j.id);
+    expect(ids).toContain(notesMatch.id);
+    expect(ids).toContain(descMatch.id);
+    expect(ids).not.toContain(companyOnly.id);
+    expect(res.meta.total).toBe(2);
+  });
+
+  it("uses PostgreSQL Phase 1 $queryRaw without unbounded findMany or Phase 1 extractedRequirements", async () => {
+    const { user } = await createTestUser();
+    const uid = user.id;
+    const jobA = await createJob({
+      userId: uid,
+      company: "BoundedProbe Co",
+      roleTitle: "Engineer A",
+      rawDescription: "TypeScript required.",
+    });
+    const jobB = await createJob({
+      userId: uid,
+      company: "BoundedProbe Co",
+      roleTitle: "Engineer B",
+      rawDescription: "PostgreSQL required.",
+    });
+
+    const prismaWithRaw = prisma as unknown as { $queryRaw?: (...args: unknown[]) => Promise<unknown> };
+    const hadOwnQueryRaw = Object.prototype.hasOwnProperty.call(prismaWithRaw, "$queryRaw");
+    const originalQueryRaw = prismaWithRaw.$queryRaw;
+
+    try {
+      // 1. When $queryRaw returns Phase 1 rows (real Postgres path), findMany must only run
+      //    once for Phase 2 hydration with <= limit IDs.
+      const findManySpy = vi.spyOn(prisma.job, "findMany");
+      const queryRawMock = vi.fn().mockResolvedValueOnce([
+        { total: 2, applied_count: 1, interviewing_count: 0, job_id: jobB.id },
+      ]);
+      prismaWithRaw.$queryRaw = queryRawMock;
+
+      const pgRes = await getJobsList({ userId: uid, limit: 1, page: 1 });
+      expect(pgRes.meta.total).toBe(2);
+      expect(pgRes.meta.totalPages).toBe(2);
+      expect(pgRes.meta.counts).toEqual({ applied: 1, interviewing: 0 });
+      expect(pgRes.data.map((j) => j.id)).toEqual([jobB.id]);
+      expect(queryRawMock).toHaveBeenCalledTimes(1);
+
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      const phase2Args = findManySpy.mock.calls[0]?.[0] as {
+        where?: { id?: { in?: string[] } };
+        omit?: Record<string, boolean>;
+      };
+      expect(phase2Args?.where?.id?.in).toEqual([jobB.id]);
+      expect(phase2Args?.where?.id?.in?.length).toBeLessThanOrEqual(1);
+      expect(phase2Args?.omit).toMatchObject({
+        rawDescription: true,
+        normalized: true,
+        formattedJd: true,
+      });
+
+      // 2. Even in the unit-test fallback path (when $queryRaw is mocked/unavailable),
+      //    Phase 1 select must never fetch extractedRequirements JSON.
+      findManySpy.mockClear();
+      prismaWithRaw.$queryRaw = vi.fn().mockResolvedValue(undefined);
+
+      const fallbackRes = await getJobsList({ q: "BoundedProbe", userId: uid, limit: 1, page: 1 });
+      expect(fallbackRes.data).toHaveLength(1);
+      expect(fallbackRes.meta.total).toBe(2);
+      expect(findManySpy).toHaveBeenCalledTimes(2);
+      const phase1FallbackSelect = (
+        findManySpy.mock.calls[0]?.[0] as { select?: Record<string, unknown> }
+      )?.select;
+      expect(phase1FallbackSelect).toBeDefined();
+      expect(phase1FallbackSelect?.extractedRequirements).toBeUndefined();
+    } finally {
+      if (hadOwnQueryRaw) {
+        prismaWithRaw.$queryRaw = originalQueryRaw;
+      } else {
+        delete prismaWithRaw.$queryRaw;
+      }
+      await Promise.all([deleteJob(jobA.id, uid), deleteJob(jobB.id, uid)]);
+      await prisma.user.deleteMany({ where: { id: uid } });
+    }
+  });
+});
+

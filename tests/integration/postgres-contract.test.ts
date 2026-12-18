@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { JobSource, WorkplaceType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { executeServerTool } from "@/lib/ai/tools/executor";
-import { cleanupStalePositions, getJobsList } from "@/lib/db/jobs";
+import { cleanupStalePositions, createJob, getJobsList } from "@/lib/db/jobs";
 import { POST as cleanupPOST } from "@/app/api/jobs/cleanup/route";
 import { GET as connectorsJobsGET } from "@/app/api/connectors/jobs/route";
 import { GET as coverLetterGET, PUT as coverLetterPUT, DELETE as coverLetterDELETE } from "@/app/api/cover-letters/[id]/route";
@@ -912,6 +912,120 @@ describe("real PostgreSQL contracts", () => {
     );
     expect(cleanDelete.status).toBe(200);
     expect(await prisma.job.findUnique({ where: { id: disposableJob.id } })).toBeNull();
+  });
+
+  it("executes Phase 1 deduplication, counts, pagination, and location FTS in PostgreSQL with bounded hydration", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const owner = await createUser(`pg-jobs-${suffix}@test.invalid`);
+
+    // 1. Untouched duplicate pair sharing a requisition URL -> collapses to 1 non-placeholder winner
+    const dupPlaceholder = await createJob({
+      company: `PgDedupe ${suffix}`,
+      roleTitle: "Platform Engineer",
+      rawDescription: "[Pending Import] Full job description not yet imported.",
+      source: "simplify-jobs",
+      notes: `Tier 1 Bulk Import | Location: Toronto, ON | Apply Link: https://boards.greenhouse.io/pgco/jobs/1001-${suffix}`,
+    });
+    const dupFull = await createJob({
+      company: `PgDedupe ${suffix}`,
+      roleTitle: "Platform Engineer",
+      rawDescription: "Full description requiring TypeScript and PostgreSQL.",
+      source: "simplify-jobs",
+      notes: `Ingested from GREENHOUSE | Location: Toronto, ON | Apply Link: https://job-boards.greenhouse.io/pgco/jobs/1001-${suffix}`,
+    });
+
+    // 2. Duplicate requisition URL where BOTH rows have viewer saved history -> BOTH preserved
+    const histA = await createJob({
+      userId: owner.id,
+      company: `PgDedupe ${suffix}`,
+      roleTitle: "ML Engineer",
+      rawDescription: "PyTorch and distributed training.",
+      notes: `Location: Vancouver, BC | Apply Link: https://jobs.ashbyhq.com/pgco/req-${suffix} | Applied via referral`,
+    });
+    const histB = await createJob({
+      userId: owner.id,
+      company: `PgDedupe ${suffix}`,
+      roleTitle: "ML Engineer",
+      rawDescription: "PyTorch and distributed training.",
+      notes: `Location: Vancouver, BC | Apply Link: https://jobs.ashbyhq.com/pgco/req-${suffix} | Second team screen`,
+    });
+    await prisma.jobApplication.createMany({
+      data: [
+        { userId: owner.id, jobId: histA.id, status: "APPLIED" },
+        { userId: owner.id, jobId: histB.id, status: "INTERVIEWING" },
+      ],
+    });
+
+    // 3. Location filtering fixtures: city in company only (excluded), notes only (included), rawDescription only (included)
+    const locCompanyOnly = await createJob({
+      company: `PgLoc ${suffix} Chicago Logistics`,
+      roleTitle: "Chicago Architect",
+      rawDescription: "Remote systems role.",
+      notes: "Location: Austin, TX",
+    });
+    const locNotes = await createJob({
+      company: `PgLoc ${suffix} Midwest Co`,
+      roleTitle: "Backend Engineer",
+      rawDescription: "TypeScript and SQL.",
+      notes: "Location: Chicago, IL",
+    });
+    const locDesc = await createJob({
+      company: `PgLoc ${suffix} Pasted Co`,
+      roleTitle: "Fullstack Engineer",
+      rawDescription: "Work from our Chicago engineering hub.",
+      notes: null,
+    });
+
+    jobIds.push(
+      dupPlaceholder.id,
+      dupFull.id,
+      histA.id,
+      histB.id,
+      locCompanyOnly.id,
+      locNotes.id,
+      locDesc.id
+    );
+
+    const findManySpy = vi.spyOn(prisma.job, "findMany");
+    try {
+      // Deduplication + counts + bounded Phase 2 hydration with limit=1
+      const page1 = await getJobsList({ q: `PgDedupe ${suffix}`, userId: owner.id, limit: 1, page: 1 });
+      expect(page1.meta.total).toBe(3);
+      expect(page1.meta.totalPages).toBe(3);
+      expect(page1.meta.counts).toEqual({ applied: 2, interviewing: 1 });
+      expect(page1.data).toHaveLength(1);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      const firstHydrateIds = (
+        findManySpy.mock.calls[0]?.[0] as { where?: { id?: { in?: string[] } } }
+      )?.where?.id?.in;
+      expect(firstHydrateIds).toHaveLength(1);
+
+      // Full deduplicated set: dupFull wins over dupPlaceholder, both histA and histB kept
+      const allDeduped = await getJobsList({ q: `PgDedupe ${suffix}`, userId: owner.id, limit: 40, page: 1 });
+      const returnedIds = allDeduped.data.map((j) => j.id);
+      expect(returnedIds).toContain(dupFull.id);
+      expect(returnedIds).not.toContain(dupPlaceholder.id);
+      expect(returnedIds).toContain(histA.id);
+      expect(returnedIds).toContain(histB.id);
+
+      // Out-of-range page still returns exact total & counts with empty data and 0 Phase 2 findMany calls
+      findManySpy.mockClear();
+      const emptyPage = await getJobsList({ q: `PgDedupe ${suffix}`, userId: owner.id, limit: 40, page: 99 });
+      expect(emptyPage.data).toEqual([]);
+      expect(emptyPage.meta.total).toBe(3);
+      expect(emptyPage.meta.counts).toEqual({ applied: 2, interviewing: 1 });
+      expect(findManySpy).not.toHaveBeenCalled();
+
+      // Location filter preserves city-in-company exclusion while matching notes and rawDescription
+      const locRes = await getJobsList({ q: `PgLoc ${suffix}`, location: "Chicago", userId: owner.id });
+      const locIds = locRes.data.map((j) => j.id);
+      expect(locIds).toContain(locNotes.id);
+      expect(locIds).toContain(locDesc.id);
+      expect(locIds).not.toContain(locCompanyOnly.id);
+      expect(locRes.meta.total).toBe(2);
+    } finally {
+      findManySpy.mockRestore();
+    }
   });
 
 });
