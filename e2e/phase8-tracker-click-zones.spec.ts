@@ -37,7 +37,7 @@ test.describe("Task 8.3 & Task 8.6: Tracker Card Click-Zone & Unified Actions E2
     };
     context.on("page", pageListener);
 
-    await cardWithLink.locator("h3").first().click();
+    await cardWithLink.locator("[data-testid^='job-select-btn-']").first().click();
     await expect(page.locator("[data-testid='job-detail-pane']")).toBeVisible();
 
     context.off("page", pageListener);

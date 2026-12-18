@@ -766,15 +766,14 @@ export function DiscoverFeed() {
               size="sm"
               disabled={isSyncing}
               onClick={handleSyncPublicFeeds}
-              aria-label={isSyncing ? "Syncing public feeds" : "Sync public feeds"}
               data-testid="sync-connectors-btn"
             >
               {isSyncing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">{isSyncing ? "Syncing…" : "Sync feeds"}</span>
+              <span className="sr-only sm:not-sr-only">{isSyncing ? "Syncing…" : "Sync feeds"}</span>
             </CommandButton>
           }
         />
