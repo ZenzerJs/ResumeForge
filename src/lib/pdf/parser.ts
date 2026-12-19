@@ -1,5 +1,6 @@
 // Compatible with both pdf-parse v1 function & pdf-parse v2 PDFParse class
 import { createRequire } from "node:module";
+import path from "node:path";
 import { normalizeSectionTitle, canonicalSectionRank } from "@/lib/typst/section-order";
 import { safeDestination } from "@/lib/typst/inline-content";
 import { typstContent, typstString } from "@/lib/typst/resume-document";
@@ -214,7 +215,7 @@ interface PdfPageData {
 }
 
 let cachedPdfParseModule: PdfParseModule | null = null;
-const nodeRequire = createRequire(import.meta.url);
+const nodeRequire = createRequire(path.join(process.cwd(), "package.json"));
 
 function getPdfParseModule(): PdfParseModule {
   ensurePdfJsNodeGlobals();
