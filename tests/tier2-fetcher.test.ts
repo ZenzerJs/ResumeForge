@@ -434,6 +434,127 @@ describe("Task 8.4: Tier 2 On-Demand Full-Text Fetcher", () => {
       await prisma.job.deleteMany({ where: { id: { in: [unparsedOwned.id, manualOwned.id] } } });
     }
   });
+
+  it("reuses prefetchedJob, falls back to findUnique when omitted or mismatched, and skips post-write findFirst", async () => {
+    const ownerId = "owner-prefetch-1";
+    const cachedJob = await prisma.job.create({
+      data: {
+        userId: ownerId,
+        company: "PrefetchCachedCo",
+        roleTitle: "Backend Engineer",
+        rawDescription:
+          "Requirements:\n- TypeScript, Node.js, and PostgreSQL experience for backend services.",
+        extractedRequirements: "{}",
+        notes: `Apply Link: ${applyUrl}`,
+      },
+    });
+    const placeholderJob = await prisma.job.create({
+      data: {
+        userId: ownerId,
+        company: "PrefetchFulltextCo",
+        roleTitle: "Software Engineer",
+        rawDescription: "[Pending Import] Full job description text not yet fetched...",
+        notes: `Apply Link: ${applyUrl}`,
+      },
+    });
+
+    const findUniqueSpy = vi.spyOn(prisma.job, "findUnique");
+    const findFirstSpy = vi.spyOn(prisma.job, "findFirst");
+    const updateManyAndReturnSpy = vi.spyOn(prisma.job, "updateManyAndReturn");
+    const fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          title: "Software Engineer",
+          content:
+            "<p>Full job description requiring TypeScript, React, PostgreSQL, and Docker for building distributed production services with our engineering team.</p>",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    try {
+      // 1. Matching prefetchedJob on owned reparse skips findUnique and uses updateManyAndReturn without post-write findFirst.
+      const reparseRes = await fetchAndCacheJobFullText(cachedJob.id, {
+        viewerUserId: ownerId,
+        prefetchedJob: cachedJob,
+      });
+      expect(reparseRes.success).toBe(true);
+      expect(reparseRes.cached).toBe(true);
+      expect(reparseRes.requirementsUpdated).toBe(true);
+      expect(findUniqueSpy).not.toHaveBeenCalled();
+      expect(findFirstSpy).not.toHaveBeenCalled();
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Omitting prefetchedJob falls back to findUnique.
+      findUniqueSpy.mockClear();
+      findFirstSpy.mockClear();
+      updateManyAndReturnSpy.mockClear();
+      const omittedRes = await fetchAndCacheJobFullText(cachedJob.id, {
+        viewerUserId: ownerId,
+      });
+      expect(omittedRes.success).toBe(true);
+      expect(omittedRes.cached).toBe(true);
+      expect(omittedRes.requirementsUpdated).toBe(false);
+      expect(findUniqueSpy).toHaveBeenCalledTimes(1);
+      expect(findFirstSpy).not.toHaveBeenCalled();
+
+      // 3. Mismatched prefetchedJob.id is ignored and falls back to findUnique for jobId.
+      findUniqueSpy.mockClear();
+      const mismatchedRes = await fetchAndCacheJobFullText(cachedJob.id, {
+        viewerUserId: ownerId,
+        prefetchedJob: placeholderJob,
+      });
+      expect(mismatchedRes.success).toBe(true);
+      expect(mismatchedRes.data?.id).toBe(cachedJob.id);
+      expect(findUniqueSpy).toHaveBeenCalledTimes(1);
+      expect(findUniqueSpy).toHaveBeenCalledWith({ where: { id: cachedJob.id } });
+
+      // 4. Matching prefetchedJob on owned full-text write uses updateManyAndReturn with 0 findUnique / 0 findFirst.
+      findUniqueSpy.mockClear();
+      findFirstSpy.mockClear();
+      updateManyAndReturnSpy.mockClear();
+      const fulltextRes = await fetchAndCacheJobFullText(placeholderJob.id, {
+        viewerUserId: ownerId,
+        prefetchedJob: placeholderJob,
+      });
+      expect(fulltextRes.success).toBe(true);
+      expect(fulltextRes.cached).toBe(false);
+      expect(fulltextRes.data?.rawDescription).toContain("TypeScript");
+      expect(findUniqueSpy).not.toHaveBeenCalled();
+      expect(findFirstSpy).not.toHaveBeenCalled();
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 5. Concurrent deletion before write: updateManyAndReturn returns [] and falls back to in-memory merge without throwing.
+      await prisma.job.delete({ where: { id: cachedJob.id } });
+      await prisma.job.delete({ where: { id: placeholderJob.id } });
+
+      findFirstSpy.mockClear();
+      updateManyAndReturnSpy.mockClear();
+      const concurrentReparseRes = await fetchAndCacheJobFullText(cachedJob.id, {
+        viewerUserId: ownerId,
+        prefetchedJob: cachedJob,
+      });
+      expect(concurrentReparseRes.success).toBe(true);
+      expect(concurrentReparseRes.requirementsUpdated).toBe(true);
+      expect(concurrentReparseRes.data?.extractedRequirements).toContain("TypeScript");
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(1);
+      expect(findFirstSpy).not.toHaveBeenCalled();
+
+      updateManyAndReturnSpy.mockClear();
+      const concurrentFulltextRes = await fetchAndCacheJobFullText(placeholderJob.id, {
+        viewerUserId: ownerId,
+        prefetchedJob: placeholderJob,
+      });
+      expect(concurrentFulltextRes.success).toBe(true);
+      expect(concurrentFulltextRes.cached).toBe(false);
+      expect(concurrentFulltextRes.data?.rawDescription).toContain("TypeScript");
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(1);
+      expect(findFirstSpy).not.toHaveBeenCalled();
+    } finally {
+      await prisma.job.deleteMany({ where: { id: { in: [cachedJob.id, placeholderJob.id] } } });
+    }
+  });
 });
 
 describe("safeFetch redirect SSRF guard", () => {

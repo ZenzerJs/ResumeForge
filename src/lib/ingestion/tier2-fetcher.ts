@@ -6,6 +6,7 @@
  * caching in database to avoid duplicate requests, and graceful fallback to manual paste.
  */
 
+import type { Job } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import {
@@ -888,6 +889,7 @@ export async function extractFullTextFromUrl(
 export interface FetchAndCacheJobOptions {
   viewerUserId?: string;
   allowSharedCacheWrite?: boolean;
+  prefetchedJob?: Job;
 }
 
 /**
@@ -905,9 +907,12 @@ export async function fetchAndCacheJobFullText(
     };
   }
 
-  const job = await prisma.job.findUnique({
-    where: { id: jobId },
-  });
+  const job =
+    options.prefetchedJob && options.prefetchedJob.id === jobId
+      ? options.prefetchedJob
+      : await prisma.job.findUnique({
+          where: { id: jobId },
+        });
 
   if (!job) {
     return {
@@ -972,23 +977,9 @@ export async function fetchAndCacheJobFullText(
       };
     }
 
-    const updateResult = await prisma.job.updateMany({
+    const [updatedJob] = await prisma.job.updateManyAndReturn({
       where: { id: jobId, userId: options.viewerUserId! },
       data: { extractedRequirements: serializedReqs },
-    });
-    if (updateResult.count === 0) {
-      return {
-        success: true,
-        data: {
-          ...job,
-          extractedRequirements: serializedReqs,
-        },
-        cached: true,
-        requirementsUpdated: true,
-      };
-    }
-    const updatedJob = await prisma.job.findFirst({
-      where: { id: jobId, userId: options.viewerUserId! },
     });
     return {
       success: true,
@@ -1111,22 +1102,9 @@ export async function fetchAndCacheJobFullText(
     };
   }
 
-  const updateResult = await prisma.job.updateMany({
+  const [updatedJob] = await prisma.job.updateManyAndReturn({
     where: { id: jobId, userId: options.viewerUserId! },
     data: hydratedFields,
-  });
-  if (updateResult.count === 0) {
-    return {
-      success: true,
-      data: {
-        ...job,
-        ...hydratedFields,
-      },
-      cached: false,
-    };
-  }
-  const updatedJob = await prisma.job.findFirst({
-    where: { id: jobId, userId: options.viewerUserId! },
   });
 
   return {
