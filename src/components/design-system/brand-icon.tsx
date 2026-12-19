@@ -1,5 +1,5 @@
 import React from "react";
-import { BRAND_ICON_PATHS } from "./brand-icon-paths";
+import { BRAND_ICON_SLUG_SET, SUPPORTED_BRAND_ICON_SLUGS } from "./brand-icon-slugs";
 import { cn } from "@/lib/utils";
 
 const BRAND_ALIASES: Record<string, string> = {
@@ -61,20 +61,20 @@ function resolveBrandKey(name?: string | null): string | null {
   if (!trimmed) return null;
 
   const direct = BRAND_ALIASES[trimmed] ?? trimmed;
-  if (direct in BRAND_ICON_PATHS) return direct;
+  if (BRAND_ICON_SLUG_SET.has(direct)) return direct;
 
   const stripped = trimmed.replace(CORP_SUFFIX_RE, "").trim();
   const strippedAlias = BRAND_ALIASES[stripped] ?? stripped;
-  if (strippedAlias in BRAND_ICON_PATHS) return strippedAlias;
+  if (BRAND_ICON_SLUG_SET.has(strippedAlias)) return strippedAlias;
 
   const compact = stripped.replace(/[\s._-]+/g, "");
   const compactAlias = BRAND_ALIASES[compact] ?? compact;
-  if (compactAlias in BRAND_ICON_PATHS) return compactAlias;
+  if (BRAND_ICON_SLUG_SET.has(compactAlias)) return compactAlias;
 
   return null;
 }
 
-export const SUPPORTED_BRAND_ICON_SLUGS = Object.keys(BRAND_ICON_PATHS);
+export { SUPPORTED_BRAND_ICON_SLUGS };
 
 export function hasBrandIcon(name?: string | null): boolean {
   return resolveBrandKey(name) !== null;
@@ -87,7 +87,6 @@ export interface BrandIconProps extends Omit<React.SVGProps<SVGSVGElement>, "nam
 export function BrandIcon({ name, className, ...props }: BrandIconProps) {
   const key = resolveBrandKey(name);
   if (!key) return null;
-  const path = BRAND_ICON_PATHS[key];
 
   return (
     <svg
@@ -97,7 +96,7 @@ export function BrandIcon({ name, className, ...props }: BrandIconProps) {
       className={cn("h-3.5 w-3.5 shrink-0", className)}
       {...props}
     >
-      <path d={path} />
+      <use href={`/brand-icons.svg#brand-${key}`} />
     </svg>
   );
 }
