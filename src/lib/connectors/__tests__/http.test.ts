@@ -40,7 +40,7 @@ describe("SSRF Hardened safeFetch Client", () => {
       status: 202,
       headers: { "x-connector-trace": "abc-123" },
     });
-    (global.fetch as any).mockResolvedValueOnce(mockResponse);
+    vi.mocked(global.fetch).mockResolvedValueOnce(mockResponse);
 
     const controller = new AbortController();
     const res = await safeFetch("https://boards-api.greenhouse.io/v1/boards/shopify/jobs", {
@@ -55,7 +55,7 @@ describe("SSRF Hardened safeFetch Client", () => {
         dispatcher: expect.any(Object),
       })
     );
-    const headers = new Headers((global.fetch as any).mock.calls[0][1].headers);
+    const headers = new Headers(vi.mocked(global.fetch).mock.calls[0][1]?.headers);
     expect(headers.get("user-agent")).toBe("ResumeForge-Sync/1.0 (+https://github.com/resumeforge)");
     expect(headers.get("accept")).toBe("application/json");
   });
