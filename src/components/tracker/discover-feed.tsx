@@ -228,7 +228,7 @@ export function DiscoverFeed() {
   const [cityFilter, setCityFilter] = useState("ALL");
   const [hasEvidence, setHasEvidence] = useState(false);
   const [evidenceChecked, setEvidenceChecked] = useState(false);
-  const [skillsInitialized, setSkillsInitialized] = useState(false);
+  const [, setSkillsInitialized] = useState(false);
   const [clientSkills, setClientSkills] = useState<string[]>([]);
   const [radiusFilter, setRadiusFilter] = useState("100");
   const [minSalaryFilter, setMinSalaryFilter] = useState("0");

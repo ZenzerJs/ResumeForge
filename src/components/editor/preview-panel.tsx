@@ -5,7 +5,7 @@ import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } 
 import styles from "./studio.module.css";
 import { paperTargets, type PaperTarget } from "@/lib/editor/paper-targets";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
-import { Plus, Minus, Maximize, Minimize, Download, RefreshCw, AlertCircle, CheckCircle2, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
+import { Plus, Minus, Maximize, Minimize, Download, RefreshCw, AlertCircle, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
 import { cn, downloadBlob } from "@/lib/utils";
 import { assertCanExport } from "@/lib/guardrail/policy";
@@ -778,7 +778,6 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     setHasMounted(true);
   }, []);
 
-  const hasHydratedSource = hasMounted && source.trim().length > 0;
   const effectiveRequirements = extractedRequirements || EMPTY_EXTRACTED_REQUIREMENTS;
   const measuredPages = measurement?.source === source ? measurement.pages : undefined;
 

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useEffect, useCallback } from "react";
 import {
@@ -6,15 +6,12 @@ import {
   Sparkles,
   RefreshCw,
   ExternalLink,
-  ShieldCheck,
   AlertCircle,
-  Clock,
   ThumbsUp,
   ThumbsDown,
   CheckCircle2,
   Cpu,
   Layers,
-  HelpCircle,
   Award,
 } from "lucide-react";
 import { normalizeCompany } from "@/lib/company";

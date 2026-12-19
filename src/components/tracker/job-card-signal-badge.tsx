@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useRef, useMemo, useEffect } from "react";
 import {
@@ -35,7 +35,6 @@ export function JobCardSignalBadge({
   compositeScore: directScore,
   fundingBadge,
   h1bBadge,
-  companyName,
   className,
   jobId,
 }: JobCardSignalBadgeProps) {
@@ -134,7 +133,7 @@ export function JobCardSignalBadge({
     }, 180);
   };
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handleClick = () => {
     // If opened via mouseenter/touch within the last 300ms, keep it open rather than toggling closed
     if (Date.now() - lastMouseEnterTimeRef.current < 300) {
       setOpen(true);

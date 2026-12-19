@@ -8,7 +8,6 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 

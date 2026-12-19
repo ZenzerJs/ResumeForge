@@ -10,7 +10,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { CloudUpload, X, CheckCircle2, Loader2, FileText, AlertTriangle, RefreshCw, ShieldAlert } from "lucide-react";
+import { CloudUpload, Loader2, FileText, AlertTriangle, RefreshCw, ShieldAlert } from "lucide-react";
 import { clearClientCache } from "@/lib/client-cache";
 import {
   GuestEvidenceOrderIndexSchema,
@@ -288,7 +288,6 @@ export function GuestMigrationModal({
   onClose,
   draftSource,
   hasCustomResumeDraft,
-  hasExistingMaster = false,
   onSuccess,
 }: GuestMigrationModalProps) {
   const [strategy, setStrategy] = useState<ConflictStrategy>("IMPORT_AS_DRAFT");

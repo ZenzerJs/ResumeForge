@@ -2,11 +2,6 @@
 
 import React, { useState, useEffect, useId, useRef } from "react";
 import {
-  User,
-  Briefcase,
-  GraduationCap,
-  FolderKanban,
-  Wrench,
   Plus,
   Trash2,
   Undo2,
