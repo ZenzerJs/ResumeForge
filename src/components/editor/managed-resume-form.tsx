@@ -357,7 +357,8 @@ function adjustLinksAfterEdit(
         },
       };
     }
-    const { span: _span, ...rest } = link;
+    const rest = { ...link };
+    delete rest.span;
     return rest;
   });
 }
@@ -379,7 +380,8 @@ function adjustLinksAfterRemoval(
         },
       };
     }
-    const { span: _span, ...rest } = link;
+    const rest = { ...link };
+    delete rest.span;
     return rest;
   });
 }
@@ -892,7 +894,8 @@ export function ManagedResumeForm({
                     );
                     const updated = links.map((item, i) => {
                       if (i !== index) return item;
-                      const { span: _span, ...rest } = item;
+                      const rest = { ...item };
+                      delete rest.span;
                       return selected
                         ? { ...rest, label: selected.label, span: { start: selected.start, end: selected.end } }
                         : rest;

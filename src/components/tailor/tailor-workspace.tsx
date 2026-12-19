@@ -132,7 +132,6 @@ import { QuickAddEvidenceModal } from "./quick-add-evidence-modal";
 import {
   parseJobDescriptionDocument,
   createUserRequirement,
-  JobDescriptionDocument,
   ProvenanceRequirement,
 } from "@/lib/jd/document-pipeline";
 import { Plus } from "lucide-react";

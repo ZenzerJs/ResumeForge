@@ -27,13 +27,11 @@ import {
   BookOpen,
   Check,
   Loader2,
-  Settings,
   ShieldCheck,
   Sparkles,
   FileText,
   AlertTriangle,
   ArrowLeft,
-  Briefcase,
   RotateCcw,
   Undo2,
   Redo2,
@@ -252,7 +250,7 @@ export function EditorWorkspace() {
     scopeResolved: false,
   });
   const [evidenceExtractToast, setEvidenceExtractToast] = useState<string | null>(null);
-  const [isExtractingEvidence, setIsExtractingEvidence] = useState<boolean>(false);
+  const [, setIsExtractingEvidence] = useState<boolean>(false);
   // Phase 11: Master Fact Snapshot state (strictly from frozen Master Resume + verified Evidence Bank)
   const [masterFacts, setMasterFacts] = useState<ResumeFacts | null>(null);
   const [hasAiPatchedBuffer, setHasAiPatchedBuffer] = useState<boolean>(false);

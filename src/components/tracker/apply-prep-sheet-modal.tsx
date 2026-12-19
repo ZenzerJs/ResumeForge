@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
@@ -6,7 +6,6 @@ import {
   X,
   Copy,
   Check,
-  Briefcase,
   ExternalLink,
   User,
   FileText,
@@ -17,7 +16,6 @@ import {
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
-  HelpCircle,
   Code2,
   Terminal,
   Building2,
@@ -28,8 +26,8 @@ import {
   synthesizeStarInterviewPrep,
   formatStarStoryForClipboard,
   StarInterviewPrepResult,
-  StarStory,
   EvidenceGrounding,
+  type EvidenceItem,
 } from "@/lib/prep/star-synthesizer";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -74,7 +72,7 @@ export interface ApplyPrepSheetModalProps {
     github?: string;
     portfolio?: string;
   };
-  evidenceItems?: any[];
+  evidenceItems?: EvidenceItem[];
   prepResult?: StarInterviewPrepResult;
 }
 
@@ -130,7 +128,7 @@ export function ApplyPrepSheetModal({
   const [oaProblems, setOaProblems] = useState<InterviewPrepProblem[]>([]);
   const [isFetchingOa, setIsFetchingOa] = useState(false);
   const [oaMatched, setOaMatched] = useState(false);
-  const [isFallback, setIsFallback] = useState(false);
+  const [, setIsFallback] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
