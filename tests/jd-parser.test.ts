@@ -132,4 +132,80 @@ describe("Deterministic JD Parser Unit Tests", () => {
     const parsed = JobRequirementsSchema.safeParse(result);
     expect(parsed.success).toBe(true);
   });
+
+  it("preserves cross-canonical overlaps for compound tech terms", () => {
+    const nextRes = parseJobDescription("Required: Next.js");
+    expect(nextRes.requiredSkills).toEqual(expect.arrayContaining(["Next.js", "JavaScript"]));
+
+    const vueRes = parseJobDescription("Required: Vue.js");
+    expect(vueRes.requiredSkills).toEqual(expect.arrayContaining(["Vue.js", "JavaScript"]));
+
+    const nodeRes = parseJobDescription("Required: Node.js");
+    expect(nodeRes.requiredSkills).toEqual(expect.arrayContaining(["Node.js", "JavaScript"]));
+
+    const reactJsRes = parseJobDescription("Required: React.js");
+    expect(reactJsRes.requiredSkills).toEqual(expect.arrayContaining(["React", "JavaScript"]));
+
+    const tailwindRes = parseJobDescription("Required: Tailwind CSS");
+    expect(tailwindRes.requiredSkills).toEqual(expect.arrayContaining(["Tailwind CSS", "CSS"]));
+
+    const preferredOverlap = parseJobDescription("Preferred: Next.js and Tailwind CSS");
+    expect(preferredOverlap.preferredSkills).toEqual(
+      expect.arrayContaining(["Next.js", "JavaScript", "Tailwind CSS", "CSS"])
+    );
+    expect(preferredOverlap.requiredSkills).toEqual([]);
+  });
+
+  it("extracts case-insensitive tech aliases and deduplicates canonicals", () => {
+    const jd = `
+      Required:
+      - JS, TS, ReactJS, NextJS, VueJS, NodeJS, NODE
+      - Postgres, K8S, AWS, gcp, AZURE, Tailwind, Spring-Boot, SpringBoot, FastAPI, WASM
+    `;
+    const result = parseJobDescription(jd);
+    expect(result.requiredSkills).toEqual(
+      expect.arrayContaining([
+        "JavaScript",
+        "TypeScript",
+        "React",
+        "Next.js",
+        "Vue.js",
+        "Node.js",
+        "PostgreSQL",
+        "Kubernetes",
+        "AWS",
+        "GCP",
+        "Azure",
+        "Tailwind CSS",
+        "Spring Boot",
+        "FastAPI",
+        "WebAssembly",
+      ])
+    );
+    expect(new Set(result.requiredSkills).size).toBe(result.requiredSkills.length);
+  });
+
+  it("preserves word-boundary behavior for punctuation-adjacent terms (C++, C#, .NET)", () => {
+    const withWordBoundary = parseJobDescription("Required: C++17, C#12, and ASP.NET");
+    expect(withWordBoundary.requiredSkills).toEqual(
+      expect.arrayContaining(["C++", "C#", ".NET"])
+    );
+
+    const withoutWordBoundary = parseJobDescription("Required: C++, C#, and .NET");
+    expect(withoutWordBoundary.requiredSkills).not.toContain("C++");
+    expect(withoutWordBoundary.requiredSkills).not.toContain("C#");
+    expect(withoutWordBoundary.requiredSkills).not.toContain(".NET");
+  });
+});
+
+it("preserves per-line dictionary order before aliases and keeps earlier lines first", () => {
+  const result = parseJobDescription([
+    "Required: Docker, Python, React, JS, TS",
+    "TypeScript and Next.js",
+    "Preferred: Tailwind CSS, Go, Postgres, K8s, React",
+  ].join("\n"));
+  expect(result.requiredSkills).toEqual([
+    "React", "Python", "Docker", "JavaScript", "TypeScript", "Next.js",
+  ]);
+  expect(result.preferredSkills).toEqual(["Go", "CSS", "Tailwind CSS", "PostgreSQL", "Kubernetes"]);
 });
