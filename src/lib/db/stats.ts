@@ -135,7 +135,7 @@ export function emptyGuestStats(): DashboardStats {
   };
 }
 
-const FUNNEL = ["SAVED", "APPLIED", "INTERVIEWING", "OFFER", "REJECTED"] as const;
+type FunnelStage = "SAVED" | "APPLIED" | "INTERVIEWING" | "OFFER" | "REJECTED";
 
 export interface VariantOutcome {
   variantId: string | null;
@@ -149,7 +149,7 @@ export interface VariantOutcome {
 }
 
 export interface OutcomeStats {
-  funnel: Record<(typeof FUNNEL)[number], number>;
+  funnel: Record<FunnelStage, number>;
   interviewRate: number;
   medianResponseDays: number | null;
   variants: VariantOutcome[];

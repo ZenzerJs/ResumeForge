@@ -235,14 +235,14 @@ describe("real PostgreSQL contracts", () => {
 
     const aResult = await executeServerTool("search_saved_jobs", { search: "Platform Engineer" }, userA.id);
     expect(aResult.success).toBe(true);
-    expect(aResult.data.jobs.map((job: { id: string }) => job.id)).toEqual([owned.id, shared.id]);
-    expect(aResult.data.jobs.find((job: { id: string }) => job.id === shared.id).status).toBe("OFFER");
+    expect(aResult.data?.jobs?.map((job: { id: string }) => job.id)).toEqual([owned.id, shared.id]);
+    expect(aResult.data?.jobs?.find((job: { id: string }) => job.id === shared.id)?.status).toBe("OFFER");
 
     const bResult = await executeServerTool("search_saved_jobs", { search: "Platform Engineer", status: "OFFER" }, userB.id);
     expect(bResult.success).toBe(true);
-    expect(bResult.data.jobs).toEqual([]);
+    expect(bResult.data?.jobs).toEqual([]);
     const bRejected = await executeServerTool("search_saved_jobs", { search: "Platform Engineer", status: "REJECTED" }, userB.id);
-    expect(bRejected.data.jobs.map((job: { id: string }) => job.id)).toEqual([shared.id]);
+    expect(bRejected.data?.jobs?.map((job: { id: string }) => job.id)).toEqual([shared.id]);
   });
 
   it("denies cleanup to guests and ordinary accounts, then preserves applications and artifacts for maintenance", async () => {

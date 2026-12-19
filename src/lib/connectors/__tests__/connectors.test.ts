@@ -29,7 +29,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("1. Greenhouse connector parses boards and conforms to schema (with includeAllRoles)", async () => {
     const fixture = loadFixture("greenhouse.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -64,7 +64,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
         },
       ],
     };
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(internFixture), { status: 200 }))
     );
 
@@ -76,7 +76,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("2. Lever connector parses postings and conforms to schema (with includeAllRoles)", async () => {
     const fixture = loadFixture("lever.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -108,7 +108,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
         text: "Software Developer Co-op (Fall 2026)",
       },
     ];
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(coopFixture), { status: 200 }))
     );
 
@@ -120,7 +120,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("3. Ashby connector parses compensation and conforms to schema (with includeAllRoles)", async () => {
     const fixture = loadFixture("ashby.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -155,7 +155,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
         },
       ],
     };
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(internFixture), { status: 200 }))
     );
 
@@ -170,7 +170,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
     process.env.ADZUNA_APP_KEY = "mock-app-key";
 
     const fixture = loadFixture("adzuna.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -193,7 +193,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("5. Jobicy connector parses Canada remote feed and conforms to schema", async () => {
     const fixture = loadFixture("jobicy.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -211,7 +211,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("6. Remotive connector parses developer feed and conforms to schema", async () => {
     const fixture = loadFixture("remotive.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -228,7 +228,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
 
   it("7. RemoteOK connector filters developer tags and conforms to schema", async () => {
     const fixture = loadFixture("remoteok.json");
-    (global.fetch as any).mockImplementation(() =>
+    vi.mocked(global.fetch).mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify(fixture), { status: 200 }))
     );
 
@@ -245,7 +245,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
   });
 
   it("8. Jobicy, Remotive, and RemoteOK drop non-internship titles by default", async () => {
-    (global.fetch as any).mockImplementation((url: string) => {
+    vi.mocked(global.fetch).mockImplementation((url) => {
       if (String(url).includes("jobicy.com")) {
         return Promise.resolve(new Response(JSON.stringify(loadFixture("jobicy.json")), { status: 200 }));
       }
@@ -268,7 +268,7 @@ describe("Phase 12 Job Connectors — Parsing & Schema Validation", () => {
     const remoteok = loadFixture("remoteok.json");
     remoteok[1].position = "AI Systems Engineer Intern";
 
-    (global.fetch as any).mockImplementation((url: string) => {
+    vi.mocked(global.fetch).mockImplementation((url) => {
       if (String(url).includes("jobicy.com")) {
         return Promise.resolve(new Response(JSON.stringify(jobicy), { status: 200 }));
       }

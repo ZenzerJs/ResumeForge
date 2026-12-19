@@ -11,9 +11,10 @@ export async function POST(req: NextRequest) {
     if (auth instanceof Response) return auth;
     const userId = auth;
 
-    let body: any;
+    let body: Record<string, unknown> | null = null;
     try {
-      body = await req.json();
+      const parsed: unknown = await req.json();
+      body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
     } catch {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
@@ -33,11 +34,12 @@ export async function POST(req: NextRequest) {
       success: true,
       data: job,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[API connectors/promote] Error:", redactError(err));
-    if (err?.message?.includes("not found")) {
+    const message = err instanceof Error ? err.message : "";
+    if (message.includes("not found")) {
       return NextResponse.json(
-        { success: false, error: err.message },
+        { success: false, error: message },
         { status: 404 }
       );
     }
