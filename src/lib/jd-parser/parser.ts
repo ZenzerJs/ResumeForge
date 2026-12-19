@@ -1,15 +1,48 @@
 import { TECH_SKILLS_DICTIONARY, TECH_ALIASES, DOMAIN_TERMS_DICTIONARY } from "./dictionary";
 import { JobRequirements, JobRequirementsSchema } from "./types";
 
-const TECH_TERMS_WITH_REGEX = TECH_SKILLS_DICTIONARY.map((term) => ({
-  canonical: term,
-  regex: new RegExp(`\\b${escapeRegExp(term)}\\b`, "i"),
-}));
+const TECH_CANONICALS_BY_LOWER = new Map<string, string[]>();
 
-const ALIAS_TERMS_WITH_REGEX = Object.entries(TECH_ALIASES).map(([alias, canonical]) => ({
-  canonical,
-  regex: new RegExp(`\\b${escapeRegExp(alias)}\\b`, "i"),
-}));
+function addTechCanonical(pattern: string, canonical: string): void {
+  const key = pattern.toLowerCase();
+  const existing = TECH_CANONICALS_BY_LOWER.get(key);
+  if (!existing) {
+    TECH_CANONICALS_BY_LOWER.set(key, [canonical]);
+  } else if (!existing.includes(canonical)) {
+    existing.push(canonical);
+  }
+}
+
+for (const term of TECH_SKILLS_DICTIONARY) {
+  addTechCanonical(term, term);
+}
+for (const [alias, canonical] of Object.entries(TECH_ALIASES)) {
+  addTechCanonical(alias, canonical);
+}
+
+const TECH_PATTERNS = Array.from(TECH_CANONICALS_BY_LOWER.keys()).sort(
+  (a, b) => b.length - a.length
+);
+
+// Preserve secondary canonicals whose word-boundary pattern matches inside a longer pattern
+// (e.g., "js" inside "next.js"/"vue.js"/"node.js"/"react.js", "css" inside "tailwind css")
+for (const shorter of TECH_PATTERNS) {
+  const shorterCanonicals = TECH_CANONICALS_BY_LOWER.get(shorter)!;
+  const shorterRegex = new RegExp(`\\b${escapeRegExp(shorter)}\\b`, "i");
+  for (const longer of TECH_PATTERNS) {
+    if (longer.length <= shorter.length) continue;
+    if (shorterRegex.test(longer)) {
+      for (const canonical of shorterCanonicals) {
+        addTechCanonical(longer, canonical);
+      }
+    }
+  }
+}
+
+const COMBINED_TECH_TERMS_REGEX = new RegExp(
+  `\\b(?:${TECH_PATTERNS.map((pattern) => escapeRegExp(pattern)).join("|")})\\b`,
+  "gi"
+);
 
 const DOMAIN_CANONICAL_BY_LOWER = new Map<string, string>(
   DOMAIN_TERMS_DICTIONARY.map((term) => [term.toLowerCase(), term])
@@ -61,24 +94,16 @@ export function parseJobDescription(rawText: string): JobRequirements {
       currentSection = "required";
     }
 
-    // Match tech skills
-    for (const { canonical, regex } of TECH_TERMS_WITH_REGEX) {
-      if (regex.test(trimmed)) {
-        if (currentSection === "preferred") {
-          preferredSkillsSet.add(canonical);
-        } else {
-          requiredSkillsSet.add(canonical);
-        }
-      }
-    }
-
-    // Match aliases
-    for (const { canonical, regex } of ALIAS_TERMS_WITH_REGEX) {
-      if (regex.test(trimmed)) {
-        if (currentSection === "preferred") {
-          preferredSkillsSet.add(canonical);
-        } else {
-          requiredSkillsSet.add(canonical);
+    // Match tech skills and aliases in a single combined alternation pass
+    COMBINED_TECH_TERMS_REGEX.lastIndex = 0;
+    const targetSkillsSet =
+      currentSection === "preferred" ? preferredSkillsSet : requiredSkillsSet;
+    let techMatch: RegExpExecArray | null;
+    while ((techMatch = COMBINED_TECH_TERMS_REGEX.exec(trimmed)) !== null) {
+      const canonicals = TECH_CANONICALS_BY_LOWER.get(techMatch[0].toLowerCase());
+      if (canonicals) {
+        for (const canonical of canonicals) {
+          targetSkillsSet.add(canonical);
         }
       }
     }
