@@ -2,16 +2,15 @@ name: Publish Docker Image
 
 on:
   push:
-    branches: [main]
     tags:
       - "v*"
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
-
-concurrency:
-  group: docker-publish-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
@@ -19,6 +18,12 @@ env:
 
 jobs:
   build:
+    # A workflow_run uses the default branch SHA. Build only if that is the tested push.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_sha == github.sha)
     name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -39,6 +44,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
 
       - name: Normalize image name
         id: prep
@@ -97,6 +104,9 @@ jobs:
   merge:
     name: Publish Multi-Arch Manifest
     needs: build
+    concurrency:
+      group: docker-publish-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -137,7 +147,21 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
 
+      - name: Check current main before publishing mutable tags
+        id: freshness
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test -n "$tip"
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "Skipping stale build $GITHUB_SHA because main is now $tip"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create and push multi-arch manifest
+        if: steps.freshness.outputs.stale != 'true'
         env:
           IMAGE_REF: ${{ env.REGISTRY }}/${{ steps.prep.outputs.image }}
           TAGS_LIST: ${{ steps.meta.outputs.tags }}
@@ -155,6 +179,7 @@ jobs:
           docker buildx imagetools create "${tag_args[@]}" "${digest_args[@]}"
 
       - name: Inspect published manifest
+        if: steps.freshness.outputs.stale != 'true'
         env:
           TAGS_LIST: ${{ steps.meta.outputs.tags }}
         run: |
