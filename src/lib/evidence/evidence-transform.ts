@@ -800,8 +800,7 @@ function parseSkillsMatrix(
 }
 
 function parseCertifications(
-  lines: string[],
-  baseName: string
+  lines: string[]
 ): CreateEvidencePayload[] {
   const rawBullets = lines
     .map((l) => cleanBulletText(l))
@@ -1024,7 +1023,7 @@ export function convertExtractedPdfToEvidenceItems(
     extracted.sections.certifications &&
     extracted.sections.certifications.length > 0
   ) {
-    items.push(...parseCertifications(extracted.sections.certifications, baseName));
+    items.push(...parseCertifications(extracted.sections.certifications));
   }
 
   // 6. Fallback: Uncategorized or raw text lines if no specific sections matched

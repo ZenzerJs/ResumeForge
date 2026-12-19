@@ -62,7 +62,14 @@ export interface ParseJobDescriptionOptions {
   html?: string;
   sourceUrl?: string;
   sourceKind?: SourceKind | string;
-  rawJson?: any;
+  rawJson?: {
+    content?: unknown;
+    lists?: Array<{ text?: string; content?: string }>;
+    descriptionPlain?: string;
+    additionalPlain?: string;
+    jobPosting?: { descriptionHtml?: string };
+    [key: string]: unknown;
+  };
 }
 
 /**
@@ -222,7 +229,7 @@ export function computeContentHash(content: string): string {
  * Robust against malformed, unclosed, or mismatched HTML tags.
  */
 export function htmlToMarkdown(html: string): string {
-  let text = html
+  const text = html
     .replace(/\r\n?/g, "\n")
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
@@ -289,8 +296,12 @@ export function parseJobDescriptionDocument(options: ParseJobDescriptionOptions)
     const jsonLdMatch = options.html.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/i);
     if (jsonLdMatch) {
       try {
-        const parsed = JSON.parse(jsonLdMatch[1]);
-        const jobPosting = parsed["@type"] === "JobPosting" ? parsed : parsed["@graph"]?.find((item: any) => item["@type"] === "JobPosting");
+        const parsed = JSON.parse(jsonLdMatch[1]) as {
+          "@type"?: string;
+          description?: string;
+          "@graph"?: Array<{ "@type"?: string; description?: string }>;
+        };
+        const jobPosting = parsed["@type"] === "JobPosting" ? parsed : parsed["@graph"]?.find((item) => item["@type"] === "JobPosting");
         if (jobPosting && jobPosting.description) {
           sourceKind = "JSON_LD";
           rawText = htmlToMarkdown(jobPosting.description);
