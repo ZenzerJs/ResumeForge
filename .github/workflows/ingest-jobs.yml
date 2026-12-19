@@ -7,13 +7,29 @@ on:
     - cron: '0 0 * * *' # Every 24 hours at midnight UTC
   workflow_dispatch:
 
+concurrency:
+  group: pitt-csc-job-feed-ingestion
+  cancel-in-progress: false
+
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Fetch SimplifyJobs README
         run: |
-          curl -sSL https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md > raw_feed.md
+          set -euo pipefail
+
+          curl --fail --silent --show-error --location \
+            --retry 3 --retry-delay 5 --retry-all-errors \
+            --connect-timeout 15 --max-time 120 \
+            -o raw_feed.md \
+            https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md
+
+          if [ ! -s raw_feed.md ]; then
+            echo "Fetched feed is empty." >&2
+            exit 1
+          fi
 
       - name: Push to ResumeForge Sync API
         env:
@@ -21,18 +37,19 @@ jobs:
           JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
         run: |
           set -euo pipefail
+          trap 'rm -f raw_feed.md payload.json' EXIT
 
           if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
-            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured."
+            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           jq -Rs '{rawMarkdown: ., jobType: "Internship"}' raw_feed.md > payload.json
 
           curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-delay 5 --retry-all-errors \
+            --connect-timeout 15 --max-time 120 \
             -X POST "${APP_SYNC_URL%/}/api/jobs/sync-pittcsc" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $JOB_SYNC_SECRET" \
             --data-binary @payload.json
-
-          rm -f payload.json
