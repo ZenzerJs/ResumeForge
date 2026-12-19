@@ -588,6 +588,25 @@ export function createModelMock(modelName: string) {
       return { count };
     },
 
+    async updateManyAndReturn(args: { where?: any; data: any; select?: any; include?: any }) {
+      const table = activeStore[tableKey] || [];
+      const updatedRows: any[] = [];
+      for (let i = 0; i < table.length; i++) {
+        if (matchesWhere(table[i], args?.where)) {
+          const updated = {
+            ...table[i],
+            ...applyWriteData(table[i], args.data),
+            updatedAt: new Date(),
+          };
+          table[i] = updated;
+          updatedRows.push(
+            resolveIncludes(tableKey, cloneMockRow(tableKey, updated), args.include ?? args.select)
+          );
+        }
+      }
+      return updatedRows;
+    },
+
     async upsert(args: { where: any; create: any; update: any; select?: any; include?: any }) {
       const table = activeStore[tableKey] || [];
       const index = table.findIndex((row) => matchesWhere(row, args.where));
