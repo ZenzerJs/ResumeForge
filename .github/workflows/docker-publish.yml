@@ -2,14 +2,19 @@ name: Publish Docker Image
 
 on:
   push:
-    branches: [main]
     tags:
       - "v*"
+  workflow_run:
+    workflows: ["CI"]
+    types:
+      - completed
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
   group: docker-publish-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -18,6 +23,7 @@ env:
 jobs:
   build:
     name: Build (${{ matrix.arch }})
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -37,10 +43,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
-      - name: Normalize image name
+      - name: Prepare image metadata inputs
         id: prep
-        run: echo "image=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          {
+            echo "image=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')"
+            echo "sha=${TARGET_SHA}"
+            echo "short_sha=${TARGET_SHA:0:7}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -58,11 +73,14 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.image }}
           tags: |
-            type=ref,event=branch
+            type=ref,event=branch,enable=${{ github.event_name != 'workflow_run' }}
+            type=raw,value=${{ github.event.workflow_run.head_branch || 'main' }},enable=${{ github.event_name == 'workflow_run' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=sha-${{ steps.prep.outputs.short_sha }}
+            type=raw,value=latest,enable=${{ (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == github.event.repository.default_branch) || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.prep.outputs.sha }}
 
       - name: Build and push ${{ matrix.arch }} image by digest
         id: build
@@ -109,9 +127,16 @@ jobs:
           pattern: digests-*
           merge-multiple: true
 
-      - name: Normalize image name
+      - name: Prepare image metadata inputs
         id: prep
-        run: echo "image=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          {
+            echo "image=$(printf '%s' "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')"
+            echo "sha=${TARGET_SHA}"
+            echo "short_sha=${TARGET_SHA:0:7}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -129,11 +154,14 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.image }}
           tags: |
-            type=ref,event=branch
+            type=ref,event=branch,enable=${{ github.event_name != 'workflow_run' }}
+            type=raw,value=${{ github.event.workflow_run.head_branch || 'main' }},enable=${{ github.event_name == 'workflow_run' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=sha-${{ steps.prep.outputs.short_sha }}
+            type=raw,value=latest,enable=${{ (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == github.event.repository.default_branch) || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.prep.outputs.sha }}
 
       - name: Create and push multi-arch manifest
         env:
