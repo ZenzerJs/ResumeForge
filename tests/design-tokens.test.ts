@@ -203,7 +203,7 @@ describe("Design tokens & Ember Ink taste invariants", () => {
     expect(reducedBlock).toContain("animation: none !important");
   });
 
-  it("uses path-only brand icon map (no runtime simple-icons import) and currentColor in BrandIcon", () => {
+  it("uses static SVG sprite and slug list (no inline brand-icon-paths or runtime simple-icons import) and currentColor in BrandIcon", () => {
     const brandIconSrc = fs.readFileSync(
       path.join(SRC_DIR, "components/design-system/brand-icon.tsx"),
       "utf8",
@@ -211,11 +211,37 @@ describe("Design tokens & Ember Ink taste invariants", () => {
 
     expect(brandIconSrc).toContain("export function BrandIcon");
     expect(brandIconSrc).toContain("export function hasBrandIcon");
-    expect(brandIconSrc).toContain('from "./brand-icon-paths"');
+    expect(brandIconSrc).toContain('from "./brand-icon-slugs"');
+    expect(brandIconSrc).toContain("/brand-icons.svg#brand-");
+    expect(brandIconSrc).not.toContain("brand-icon-paths");
     expect(brandIconSrc).not.toMatch(/from\s+["']simple-icons["']/);
     expect(brandIconSrc).not.toMatch(/require\(["']simple-icons["']\)/);
     expect(brandIconSrc).toContain('fill="currentColor"');
     expect(brandIconSrc).toContain('aria-hidden="true"');
+  });
+
+  it("maintains 1:1 parity between SUPPORTED_BRAND_ICON_SLUGS and public/brand-icons.svg symbols without hardcoded path fills", async () => {
+    const { SUPPORTED_BRAND_ICON_SLUGS } = await import(
+      "../src/components/design-system/brand-icon-slugs"
+    );
+    const spriteSrc = fs.readFileSync(
+      path.join(ROOT, "public/brand-icons.svg"),
+      "utf8",
+    );
+
+    expect(SUPPORTED_BRAND_ICON_SLUGS.length).toBeGreaterThan(0);
+
+    const symbolIds = new Set(
+      Array.from(spriteSrc.matchAll(/<symbol\s+id="brand-([^"]+)"/g), (m) => m[1]),
+    );
+
+    for (const slug of SUPPORTED_BRAND_ICON_SLUGS) {
+      expect(spriteSrc).toContain(`id="brand-${slug}"`);
+      expect(symbolIds.has(slug)).toBe(true);
+    }
+
+    expect(symbolIds.size).toBe(SUPPORTED_BRAND_ICON_SLUGS.length);
+    expect(spriteSrc).not.toMatch(/<path\b[^>]*\bfill=/);
   });
 
   it("forbids hardcoded -900 and -950 status classes across src/app and src/components", () => {
