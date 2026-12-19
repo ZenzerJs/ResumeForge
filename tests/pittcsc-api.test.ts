@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { POST as syncHandler } from "@/app/api/jobs/sync-pittcsc/route";
 import { POST as promoteHandler } from "@/app/api/jobs/promote-discovered/route";
 import { GET as getDiscoveredHandler } from "@/app/api/jobs/discovered/route";
 import { prisma } from "@/lib/prisma";
+import { postingTime } from "@/lib/jobs/expiry";
 import { authedRequest, createTestUser } from "./helpers/auth";
 
 describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
@@ -38,6 +39,9 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
     });
     expect(discovered).not.toBeNull();
     expect(discovered?.roleTitle).toBe("Backend Intern");
+    expect(discovered?.datePostedAt).not.toBeNull();
+    const expectedPostedAt = postingTime(discovered!.datePosted, discovered!.createdAt);
+    expect(Math.abs(new Date(discovered!.datePostedAt!).getTime() - expectedPostedAt.getTime())).toBeLessThan(5_000);
   });
 
   it("retains source age across repeated relative and missing dates, and accepts a later-discovered original date", async () => {
@@ -51,15 +55,25 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
       expect((await sync("3 days ago")).status).toBe(200);
       const first = await prisma.discoveredJob.findFirst({ where: { company: "Expiry fixture" } });
       expect(first).not.toBeNull();
+      expect(first?.datePostedAt).not.toBeNull();
+      const firstExpected = postingTime(first!.datePosted, first!.createdAt);
+      expect(Math.abs(new Date(first!.datePostedAt!).getTime() - firstExpected.getTime())).toBeLessThan(5_000);
+
       await sync("1 day ago");
       await sync("");
       const repeated = await prisma.discoveredJob.findUnique({ where: { id: first!.id } });
       expect(repeated?.datePosted).toBe("3 days ago");
-      await prisma.discoveredJob.update({ where: { id: first!.id }, data: { datePosted: null } });
+      expect(repeated?.datePostedAt).not.toBeNull();
+      const repeatedExpected = postingTime(repeated!.datePosted, repeated!.createdAt);
+      expect(Math.abs(new Date(repeated!.datePostedAt!).getTime() - repeatedExpected.getTime())).toBeLessThan(5_000);
+
+      await prisma.discoveredJob.update({ where: { id: first!.id }, data: { datePosted: null, datePostedAt: null } });
       const original = new Date(Date.now() - 80 * 86_400_000).toISOString();
       await sync(original);
       const learned = await prisma.discoveredJob.findUnique({ where: { id: first!.id } });
       expect(learned?.datePosted).toBe(original);
+      expect(learned?.datePostedAt).not.toBeNull();
+      expect(new Date(learned!.datePostedAt!).getTime()).toBe(Date.parse(original));
     } finally {
       if (secret === undefined) delete process.env.JOB_SYNC_SECRET; else process.env.JOB_SYNC_SECRET = secret;
       await prisma.discoveredJob.deleteMany({ where: { company: "Expiry fixture" } });
@@ -86,6 +100,94 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
     expect(json.meta.postedWithin).toBe("1d");
     // Stripe sample is "12 hours ago" — should remain in 1d window
     expect(json.data.some((j: { company: string }) => j.company === "Stripe")).toBe(true);
+  });
+
+  it("excludes expired rows and returns filtered results in a single query", async () => {
+    const now = Date.now();
+    const expiredAt = new Date(now - 75 * 86_400_000);
+    const freshAt = new Date(now - 2 * 86_400_000);
+    const recentCreatedAt = new Date(now - 3_600_000);
+
+    await prisma.discoveredJob.createMany({
+      data: [
+        {
+          externalId: "bounded-query-fresh",
+          company: "BoundedQueryCo",
+          roleTitle: "Fresh Intern",
+          location: "Remote",
+          applyUrl: "https://example.com/fresh",
+          datePosted: "2 days ago",
+          datePostedAt: freshAt,
+          jobType: "Internship",
+          isClosed: false,
+          createdAt: recentCreatedAt,
+        },
+        {
+          externalId: "bounded-query-expired",
+          company: "BoundedQueryCo",
+          roleTitle: "Expired Intern",
+          location: "Remote",
+          applyUrl: "https://example.com/expired",
+          datePosted: expiredAt.toISOString(),
+          datePostedAt: expiredAt,
+          jobType: "Internship",
+          isClosed: false,
+          createdAt: recentCreatedAt,
+        },
+        {
+          externalId: "bounded-query-legacy-fresh",
+          company: "BoundedQueryCo",
+          roleTitle: "Legacy Fresh Intern",
+          location: "Remote",
+          applyUrl: "https://example.com/legacy-fresh",
+          datePosted: "2 days ago",
+          datePostedAt: null,
+          jobType: "Internship",
+          isClosed: false,
+          createdAt: recentCreatedAt,
+        },
+        {
+          externalId: "bounded-query-legacy-expired",
+          company: "BoundedQueryCo",
+          roleTitle: "Legacy Expired Intern",
+          location: "Remote",
+          applyUrl: "https://example.com/legacy-expired",
+          datePosted: "90 days ago",
+          datePostedAt: null,
+          jobType: "Internship",
+          isClosed: false,
+          createdAt: recentCreatedAt,
+        },
+      ],
+    });
+
+    const findManySpy = vi.spyOn(prisma.discoveredJob, "findMany");
+    try {
+      const resAll = await getDiscoveredHandler(
+        new Request("http://localhost/api/jobs/discovered?search=BoundedQueryCo"),
+      );
+      expect(resAll.status).toBe(200);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      const jsonAll = await resAll.json();
+      expect(jsonAll.success).toBe(true);
+      const titlesAll = jsonAll.data.map((j: { roleTitle: string }) => j.roleTitle);
+      expect(titlesAll).toEqual(["Fresh Intern", "Legacy Fresh Intern"]);
+      expect(jsonAll.meta.count).toBe(2);
+
+      findManySpy.mockClear();
+      const res1d = await getDiscoveredHandler(
+        new Request("http://localhost/api/jobs/discovered?search=BoundedQueryCo&postedWithin=1d"),
+      );
+      expect(res1d.status).toBe(200);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      const json1d = await res1d.json();
+      expect(json1d.success).toBe(true);
+      expect(json1d.data).toEqual([]);
+      expect(json1d.meta.count).toBe(0);
+    } finally {
+      findManySpy.mockRestore();
+      await prisma.discoveredJob.deleteMany({ where: { company: "BoundedQueryCo" } });
+    }
   });
 
   it("promotes a discovered job into active Job tracker with status SAVED", async () => {
