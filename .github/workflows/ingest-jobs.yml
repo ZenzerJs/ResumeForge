@@ -1,5 +1,7 @@
 name: Pitt CSC Job Feed Ingestion
 
+permissions: {}
+
 on:
   schedule:
     - cron: '0 0 * * *' # Every 24 hours at midnight UTC

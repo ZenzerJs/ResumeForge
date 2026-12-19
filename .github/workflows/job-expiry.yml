@@ -6,6 +6,8 @@ on:
     - cron: '20 1 * * *'
   workflow_dispatch:
 
+permissions: {}
+
 concurrency:
   group: job-board-expiry
   cancel-in-progress: false
