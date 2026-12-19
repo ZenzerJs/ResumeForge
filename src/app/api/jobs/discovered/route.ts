@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import {
-  filterByPostedWithin,
+  matchesPostedWithin,
   isPostedWithinParam,
   type PostedWithin,
 } from "@/lib/jobs/posted-within";
-import { isBoardEligible } from "@/lib/jobs/expiry";
+import { isBoardEligible, jobMaxAgeDays } from "@/lib/jobs/expiry";
 import { sanitizeError } from "@/lib/ai/redact";
 
 const WITHIN_DAYS: Record<Exclude<PostedWithin, "all">, number> = {
@@ -15,6 +15,23 @@ const WITHIN_DAYS: Record<Exclude<PostedWithin, "all">, number> = {
   "7d": 7,
   "30d": 30,
 };
+
+const RESULT_LIMIT = 200;
+const DISCOVERED_JOB_SELECT = {
+  id: true,
+  externalId: true,
+  company: true,
+  roleTitle: true,
+  location: true,
+  applyUrl: true,
+  datePosted: true,
+  datePostedAt: true,
+  jobType: true,
+  extractedKeywords: true,
+  isClosed: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.DiscoveredJobSelect;
 
 export async function GET(req: Request) {
   try {
@@ -44,55 +61,58 @@ export async function GET(req: Request) {
     }
 
     const now = new Date();
-    if (postedWithin !== "all") {
-      const cutoff = new Date(now.getTime() - WITHIN_DAYS[postedWithin] * 86_400_000);
-      andFilters.push({
-        OR: [
-          { datePostedAt: { gte: cutoff } },
-          {
-            AND: [
-              { datePostedAt: null },
-              {
-                OR: [
-                  { createdAt: { gte: cutoff } },
-                  {
-                    AND: [
-                      { datePosted: { not: null } },
-                      { NOT: { datePosted: { endsWith: "ago" } } },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
+    const boardCutoff = new Date(now.getTime() - jobMaxAgeDays() * 86_400_000);
+    const postedCutoff =
+      postedWithin !== "all"
+        ? new Date(now.getTime() - WITHIN_DAYS[postedWithin] * 86_400_000)
+        : null;
+    const effectiveCutoff =
+      postedCutoff && postedCutoff.getTime() > boardCutoff.getTime()
+        ? postedCutoff
+        : boardCutoff;
+
+    andFilters.push({
+      OR: [
+        { datePostedAt: { gte: effectiveCutoff } },
+        // Legacy rows can have a newer absolute posting date than their capture.
+        { datePostedAt: null },
+      ],
+    });
+    where.AND = andFilters;
+
+    type Row = Prisma.DiscoveredJobGetPayload<{ select: typeof DISCOVERED_JOB_SELECT }>;
+    const filtered: Row[] = [];
+    // Dated rows are already eligible. Only legacy rows can require another page.
+    let after: Prisma.DiscoveredJobWhereInput | undefined;
+    while (filtered.length < RESULT_LIMIT) {
+      const rows: Row[] = await prisma.discoveredJob.findMany({
+        where: after ? { AND: [where, after] } : where,
+        select: DISCOVERED_JOB_SELECT,
+        orderBy: [
+          { datePostedAt: { sort: "desc", nulls: "last" } },
+          { createdAt: "desc" },
+          { id: "desc" },
         ],
+        take: RESULT_LIMIT,
       });
+      for (const row of rows) {
+        if (row.datePostedAt == null && (
+          !isBoardEligible(row.datePosted, row.createdAt, now) ||
+          !matchesPostedWithin(row.datePosted, postedWithin, now, row.createdAt)
+        )) continue;
+        filtered.push(row);
+        if (filtered.length === RESULT_LIMIT) break;
+      }
+      if (rows.length < RESULT_LIMIT || filtered.length === RESULT_LIMIT) break;
+      const last = rows[rows.length - 1];
+      after = {
+        datePostedAt: null,
+        OR: [
+          { createdAt: { lt: last.createdAt } },
+          { createdAt: last.createdAt, id: { lt: last.id } },
+        ],
+      };
     }
-
-    if (andFilters.length > 0) {
-      where.AND = andFilters;
-    }
-
-    const filtered: Awaited<ReturnType<typeof prisma.discoveredJob.findMany>> = [];
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await prisma.discoveredJob.findMany({
-        where,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        take: 500,
-      });
-      filtered.push(...filterByPostedWithin(
-        page.filter(j => isBoardEligible(j.datePosted, j.createdAt, now)),
-        postedWithin,
-        j => j.datePosted,
-        j => j.createdAt,
-        now,
-      ));
-      if (filtered.length >= 200 || page.length < 500) break;
-      cursor = page[page.length - 1].id;
-    }
-    filtered.splice(200);
 
     return NextResponse.json(
       {

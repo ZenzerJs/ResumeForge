@@ -75,7 +75,7 @@ export async function POST(req: Request) {
           existing.createdAt,
           capturedAt,
         );
-        const postedMs = postingTime(nextDatePosted, existing.createdAt, capturedAt);
+        const postedAt = postingTime(nextDatePosted, existing.createdAt, capturedAt);
         toUpdate.push(
           prisma.discoveredJob.update({
             where: { externalId: job.externalId },
@@ -85,7 +85,7 @@ export async function POST(req: Request) {
               location: job.location,
               applyUrl,
               datePosted: nextDatePosted,
-              datePostedAt: Number.isFinite(postedMs) ? new Date(postedMs) : null,
+              datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
               isClosed: job.isClosed,
               updatedAt: capturedAt,
             },
@@ -93,7 +93,7 @@ export async function POST(req: Request) {
         );
       } else {
         const nextDatePosted = initialPostingDate(job.datePosted, capturedAt);
-        const postedMs = postingTime(nextDatePosted, capturedAt, capturedAt);
+        const postedAt = postingTime(nextDatePosted, capturedAt, capturedAt);
         toCreate.push({
           externalId: job.externalId,
           company: job.company,
@@ -101,7 +101,7 @@ export async function POST(req: Request) {
           location: job.location,
           applyUrl,
           datePosted: nextDatePosted,
-          datePostedAt: Number.isFinite(postedMs) ? new Date(postedMs) : null,
+          datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
           jobType,
           isClosed: job.isClosed,
         });
