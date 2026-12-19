@@ -1,15 +1,28 @@
 import { TECH_SKILLS_DICTIONARY, TECH_ALIASES, DOMAIN_TERMS_DICTIONARY } from "./dictionary";
 import { JobRequirements, JobRequirementsSchema } from "./types";
 
-const TECH_TERMS_WITH_REGEX = TECH_SKILLS_DICTIONARY.map((term) => ({
-  canonical: term,
-  regex: new RegExp(`\\b${escapeRegExp(term)}\\b`, "i"),
-}));
+// Preserve the original per-line precedence: dictionary entries first, then aliases.
+const TECH_RULES = [
+  ...TECH_SKILLS_DICTIONARY.map((term) => ({ term, canonical: term })),
+  ...Object.entries(TECH_ALIASES).map(([term, canonical]) => ({ term, canonical })),
+];
+const TECH_PATTERNS = [...new Set(TECH_RULES.map(({ term }) => term.toLowerCase()))]
+  .sort((a, b) => b.length - a.length);
+const TECH_MATCHERS = TECH_RULES.map(({ term }) =>
+  new RegExp("\\b" + escapeRegExp(term) + "\\b", "i")
+);
 
-const ALIAS_TERMS_WITH_REGEX = Object.entries(TECH_ALIASES).map(([alias, canonical]) => ({
-  canonical,
-  regex: new RegExp(`\\b${escapeRegExp(alias)}\\b`, "i"),
-}));
+// One compound match can imply multiple rules, e.g. Next.js also matches "js".
+const RULES_BY_MATCH = new Map(TECH_PATTERNS.map((pattern) => [
+  pattern,
+  TECH_MATCHERS.flatMap((matcher, index) =>
+    TECH_RULES[index].term.toLowerCase() === pattern || matcher.test(pattern) ? [index] : []
+  ),
+]));
+const COMBINED_TECH_TERMS_REGEX = new RegExp(
+  "\\b(?:" + TECH_PATTERNS.map(escapeRegExp).join("|") + ")\\b",
+  "gi"
+);
 
 const DOMAIN_CANONICAL_BY_LOWER = new Map<string, string>(
   DOMAIN_TERMS_DICTIONARY.map((term) => [term.toLowerCase(), term])
@@ -61,26 +74,17 @@ export function parseJobDescription(rawText: string): JobRequirements {
       currentSection = "required";
     }
 
-    // Match tech skills
-    for (const { canonical, regex } of TECH_TERMS_WITH_REGEX) {
-      if (regex.test(trimmed)) {
-        if (currentSection === "preferred") {
-          preferredSkillsSet.add(canonical);
-        } else {
-          requiredSkillsSet.add(canonical);
-        }
+    // Match tech skills and aliases in a single combined alternation pass
+    const targetSkillsSet =
+      currentSection === "preferred" ? preferredSkillsSet : requiredSkillsSet;
+    const matchedRules = new Set<number>();
+    for (const match of trimmed.matchAll(COMBINED_TECH_TERMS_REGEX)) {
+      for (const index of RULES_BY_MATCH.get(match[0].toLowerCase()) ?? []) {
+        matchedRules.add(index);
       }
     }
-
-    // Match aliases
-    for (const { canonical, regex } of ALIAS_TERMS_WITH_REGEX) {
-      if (regex.test(trimmed)) {
-        if (currentSection === "preferred") {
-          preferredSkillsSet.add(canonical);
-        } else {
-          requiredSkillsSet.add(canonical);
-        }
-      }
+    for (const index of [...matchedRules].sort((a, b) => a - b)) {
+      targetSkillsSet.add(TECH_RULES[index].canonical);
     }
 
     // Match domain terms in a single combined alternation pass
