@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
         results,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[API connectors/sync] Error:", redactError(err));
     return NextResponse.json(
       { success: false, error: "Connector sync failed" },

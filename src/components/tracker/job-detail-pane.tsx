@@ -483,7 +483,6 @@ export function JobDetailPane({
     [evidence],
   );
 
-  const hasVariant = (detailJob.variants?.length ?? 0) > 0;
   const hasCoverLetter = (detailJob.coverLetters?.length ?? 0) > 0;
   const coverTestId = hasCoverLetter ? "open-cover-letter-btn" : "generate-cover-letter-btn";
 

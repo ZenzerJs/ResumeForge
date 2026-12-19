@@ -1,28 +1,34 @@
 import crypto from "crypto";
 
+export type MockRecord = Record<string, unknown>;
+type MockWhere = Record<string, unknown>;
+type MockSelect = Record<string, unknown>;
+type MockInclude = Record<string, unknown>;
+type MockOrderBy = Record<string, unknown> | Array<Record<string, unknown>>;
+
 export interface MockStore {
-  user: any[];
-  resume: any[];
-  evidenceItem: any[];
-  bullet: any[];
-  job: any[];
-  ingestedJob: any[];
-  connectorSyncLog: any[];
-  resumeVariant: any[];
-  patch: any[];
-  coverLetter: any[];
-  discoveredJob: any[];
-  masterHistory: any[];
-  interviewProblem: any[];
-  companyDossier: any[];
-  jobApplication: any[];
-  applicationEvent: any[];
-  systemInfo: any[];
-  authUser: any[];
-  session: any[];
-  account: any[];
-  verification: any[];
-  [key: string]: any[];
+  user: MockRecord[];
+  resume: MockRecord[];
+  evidenceItem: MockRecord[];
+  bullet: MockRecord[];
+  job: MockRecord[];
+  ingestedJob: MockRecord[];
+  connectorSyncLog: MockRecord[];
+  resumeVariant: MockRecord[];
+  patch: MockRecord[];
+  coverLetter: MockRecord[];
+  discoveredJob: MockRecord[];
+  masterHistory: MockRecord[];
+  interviewProblem: MockRecord[];
+  companyDossier: MockRecord[];
+  jobApplication: MockRecord[];
+  applicationEvent: MockRecord[];
+  systemInfo: MockRecord[];
+  authUser: MockRecord[];
+  session: MockRecord[];
+  account: MockRecord[];
+  verification: MockRecord[];
+  [key: string]: MockRecord[];
 }
 
 export function createMockStore(): MockStore {
@@ -66,14 +72,14 @@ export const activeStore: MockStore = new Proxy({} as MockStore, {
   get(_target, prop: string | symbol) {
     return getActiveStore()[prop as string];
   },
-  set(_target, prop: string | symbol, value: any) {
+  set(_target, prop: string | symbol, value: MockRecord[]) {
     getActiveStore()[prop as string] = value;
     return true;
   },
   has(_target, prop: string | symbol) {
     return prop in getActiveStore();
   },
-  ownKeys(_target) {
+  ownKeys() {
     return Reflect.ownKeys(getActiveStore());
   },
   getOwnPropertyDescriptor(_target, prop: string | symbol) {
@@ -85,24 +91,28 @@ export function resetMockStore() {
   globalForMock.__resumeForgeMockStore = createMockStore();
 }
 
-function compareValuesForRange(itemVal: any, val: any): [any, any] {
+function compareValuesForRange(itemVal: unknown, val: unknown): [number | string, number | string] {
   if (itemVal instanceof Date || val instanceof Date) {
-    const a = itemVal instanceof Date ? itemVal.getTime() : new Date(itemVal).getTime();
-    const b = val instanceof Date ? val.getTime() : new Date(val).getTime();
+    const a = itemVal instanceof Date ? itemVal.getTime() : new Date(String(itemVal)).getTime();
+    const b = val instanceof Date ? val.getTime() : new Date(String(val)).getTime();
     return [a, b];
   }
-  return [itemVal, val];
+  if (typeof itemVal === "number" && typeof val === "number") {
+    return [itemVal, val];
+  }
+  return [String(itemVal ?? ""), String(val ?? "")];
 }
 
-function matchCondition(itemVal: any, condVal: any): boolean {
+function matchCondition(itemVal: unknown, condVal: unknown): boolean {
   if (condVal === undefined) return true;
   if (condVal === null) {
     return itemVal === null || itemVal === undefined;
   }
   if (typeof condVal === "object" && !Array.isArray(condVal) && !(condVal instanceof Date)) {
+    const condObj = condVal as Record<string, unknown>;
     let hasKnownOp = false;
-    const insensitive = condVal.mode === "insensitive";
-    for (const [op, val] of Object.entries(condVal)) {
+    const insensitive = condObj.mode === "insensitive";
+    for (const [op, val] of Object.entries(condObj)) {
       if (op === "mode") continue;
       if (op === "equals") {
         hasKnownOp = true;
@@ -166,61 +176,61 @@ function matchCondition(itemVal: any, condVal: any): boolean {
   return itemVal === condVal;
 }
 
-function matchesWhere(item: any, where?: any): boolean {
+function matchesWhere(item: MockRecord, where?: MockWhere): boolean {
   if (!where || Object.keys(where).length === 0) return true;
 
   if (where.AND) {
-    const ands = Array.isArray(where.AND) ? where.AND : [where.AND];
-    if (!ands.every((w: any) => matchesWhere(item, w))) return false;
+    const ands = (Array.isArray(where.AND) ? where.AND : [where.AND]) as MockWhere[];
+    if (!ands.every((w) => matchesWhere(item, w))) return false;
   }
   if (where.OR) {
-    const ors = Array.isArray(where.OR) ? where.OR : [where.OR];
-    if (!ors.some((w: any) => matchesWhere(item, w))) return false;
+    const ors = (Array.isArray(where.OR) ? where.OR : [where.OR]) as MockWhere[];
+    if (!ors.some((w) => matchesWhere(item, w))) return false;
   }
   if (where.NOT) {
-    const nots = Array.isArray(where.NOT) ? where.NOT : [where.NOT];
-    if (nots.some((w: any) => matchesWhere(item, w))) return false;
+    const nots = (Array.isArray(where.NOT) ? where.NOT : [where.NOT]) as MockWhere[];
+    if (nots.some((w) => matchesWhere(item, w))) return false;
   }
 
   for (const [key, cond] of Object.entries(where)) {
     if (key === "AND" || key === "OR" || key === "NOT") continue;
     if (key === "masterResume" && item.masterResumeId) {
-      const parent = activeStore.resume?.find((r: any) => r.id === item.masterResumeId);
-      if (!parent || !matchesWhere(parent, cond)) return false;
+      const parent = activeStore.resume?.find((r) => r.id === item.masterResumeId);
+      if (!parent || !matchesWhere(parent, cond as MockWhere)) return false;
       continue;
     }
     if (key === "job" && item.jobId) {
-      const parent = activeStore.job?.find((j: any) => j.id === item.jobId);
-      if (!parent || !matchesWhere(parent, cond)) return false;
+      const parent = activeStore.job?.find((j) => j.id === item.jobId);
+      if (!parent || !matchesWhere(parent, cond as MockWhere)) return false;
       continue;
     }
     if (key === "user" && item.userId) {
-      const parent = activeStore.user?.find((u: any) => u.id === item.userId);
-      if (!parent || !matchesWhere(parent, cond)) return false;
+      const parent = activeStore.user?.find((u) => u.id === item.userId);
+      if (!parent || !matchesWhere(parent, cond as MockWhere)) return false;
       continue;
     }
     if (key === "variant" && item.variantId) {
-      const parent = activeStore.resumeVariant?.find((v: any) => v.id === item.variantId);
-      if (!parent || !matchesWhere(parent, cond)) return false;
+      const parent = activeStore.resumeVariant?.find((v) => v.id === item.variantId);
+      if (!parent || !matchesWhere(parent, cond as MockWhere)) return false;
       continue;
     }
     if (key === "applications") {
-      const apps = activeStore.jobApplication?.filter((a: any) => a.jobId === item.id) || [];
-      const condAny = cond as any;
-      if (condAny && typeof condAny === "object") {
-        if (condAny.some && !apps.some((a: any) => matchesWhere(a, condAny.some))) return false;
-        if (condAny.none && apps.some((a: any) => matchesWhere(a, condAny.none))) return false;
+      const apps = activeStore.jobApplication?.filter((a) => a.jobId === item.id) || [];
+      const condObj = cond as { some?: MockWhere; none?: MockWhere } | null | undefined;
+      if (condObj && typeof condObj === "object") {
+        if (condObj.some && !apps.some((a) => matchesWhere(a, condObj.some))) return false;
+        if (condObj.none && apps.some((a) => matchesWhere(a, condObj.none))) return false;
         continue;
       }
     }
     if ((key === "variants" || key === "coverLetters" || key === "patchProposalBatches") && item.rawDescription !== undefined) {
       const table = key === "variants" ? activeStore.resumeVariant
         : key === "coverLetters" ? activeStore.coverLetter : activeStore.patchProposalBatch;
-      const children = table?.filter((child: any) => child.jobId === item.id) || [];
-      const relation = cond as any;
-      if (relation?.none && children.some((child: any) => matchesWhere(child, relation.none))) return false;
-      if (relation?.some && !children.some((child: any) => matchesWhere(child, relation.some))) return false;
-      if (relation?.every && !children.every((child: any) => matchesWhere(child, relation.every))) return false;
+      const children = table?.filter((child) => child.jobId === item.id) || [];
+      const relation = cond as { none?: MockWhere; some?: MockWhere; every?: MockWhere } | null | undefined;
+      if (relation?.none && children.some((child) => matchesWhere(child, relation.none))) return false;
+      if (relation?.some && !children.some((child) => matchesWhere(child, relation.some))) return false;
+      if (relation?.every && !children.every((child) => matchesWhere(child, relation.every))) return false;
       continue;
     }
     if (key === "providerId_accountId" && cond && typeof cond === "object") {
@@ -235,9 +245,9 @@ function matchesWhere(item: any, where?: any): boolean {
   return true;
 }
 
-function resolveIncludes(table: string, item: any, include?: any) {
+function resolveIncludes(table: string, item: MockRecord, include?: MockInclude): MockRecord {
   if (!include || !item) return item;
-  const result = { ...item };
+  const result: MockRecord = { ...item };
 
   if (include.bullets && (table === "evidenceItem" || table === "EvidenceItem")) {
     result.bullets = activeStore.bullet.filter((b) => b.evidenceId === item.id);
@@ -248,8 +258,9 @@ function resolveIncludes(table: string, item: any, include?: any) {
       result.variants = activeStore.resumeVariant.filter((v) => v.masterResumeId === item.id);
     } else if (table === "job" || table === "Job") {
       let variants = activeStore.resumeVariant.filter((v) => v.jobId === item.id);
-      if (typeof inc.variants === "object" && inc.variants?.where) {
-        variants = variants.filter((r: any) => matchesWhere(r, inc.variants.where));
+      const variantsInc = inc.variants as { where?: MockWhere } | boolean;
+      if (typeof variantsInc === "object" && variantsInc?.where) {
+        variants = variants.filter((r) => matchesWhere(r, variantsInc.where));
       }
       result.variants = variants;
     }
@@ -259,8 +270,9 @@ function resolveIncludes(table: string, item: any, include?: any) {
   }
   if (inc.coverLetters && (table === "job" || table === "Job")) {
     let cls = activeStore.coverLetter.filter((c) => c.jobId === item.id);
-    if (typeof inc.coverLetters === "object" && inc.coverLetters?.where) {
-      cls = cls.filter((r: any) => matchesWhere(r, inc.coverLetters.where));
+    const clInc = inc.coverLetters as { where?: MockWhere } | boolean;
+    if (typeof clInc === "object" && clInc?.where) {
+      cls = cls.filter((r) => matchesWhere(r, clInc.where));
     }
     result.coverLetters = cls;
   }
@@ -275,9 +287,10 @@ function resolveIncludes(table: string, item: any, include?: any) {
   }
   if (include.trackedJob && (table === "ingestedJob" || table === "IngestedJob")) {
     const tracked = activeStore.job.find((j) => j.id === item.trackedJobId) ?? null;
-    if (tracked && typeof include.trackedJob === "object" && include.trackedJob.select) {
-      const projected: Record<string, any> = {};
-      for (const [k, v] of Object.entries(include.trackedJob.select)) {
+    const trackedInc = include.trackedJob as { select?: MockSelect } | boolean;
+    if (tracked && typeof trackedInc === "object" && trackedInc.select) {
+      const projected: MockRecord = {};
+      for (const [k, v] of Object.entries(trackedInc.select)) {
         if (v) projected[k] = tracked[k];
       }
       result.trackedJob = projected;
@@ -289,7 +302,7 @@ function resolveIncludes(table: string, item: any, include?: any) {
     result.dossier = activeStore.companyDossier.find((d) => d.id === item.dossierId) ?? null;
   }
   if (include.applications && (table === "job" || table === "Job")) {
-    const spec = include.applications;
+    const spec = include.applications as { where?: MockWhere };
     let apps = (activeStore.jobApplication || []).filter((a) => a.jobId === item.id);
     if (spec.where) apps = apps.filter((a) => matchesWhere(a, spec.where));
     result.applications = apps.map((a) => ({ ...a }));
@@ -315,11 +328,11 @@ function resolveIncludes(table: string, item: any, include?: any) {
 
 const BETTER_AUTH_TABLES = new Set(["authUser", "session", "account", "verification"]);
 
-function cloneMockRow(tableKey: string, row: any) {
+function cloneMockRow(tableKey: string, row: MockRecord): MockRecord {
   if (BETTER_AUTH_TABLES.has(tableKey)) {
     return structuredClone(row);
   }
-  return JSON.parse(JSON.stringify(row));
+  return JSON.parse(JSON.stringify(row)) as MockRecord;
 }
 
 function normalizeTableName(name: string): string {
@@ -342,9 +355,9 @@ function applyWriteData(existing: Record<string, unknown>, data: Record<string, 
   return next;
 }
 
-function applySelect(row: any, select?: Record<string, any>) {
+function applySelect(row: MockRecord, select?: MockSelect): MockRecord {
   if (!select) return row;
-  const projected: Record<string, any> = {};
+  const projected: MockRecord = {};
   for (const [k, v] of Object.entries(select)) {
     if (v) {
       projected[k] = row[k];
@@ -357,7 +370,7 @@ export function createModelMock(modelName: string) {
   const tableKey = normalizeTableName(modelName);
 
   return {
-    async findUnique(args: { where: any; select?: any; include?: any }) {
+    async findUnique(args: { where: MockWhere; select?: MockSelect; include?: MockInclude }) {
       const table = activeStore[tableKey] || [];
       const item = table.find((row) => matchesWhere(row, args?.where));
       if (!item) return null;
@@ -367,7 +380,7 @@ export function createModelMock(modelName: string) {
       );
     },
 
-    async findUniqueOrThrow(args: { where: any; select?: any; include?: any }) {
+    async findUniqueOrThrow(args: { where: MockWhere; select?: MockSelect; include?: MockInclude }) {
       const table = activeStore[tableKey] || [];
       const item = table.find((row) => matchesWhere(row, args?.where));
       if (!item) {
@@ -379,7 +392,7 @@ export function createModelMock(modelName: string) {
       );
     },
 
-    async findFirst(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
+    async findFirst(args?: { where?: MockWhere; select?: MockSelect; include?: MockInclude; orderBy?: MockOrderBy }) {
       const table = activeStore[tableKey] || [];
       let filtered = table.filter((row) => matchesWhere(row, args?.where));
       if (args?.orderBy) {
@@ -393,7 +406,7 @@ export function createModelMock(modelName: string) {
       );
     },
 
-    async findFirstOrThrow(args?: { where?: any; select?: any; include?: any; orderBy?: any }) {
+    async findFirstOrThrow(args?: { where?: MockWhere; select?: MockSelect; include?: MockInclude; orderBy?: MockOrderBy }) {
       const table = activeStore[tableKey] || [];
       let filtered = table.filter((row) => matchesWhere(row, args?.where));
       if (args?.orderBy) {
@@ -409,7 +422,7 @@ export function createModelMock(modelName: string) {
       );
     },
 
-    async findMany(args?: { where?: any; select?: any; include?: any; orderBy?: any; skip?: number; take?: number }) {
+    async findMany(args?: { where?: MockWhere; select?: MockSelect; include?: MockInclude; orderBy?: MockOrderBy; skip?: number; take?: number }) {
       const table = activeStore[tableKey] || [];
       let filtered = table.filter((row) => matchesWhere(row, args?.where));
       if (args?.orderBy) {
@@ -430,13 +443,13 @@ export function createModelMock(modelName: string) {
       );
     },
 
-    async create(args: { data: any; select?: any; include?: any }) {
+    async create(args: { data: MockRecord; select?: MockSelect; include?: MockInclude }) {
       if (!activeStore[tableKey]) activeStore[tableKey] = [];
-      const dataCopy = { ...args.data };
-      const nestedBullets = dataCopy.bullets?.create;
+      const dataCopy: MockRecord = { ...args.data };
+      const nestedBullets = (dataCopy.bullets as { create?: MockRecord | MockRecord[] } | undefined)?.create;
       delete dataCopy.bullets;
 
-      const row: any = {
+      const row: MockRecord = {
         id: dataCopy.id || crypto.randomUUID(),
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -516,12 +529,12 @@ export function createModelMock(modelName: string) {
       return resolveIncludes(tableKey, cloneMockRow(tableKey, row), args.include ?? args.select);
     },
 
-    async createMany(args: { data: any[] }) {
+    async createMany(args: { data: MockRecord | MockRecord[] }) {
       if (!activeStore[tableKey]) activeStore[tableKey] = [];
       const items = Array.isArray(args.data) ? args.data : [args.data];
       let count = 0;
       for (const item of items) {
-        const row: any = {
+        const row: MockRecord = {
           id: item.id || crypto.randomUUID(),
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -533,18 +546,18 @@ export function createModelMock(modelName: string) {
       return { count };
     },
 
-    async update(args: { where: any; data: any; select?: any; include?: any }) {
+    async update(args: { where: MockWhere; data: MockRecord; select?: MockSelect; include?: MockInclude }) {
       const table = activeStore[tableKey] || [];
       const index = table.findIndex((row) => matchesWhere(row, args.where));
       if (index === -1) {
         throw new Error(`Record to update not found in ${tableKey}`);
       }
-      const dataCopy = { ...args.data };
-      const nestedBullets = dataCopy.bullets?.create;
+      const dataCopy: MockRecord = { ...args.data };
+      const nestedBullets = (dataCopy.bullets as { create?: MockRecord | MockRecord[] } | undefined)?.create;
       delete dataCopy.bullets;
 
       const existing = table[index];
-      const updated = {
+      const updated: MockRecord = {
         ...existing,
         ...applyWriteData(existing, dataCopy),
         updatedAt: new Date(),
@@ -572,7 +585,7 @@ export function createModelMock(modelName: string) {
       return resolveIncludes(tableKey, cloneMockRow(tableKey, updated), args.include ?? args.select);
     },
 
-    async updateMany(args: { where?: any; data: any }) {
+    async updateMany(args: { where?: MockWhere; data: MockRecord }) {
       const table = activeStore[tableKey] || [];
       let count = 0;
       for (let i = 0; i < table.length; i++) {
@@ -588,11 +601,11 @@ export function createModelMock(modelName: string) {
       return { count };
     },
 
-    async upsert(args: { where: any; create: any; update: any; select?: any; include?: any }) {
+    async upsert(args: { where: MockWhere; create: MockRecord; update: MockRecord; select?: MockSelect; include?: MockInclude }) {
       const table = activeStore[tableKey] || [];
       const index = table.findIndex((row) => matchesWhere(row, args.where));
       if (index !== -1) {
-        const updated = {
+        const updated: MockRecord = {
           ...table[index],
           ...args.update,
           updatedAt: new Date(),
@@ -604,7 +617,7 @@ export function createModelMock(modelName: string) {
       }
     },
 
-    async delete(args: { where: any }) {
+    async delete(args: { where: MockWhere }) {
       const table = activeStore[tableKey] || [];
       const index = table.findIndex((row) => matchesWhere(row, args.where));
       if (index === -1) {
@@ -616,7 +629,7 @@ export function createModelMock(modelName: string) {
       return cloneMockRow(tableKey, removed);
     },
 
-    async deleteMany(args?: { where?: any }) {
+    async deleteMany(args?: { where?: MockWhere }) {
       const table = activeStore[tableKey] || [];
       if (!args?.where || Object.keys(args.where).length === 0) {
         const count = table.length;
@@ -628,14 +641,14 @@ export function createModelMock(modelName: string) {
       return { count: initial - activeStore[tableKey].length };
     },
 
-    async count(args?: { where?: any }) {
+    async count(args?: { where?: MockWhere }) {
       const table = activeStore[tableKey] || [];
       return table.filter((row) => matchesWhere(row, args?.where)).length;
     },
   };
 }
 
-function sortItems(items: any[], orderBy: any): any[] {
+function sortItems(items: MockRecord[], orderBy: MockOrderBy): MockRecord[] {
   const cloned = [...items];
   const orderEntries = Array.isArray(orderBy) ? orderBy : [orderBy];
 
@@ -654,26 +667,38 @@ function sortItems(items: any[], orderBy: any): any[] {
           return valA == null ? 1 : -1;
         }
         const direction = dir === "desc" ? -1 : 1;
-        if (valA > valB) return direction;
-        if (valA < valB) return -direction;
+        const [compA, compB] = compareValuesForRange(valA, valB);
+        if (compA > compB) return direction;
+        if (compA < compB) return -direction;
       }
     }
     return 0;
   });
 }
 
-export function createPrismaMockClient() {
-  const modelMocks: Record<string, any> = {};
+export type PrismaMockClient = {
+  $transaction: <T = unknown>(
+    arg: ((tx: PrismaMockClient) => Promise<T>) | Array<Promise<unknown>>
+  ) => Promise<T>;
+  $connect: () => Promise<void>;
+  $disconnect: () => Promise<void>;
+  [model: string]: ReturnType<typeof createModelMock> | unknown;
+};
 
-  const proxy: any = new Proxy(
-    {},
+export function createPrismaMockClient(): PrismaMockClient {
+  const modelMocks: Record<string, ReturnType<typeof createModelMock>> = {};
+
+  const proxy: PrismaMockClient = new Proxy(
+    {} as PrismaMockClient,
     {
-      get(target: Record<string, any>, prop: string) {
+      get(target: PrismaMockClient, prop: string) {
         if (Object.prototype.hasOwnProperty.call(target, prop)) {
           return target[prop];
         }
         if (prop === "$transaction") {
-          return async (arg: any) => {
+          return async <T = unknown>(
+            arg: ((tx: PrismaMockClient) => Promise<T>) | Array<Promise<unknown>>
+          ) => {
             if (typeof arg === "function") {
               return await arg(proxy);
             }

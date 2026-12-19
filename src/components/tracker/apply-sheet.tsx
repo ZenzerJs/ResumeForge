@@ -14,12 +14,10 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import {
   Briefcase,
-  ShieldCheck,
   Download,
   ExternalLink,
   FileText,
   Sparkles,
-  CheckCircle2,
   BarChart3,
   Loader2,
   AlertCircle,

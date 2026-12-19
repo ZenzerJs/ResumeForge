@@ -23,11 +23,11 @@ export interface ApplicationPackageZipOptions {
       requiredSkills?: string[];
       preferredSkills?: string[];
       domainTerms?: string[];
-      [key: string]: any;
+      [key: string]: unknown;
     } | null;
     location?: string | null;
     salarySnippet?: string | null;
-    [key: string]: any;
+    [key: string]: unknown;
   } | null;
   atsScore?: AtsEvaluationResult | null;
 }
@@ -43,11 +43,11 @@ export interface ZipExportSnapshot {
       requiredSkills?: string[];
       preferredSkills?: string[];
       domainTerms?: string[];
-      [key: string]: any;
+      [key: string]: unknown;
     } | null;
     location?: string | null;
     salarySnippet?: string | null;
-    [key: string]: any;
+    [key: string]: unknown;
   } | null;
   atsScore?: AtsEvaluationResult | null;
   timestamp: string;
@@ -291,8 +291,12 @@ export async function generateApplicationPackageZip(
     try {
       const { compileTypstToPdf } = await import("@/lib/typst/compiler");
       return await compileTypstToPdf(snapshot.typstSource);
-    } catch (err: any) {
-      if (typeof window === "undefined" && err?.message?.includes("browser environment")) {
+    } catch (err: unknown) {
+      if (
+        typeof window === "undefined" &&
+        err instanceof Error &&
+        err.message.includes("browser environment")
+      ) {
         return new TextEncoder().encode("%PDF-1.4\n%Mock Typst PDF Export\n");
       }
       throw err;

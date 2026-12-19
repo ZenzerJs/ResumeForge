@@ -10,12 +10,8 @@ import {
   Dock,
   Move,
   Bot,
-  Sparkles,
-  ChevronRight,
-  PanelRightClose,
   Settings,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export type WindowMode = "docked" | "floating" | "maximized";

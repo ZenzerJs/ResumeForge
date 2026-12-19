@@ -15,7 +15,7 @@ export interface ByokMessage {
   content: string;
 }
 
-export interface CallByokModelOptions<T = unknown> {
+export interface CallByokModelOptions {
   prompt?: string;
   systemPrompt?: string;
   messages?: ByokMessage[];
@@ -108,7 +108,7 @@ async function streamOpenAiResponse(
  * Routes through byok-proxy when CORS bypass is required.
  */
 export async function callByokModel<T = unknown>(
-  options: CallByokModelOptions<T>
+  options: CallByokModelOptions
 ): Promise<CallByokModelResult<T>> {
   const startTime = Date.now();
 
@@ -143,7 +143,7 @@ export async function callByokModel<T = unknown>(
   }
 
   // 2. Normalize messages
-  let messages: ByokMessage[] = options.messages ? [...options.messages] : [];
+  const messages: ByokMessage[] = options.messages ? [...options.messages] : [];
   if (messages.length === 0 && options.prompt) {
     if (options.systemPrompt) {
       messages.push({ role: "system", content: options.systemPrompt });

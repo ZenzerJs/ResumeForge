@@ -120,7 +120,18 @@ export async function parseOpenAICompatibleChatResponse(
     await consumeSseStream(res.body, ({ data }) => {
       const trimmed = data.trim();
       if (!trimmed || trimmed === "[DONE]") return;
-      let parsed: any;
+      let parsed: {
+        choices?: Array<{
+          delta?: {
+            content?: unknown;
+            tool_calls?: Array<{
+              index?: unknown;
+              id?: string;
+              function?: { name?: unknown; arguments?: unknown };
+            }>;
+          };
+        }>;
+      };
       try {
         parsed = JSON.parse(trimmed);
       } catch {
@@ -168,7 +179,11 @@ export async function parseOpenAICompatibleChatResponse(
   const data = await res.json();
   const choice = data.choices?.[0]?.message;
   const content = choice?.content || "";
-  const rawToolCalls = choice?.tool_calls || [];
+  const rawToolCalls = (choice?.tool_calls || []) as Array<{
+    id?: string;
+    name?: string;
+    function?: { name?: string; arguments?: unknown };
+  }>;
 
   if (onTextDelta && content) {
     onTextDelta(content);
@@ -176,7 +191,7 @@ export async function parseOpenAICompatibleChatResponse(
 
   return {
     content,
-    toolCalls: rawToolCalls.map((tc: any) => ({
+    toolCalls: rawToolCalls.map((tc) => ({
       id: tc.id || crypto.randomUUID(),
       name: tc.function?.name || tc.name || "unknown",
       arguments: typeof tc.function?.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function?.arguments || {}),
@@ -191,7 +206,7 @@ export async function parseOpenAICompatibleChatResponse(
 export async function chatCustom(
   config: ProviderConfig,
   messages: ChatMessageInput[],
-  tools: any[],
+  tools: unknown[],
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveCustomCredentials(config);
@@ -204,7 +219,7 @@ export async function chatCustom(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
 
-  const body: any = {
+  const body: Record<string, unknown> = {
     model,
     messages: toOpenAIChatMessages(messages),
     temperature: 0.4,

@@ -83,7 +83,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const { personal: _personal, ...jobInput } = validation.data;
+    const jobInput = { ...validation.data };
+    delete (jobInput as Partial<typeof validation.data>).personal;
     const job = await createJob({
       ...jobInput,
       userId: gated,

@@ -277,9 +277,11 @@ export async function syncSingleConnector(
       jobsFound: rawListings.length,
       jobsInserted: insertedCount,
     };
-  } catch (err: any) {
-    const skipped = err instanceof ConnectorSkippedError || err?.name === "ConnectorSkippedError";
-    const errorMsg = sanitizeError(err?.message || String(err));
+  } catch (err: unknown) {
+    const skipped =
+      err instanceof ConnectorSkippedError ||
+      (err instanceof Error && err.name === "ConnectorSkippedError");
+    const errorMsg = sanitizeError(err instanceof Error ? err.message : String(err));
     if (!skipped) {
       console.error(`[Orchestrator] Connector ${source} failed:`, sanitizeError(err));
     } else {

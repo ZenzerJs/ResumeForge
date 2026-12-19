@@ -40,7 +40,7 @@ export interface ImportTier1Result {
   createdCount: number;
   skippedCount: number;
   totalProcessed: number;
-  data: any[];
+  data: unknown[];
   message?: string;
 }
 

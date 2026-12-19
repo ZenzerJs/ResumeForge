@@ -3,7 +3,7 @@ import { z } from "zod";
 export interface ToolDefinition {
   name: string;
   description: string;
-  parameters: z.ZodType<any>;
+  parameters: z.ZodType<unknown>;
 }
 
 export const GetResumeFactsParamsSchema = z.object({

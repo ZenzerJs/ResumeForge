@@ -319,21 +319,22 @@ export async function extractPdfEvidence(buffer: ArrayBuffer, filename: string):
       const textContent = await page.getTextContent();
       
       // Filter out TextMarkedContent (missing str/transform) and rotated tokens
-      const validItems = textContent.items.filter((item: any) => {
-        if (!item || typeof item.str !== "string" || !Array.isArray(item.transform)) {
+      type PdfTextItem = Extract<(typeof textContent.items)[number], { str: string }>;
+      const validItems = textContent.items.filter((raw): raw is PdfTextItem => {
+        if (!raw || !("str" in raw) || typeof raw.str !== "string" || !Array.isArray(raw.transform)) {
           return false;
         }
-        if (item.transform[1] !== 0 || item.transform[2] !== 0) {
+        if (raw.transform[1] !== 0 || raw.transform[2] !== 0) {
           return false;
         }
         return true;
-      }) as any[];
+      });
       
       // Vertical Band & Column Gutter detection
       
       // Calculate median char width
-      let charWidths: number[] = [];
-      validItems.forEach((item: any) => {
+      const charWidths: number[] = [];
+      validItems.forEach((item) => {
         if (item.str.length > 0) {
           charWidths.push(item.width / item.str.length);
         }
@@ -342,13 +343,13 @@ export async function extractPdfEvidence(buffer: ArrayBuffer, filename: string):
       const medianCharWidth = charWidths.length > 0 ? charWidths[Math.floor(charWidths.length / 2)] : 1;
 
       // Group items into lines
-      validItems.sort((a: any, b: any) => b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]);
+      validItems.sort((a, b) => b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]);
       
-      const linesData: { y: number, items: any[], gutters: number[] }[] = [];
-      let currentLine: any[] = [];
+      const linesData: { y: number; items: PdfTextItem[]; gutters: number[] }[] = [];
+      let currentLine: PdfTextItem[] = [];
       let currentY = validItems.length > 0 ? validItems[0].transform[5] : 0;
       
-      validItems.forEach((item: any) => {
+      validItems.forEach((item) => {
         if (Math.abs(item.transform[5] - currentY) > 5) {
           if (currentLine.length > 0) linesData.push({ y: currentY, items: currentLine, gutters: [] });
           currentLine = [item];
@@ -361,7 +362,7 @@ export async function extractPdfEvidence(buffer: ArrayBuffer, filename: string):
 
       // Find gutters for each line
       linesData.forEach(line => {
-        line.items.sort((a: any, b: any) => a.transform[4] - b.transform[4]);
+        line.items.sort((a, b) => a.transform[4] - b.transform[4]);
         for (let i = 0; i < line.items.length - 1; i++) {
           const item1 = line.items[i];
           const item2 = line.items[i+1];
@@ -417,7 +418,7 @@ export async function extractPdfEvidence(buffer: ArrayBuffer, filename: string):
         });
       }
 
-      validItems.forEach((item: any) => {
+      validItems.forEach((item) => {
         pageChars += item.str ? item.str.length : 0;
       });
       
@@ -463,10 +464,12 @@ export async function extractPdfEvidence(buffer: ArrayBuffer, filename: string):
     result.impactMetrics = extractMetrics(fullDocText);
     
   } finally {
-    if (pdfDocument && typeof (pdfDocument as any).destroy === 'function') {
-      await (pdfDocument as any).destroy();
-    } else if (loadingTask && typeof (loadingTask as any).destroy === 'function') {
-      await (loadingTask as any).destroy();
+    const destroyableDoc = pdfDocument as { destroy?: () => Promise<void> } | null;
+    const destroyableTask = loadingTask as { destroy?: () => Promise<void> } | null;
+    if (destroyableDoc && typeof destroyableDoc.destroy === 'function') {
+      await destroyableDoc.destroy();
+    } else if (destroyableTask && typeof destroyableTask.destroy === 'function') {
+      await destroyableTask.destroy();
     }
   }
 

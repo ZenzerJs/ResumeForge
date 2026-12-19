@@ -754,7 +754,7 @@ export async function getJobsList(query: JobListQuery = {}) {
   const isAllStatus =
     !rawStatus ||
     rawStatus === "ALL" ||
-    (Array.isArray(rawStatus) && (rawStatus.length === 0 || rawStatus.includes("ALL" as any)));
+    (Array.isArray(rawStatus) && (rawStatus.length === 0 || (rawStatus as string[]).includes("ALL")));
 
   const statuses: JobStatus[] | null =
     !isAllStatus && rawStatus

@@ -573,7 +573,7 @@ export async function sendChatCompletion(
 
   const resolvedConfig = resolveServerProviderConfig(parseResult.data);
   let effectiveMessages = messages;
-  let effectiveTools: any[] = [];
+  let effectiveTools: unknown[] = [];
   if (typeof tools === "string") {
     effectiveMessages = [{ role: "system", content: tools }, ...messages];
   } else if (Array.isArray(tools)) {

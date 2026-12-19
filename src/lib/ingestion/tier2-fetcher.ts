@@ -17,7 +17,6 @@ import {
 import {
   extractApplyUrlFromNotes,
   extractSalaryFromNotes,
-  extractLocationFromNotes,
   isPlaceholderDescription,
   normalizeLocation,
 } from "@/lib/ingestion/helpers";

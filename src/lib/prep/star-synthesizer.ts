@@ -53,11 +53,11 @@ export interface StarSynthesizerOptions {
       requiredSkills?: string[];
       preferredSkills?: string[];
       domainTerms?: string[];
-      [key: string]: any;
+      [key: string]: unknown;
     } | null;
   };
   evidenceItems?: EvidenceItem[];
-  candidateInfo?: any;
+  candidateInfo?: Record<string, unknown>;
 }
 
 /**
@@ -182,7 +182,6 @@ export function synthesizeStarInterviewPrep(
 
   const requiredSkills = (job.requirements?.requiredSkills || []).map((s) => s.trim()).filter(Boolean);
   const preferredSkills = (job.requirements?.preferredSkills || []).map((s) => s.trim()).filter(Boolean);
-  const domainTerms = (job.requirements?.domainTerms || []).map((s) => s.trim()).filter(Boolean);
 
   const matchedEvidenceIds = new Set<string>();
 

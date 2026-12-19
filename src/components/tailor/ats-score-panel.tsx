@@ -4,13 +4,11 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   CheckCircle2,
   AlertTriangle,
-  XCircle,
   BarChart3,
   ShieldCheck,
   Briefcase,
   Layers,
   Sparkles,
-  Info,
   Loader2,
 } from "lucide-react";
 import {

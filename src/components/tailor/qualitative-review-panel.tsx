@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   Sparkles,
   CheckCircle2,
-  AlertTriangle,
   Info,
   ChevronDown,
   ChevronUp,

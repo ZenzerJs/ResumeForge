@@ -114,7 +114,8 @@ export async function POST(req: NextRequest) {
           typstContent: input.typstContent,
           jobRequirements: input.jobRequirements,
           rawDescription: input.rawDescription,
-          deterministicResult: input.deterministicResult as any,
+          deterministicResult:
+            input.deterministicResult as Parameters<typeof generateQualitativeReview>[0]["deterministicResult"],
         });
 
         if (!gatewayResult.success || !gatewayResult.rawJson) {

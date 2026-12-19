@@ -382,10 +382,31 @@ export function wrapGeminiFunctionResponse(result: unknown): Record<string, unkn
 /**
  * Multi-turn chat completion via Gemini generateContent with function calling.
  */
+interface GeminiToolSchemaLike {
+  name?: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  function?: {
+    name?: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+interface GeminiFunctionCallPart {
+  text?: unknown;
+  thought?: unknown;
+  functionCall?: {
+    id?: string;
+    name?: string;
+    args?: Record<string, unknown>;
+  };
+}
+
 export async function chatGemini(
   config: ProviderConfig,
   messages: ChatMessageInput[],
-  tools: any[],
+  tools: unknown[],
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
@@ -466,13 +487,16 @@ export async function chatGemini(
   }
 
   // Convert OpenAI tool schemas to Gemini functionDeclarations
-  const functionDeclarations = tools.map((t: any) => ({
-    name: t.function?.name || t.name,
-    description: t.function?.description || t.description || "",
-    parameters: t.function?.parameters || t.parameters || { type: "object", properties: {} },
-  }));
+  const functionDeclarations = tools.map((raw) => {
+    const t = (raw && typeof raw === "object" ? raw : {}) as GeminiToolSchemaLike;
+    return {
+      name: t.function?.name || t.name,
+      description: t.function?.description || t.description || "",
+      parameters: t.function?.parameters || t.parameters || { type: "object", properties: {} },
+    };
+  });
 
-  const body: any = { contents, generationConfig: { temperature: 0.4 } };
+  const body: Record<string, unknown> = { contents, generationConfig: { temperature: 0.4 } };
   if (systemMsg) {
     body.system_instruction = { parts: [{ text: systemMsg.content }] };
   }
@@ -506,12 +530,12 @@ export async function chatGemini(
   if (onTextDelta && res.body && isEventStreamResponse(res)) {
     let textContent = "";
     const allParts: unknown[] = [];
-    const functionCallParts: any[] = [];
+    const functionCallParts: GeminiFunctionCallPart[] = [];
 
     await consumeSseStream(res.body, ({ data }) => {
       const trimmed = data.trim();
       if (!trimmed) return;
-      let parsed: any;
+      let parsed: { candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }> };
       try {
         parsed = JSON.parse(trimmed);
       } catch {
@@ -536,32 +560,32 @@ export async function chatGemini(
 
     return {
       content: textContent,
-      toolCalls: functionCallParts.map((p: any) => ({
-        id: p.functionCall.id || crypto.randomUUID(),
-        providerCallId: typeof p.functionCall.id === "string" ? p.functionCall.id : undefined,
-        name: p.functionCall.name,
-        arguments: JSON.stringify(p.functionCall.args || {}),
+      toolCalls: functionCallParts.map((p) => ({
+        id: p.functionCall?.id || crypto.randomUUID(),
+        providerCallId: typeof p.functionCall?.id === "string" ? p.functionCall.id : undefined,
+        name: p.functionCall?.name || "unknown",
+        arguments: JSON.stringify(p.functionCall?.args || {}),
       })),
       rawModelParts: allParts.length > 0 ? allParts : undefined,
     };
   }
 
-  const data = await res.json();
+  const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }> };
   const parts = data.candidates?.[0]?.content?.parts || [];
 
   const textContent = extractGeminiVisibleText(parts);
   if (onTextDelta && textContent) {
     onTextDelta(textContent);
   }
-  const functionCallParts = parts.filter((p: any) => p.functionCall);
+  const functionCallParts = parts.filter((p) => Boolean(p.functionCall));
 
   return {
     content: textContent,
-    toolCalls: functionCallParts.map((p: any) => ({
-      id: p.functionCall.id || crypto.randomUUID(),
-      providerCallId: typeof p.functionCall.id === "string" ? p.functionCall.id : undefined,
-      name: p.functionCall.name,
-      arguments: JSON.stringify(p.functionCall.args || {}),
+    toolCalls: functionCallParts.map((p) => ({
+      id: p.functionCall?.id || crypto.randomUUID(),
+      providerCallId: typeof p.functionCall?.id === "string" ? p.functionCall.id : undefined,
+      name: p.functionCall?.name || "unknown",
+      arguments: JSON.stringify(p.functionCall?.args || {}),
     })),
     rawModelParts: parts.length > 0 ? parts : undefined,
   };
