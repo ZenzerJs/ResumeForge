@@ -40,6 +40,10 @@ export async function POST(req: NextRequest) {
 
     const retry = parsedBody.success && parsedBody.data.retry === true;
     const queue = ids.slice(0, MAX_IDS_PER_REQUEST);
+    const prefetchedJobs = await prisma.job.findMany({
+      where: { id: { in: queue }, ...sharedOrSelfJobWhere(userId) },
+    });
+    const jobsById = new Map(prefetchedJobs.map((job) => [job.id, job]));
     const results: HydrateResult[] = [];
 
     async function worker() {
@@ -47,9 +51,7 @@ export async function POST(req: NextRequest) {
         const id = queue.shift();
         if (!id) return;
         try {
-          const job = await prisma.job.findFirst({
-            where: { id, ...sharedOrSelfJobWhere(userId) },
-          });
+          const job = jobsById.get(id);
           if (!job) {
             results.push(HydrateResultSchema.parse({ id, status: "skipped" }));
             continue;
@@ -65,7 +67,10 @@ export async function POST(req: NextRequest) {
             results.push(HydrateResultSchema.parse({ id, status: "skipped", job: detail }));
             continue;
           }
-          const res = await fetchAndCacheJobFullText(id, { viewerUserId: userId });
+          const res = await fetchAndCacheJobFullText(id, {
+            viewerUserId: userId,
+            prefetchedJob: job,
+          });
           if (res.success && res.data) {
             const detail = buildHydratedJobDetail(res.data);
             const status = res.cached && !res.requirementsUpdated ? "cached" : "ok";

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchAndCacheJobFullText } from "@/lib/ingestion/tier2-fetcher";
 import { isPlaceholderDescription } from "@/lib/ingestion/helpers";
 import { sanitizeError } from "@/lib/ai/redact";
-import { buildHydratedJobDetail, getJobById } from "@/lib/db/jobs";
+import { buildHydratedJobDetail, sharedOrSelfJobWhere } from "@/lib/db/jobs";
+import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/security/auth-request";
 
 export async function POST(
@@ -21,15 +22,20 @@ export async function POST(
       );
     }
 
-    const owned = await getJobById(id, userId);
-    if (!owned) {
+    const job = await prisma.job.findFirst({
+      where: { id, ...sharedOrSelfJobWhere(userId) },
+    });
+    if (!job) {
       return NextResponse.json(
         { success: false, error: "Job posting not found" },
         { status: 404 }
       );
     }
 
-    const result = await fetchAndCacheJobFullText(id, { viewerUserId: userId });
+    const result = await fetchAndCacheJobFullText(id, {
+      viewerUserId: userId,
+      prefetchedJob: job,
+    });
 
     if (!result.success) {
       const detail = result.data

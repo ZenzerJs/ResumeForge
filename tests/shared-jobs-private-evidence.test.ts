@@ -332,4 +332,159 @@ describe("shared job catalog and private evidence", () => {
       await prisma.user.deleteMany({ where: { id: { in: [owner.user.id, other.user.id] } } });
     }
   });
+
+  it("batches hydrate lookups into one findMany with zero duplicate reads and atomic owned writes", async () => {
+    const owner = await createTestUser();
+    const applyUrl = "https://job-boards.eu.greenhouse.io/batchco/jobs/555111";
+    const { serializeRequirementsWithMeta } = await import("@/lib/db/jobs");
+    const readyRequirements = serializeRequirementsWithMeta(
+      {
+        requiredSkills: ["TypeScript"],
+        preferredSkills: ["PostgreSQL"],
+        domainTerms: ["Backend"],
+      },
+      "auto"
+    );
+
+    const cachedJobs = await Promise.all(
+      [1, 2, 3].map((idx) =>
+        prisma.job.create({
+          data: {
+            userId: owner.user.id,
+            company: `CachedBatchCo-${idx}`,
+            roleTitle: "Engineer",
+            rawDescription: `Full cached description ${idx} requiring TypeScript and PostgreSQL for backend services.`,
+            extractedRequirements: readyRequirements,
+          },
+        })
+      )
+    );
+    const ownedReparseJob = await prisma.job.create({
+      data: {
+        userId: owner.user.id,
+        company: "OwnedReparseBatchCo",
+        roleTitle: "Backend Engineer",
+        rawDescription: "Requirements:\n- Python, Docker, and PostgreSQL experience.",
+        extractedRequirements: "{}",
+      },
+    });
+    const ownedPlaceholderJob = await prisma.job.create({
+      data: {
+        userId: owner.user.id,
+        company: "OwnedFetchBatchCo",
+        roleTitle: "Software Engineer",
+        rawDescription: "[Pending Import] Full job description text not yet fetched...",
+        notes: `Apply Link: ${applyUrl}`,
+      },
+    });
+    const singleFetchJob = await prisma.job.create({
+      data: {
+        userId: owner.user.id,
+        company: "SingleFetchCo",
+        roleTitle: "Platform Engineer",
+        rawDescription: "[Pending Import] Full job description text not yet fetched...",
+        notes: `Apply Link: ${applyUrl}`,
+      },
+    });
+    createdJobIds.push(
+      ...cachedJobs.map((j) => j.id),
+      ownedReparseJob.id,
+      ownedPlaceholderJob.id,
+      singleFetchJob.id
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          title: "Software Engineer",
+          content:
+            "<p>Full hydrated job description requiring TypeScript, React, Node.js, and PostgreSQL across distributed engineering teams building reliable services.</p>",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const findManySpy = vi.spyOn(prisma.job, "findMany");
+    const findFirstSpy = vi.spyOn(prisma.job, "findFirst");
+    const findUniqueSpy = vi.spyOn(prisma.job, "findUnique");
+    const updateManyAndReturnSpy = vi.spyOn(prisma.job, "updateManyAndReturn");
+
+    try {
+      // 1. Cached batch: 1 findMany, 0 findFirst, 0 findUnique, 0 writes.
+      const cachedRes = await hydratePOST(
+        authedNextRequest(
+          "http://localhost:3000/api/jobs/hydrate",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: cachedJobs.map((j) => j.id) }),
+          },
+          owner.cookie
+        )
+      );
+      expect(cachedRes.status).toBe(200);
+      const cachedJson = await cachedRes.json();
+      expect(cachedJson.results).toHaveLength(3);
+      expect(cachedJson.results.every((r: { status: string }) => r.status === "cached")).toBe(true);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      expect(findFirstSpy).not.toHaveBeenCalled();
+      expect(findUniqueSpy).not.toHaveBeenCalled();
+      expect(updateManyAndReturnSpy).not.toHaveBeenCalled();
+
+      // 2. Owned updates batch (N = 2): 1 findMany, 0 findFirst, 0 findUnique, N updateManyAndReturn.
+      findManySpy.mockClear();
+      findFirstSpy.mockClear();
+      findUniqueSpy.mockClear();
+      updateManyAndReturnSpy.mockClear();
+
+      const ownedBatchRes = await hydratePOST(
+        authedNextRequest(
+          "http://localhost:3000/api/jobs/hydrate",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: [ownedReparseJob.id, ownedPlaceholderJob.id] }),
+          },
+          owner.cookie
+        )
+      );
+      expect(ownedBatchRes.status).toBe(200);
+      const ownedBatchJson = await ownedBatchRes.json();
+      expect(ownedBatchJson.results).toHaveLength(2);
+      expect(ownedBatchJson.results.every((r: { status: string }) => r.status === "ok")).toBe(true);
+      expect(findManySpy).toHaveBeenCalledTimes(1);
+      expect(findFirstSpy).not.toHaveBeenCalled();
+      expect(findUniqueSpy).not.toHaveBeenCalled();
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(2);
+
+      // 3. Single-job fetch-fulltext: 1 findFirst, 0 findUnique, 1 updateManyAndReturn (no post-write findFirst).
+      findManySpy.mockClear();
+      findFirstSpy.mockClear();
+      findUniqueSpy.mockClear();
+      updateManyAndReturnSpy.mockClear();
+
+      const singleRes = await fetchFulltextPOST(
+        authedNextRequest(
+          `http://localhost:3000/api/jobs/${singleFetchJob.id}/fetch-fulltext`,
+          { method: "POST" },
+          owner.cookie
+        ),
+        { params: Promise.resolve({ id: singleFetchJob.id }) }
+      );
+      expect(singleRes.status).toBe(200);
+      const singleJson = await singleRes.json();
+      expect(singleJson.success).toBe(true);
+      expect(singleJson.data.rawDescription).toContain("TypeScript");
+      expect(findFirstSpy).toHaveBeenCalledTimes(1);
+      expect(findUniqueSpy).not.toHaveBeenCalled();
+      expect(updateManyAndReturnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      findManySpy.mockRestore();
+      findFirstSpy.mockRestore();
+      findUniqueSpy.mockRestore();
+      updateManyAndReturnSpy.mockRestore();
+      fetchSpy.mockRestore();
+      await prisma.user.deleteMany({ where: { id: owner.user.id } });
+    }
+  });
 });
