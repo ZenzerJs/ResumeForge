@@ -159,26 +159,82 @@ export function ensurePdfJsNodeGlobals(): void {
   }
 }
 
-let cachedPdfParseModule: any = null;
+interface PdfParseV2Instance {
+  getText: (opts: { parseHyperlinks: boolean }) => Promise<
+    string | { text?: string; pages?: PdfPage[]; total?: number }
+  >;
+  getInfo: (opts: { parsePageInfo: boolean }) => Promise<{
+    info?: Record<string, unknown>;
+    pages?: Array<{
+      pageNumber?: number;
+      links?: Array<{ url?: unknown; text?: string }>;
+    }>;
+  }>;
+  destroy: () => Promise<void>;
+}
 
-function getPdfParseModule() {
+interface PdfParseV2Constructor {
+  new (opts: { data: Buffer; disableWorker: boolean }): PdfParseV2Instance;
+  setWorker?: (data: string) => void;
+}
+
+type PdfParseLegacyFn = (
+  buffer: Buffer,
+  options: { pagerender: (pageData: PdfPageData) => Promise<string> }
+) => Promise<{ text?: string; numpages?: number; info?: Record<string, unknown> }>;
+
+type PdfParseModule = (PdfParseLegacyFn | Record<string, unknown>) & {
+  PDFParse?: PdfParseV2Constructor;
+  default?: PdfParseLegacyFn;
+};
+
+interface PdfPageTextItem {
+  str: string;
+  width?: number;
+  transform?: number[];
+}
+
+interface PdfPageAnnotation {
+  url?: unknown;
+  unsafeUrl?: unknown;
+  action?: { url?: unknown; uri?: unknown };
+  dest?: unknown;
+  title?: string;
+  contents?: string;
+}
+
+interface PdfPageData {
+  pageIndex?: number;
+  getTextContent: (opts: {
+    normalizeWhitespace: boolean;
+    disableCombineTextItems: boolean;
+  }) => Promise<{ items?: unknown[] }>;
+  getAnnotations: () => Promise<PdfPageAnnotation[]>;
+}
+
+let pdfModulePromise: Promise<PdfParseModule> | undefined;
+
+async function loadPdfParseModule(): Promise<PdfParseModule> {
   ensurePdfJsNodeGlobals();
-  if (!cachedPdfParseModule) {
-    cachedPdfParseModule = require("pdf-parse");
-    if (typeof cachedPdfParseModule?.PDFParse?.setWorker === "function") {
-      try {
-        // Inline the pdfjs worker as a data URI so serverless bundles (e.g. Vercel)
-        // don't fail resolving the default "./pdf.worker.mjs" path at runtime.
-        const workerMod = require("pdf-parse/worker");
-        if (typeof workerMod?.getData === "function") {
-          cachedPdfParseModule.PDFParse.setWorker(workerMod.getData());
-        }
-      } catch {
-        // Ignore if pdf-parse/worker is unavailable (e.g. pdf-parse v1)
-      }
+  // Keep the imports visible to the server bundler, but load only after the polyfills.
+  const pdf = await import("pdf-parse") as unknown as PdfParseModule;
+  if (typeof pdf.PDFParse?.setWorker === "function") {
+    try {
+      const worker = await import("pdf-parse/worker");
+      pdf.PDFParse.setWorker(worker.getData());
+    } catch {
+      // Older releases can omit the optional worker entry point.
     }
   }
-  return cachedPdfParseModule;
+  return pdf;
+}
+
+function getPdfParseModule(): Promise<PdfParseModule> {
+  pdfModulePromise ??= loadPdfParseModule().catch((error) => {
+    pdfModulePromise = undefined;
+    throw error;
+  });
+  return pdfModulePromise;
 }
 
 export interface ExtractedPdfLink {
@@ -233,7 +289,7 @@ function pushUniqueLink(links: ExtractedPdfLink[], url: string, label?: string, 
 export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
   const extractedLinks: ExtractedPdfLink[] = [];
 
-  const pagerender = async (pageData: any) => {
+  const pagerender = async (pageData: PdfPageData) => {
     let text = "";
     try {
       const textContent = await pageData.getTextContent({
@@ -242,7 +298,8 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
       });
       if (textContent?.items) {
         const items = textContent.items.filter(
-          (item: any) => item && typeof item.str === "string"
+          (item): item is PdfPageTextItem =>
+            Boolean(item && typeof item === "object" && "str" in item && typeof (item as { str?: unknown }).str === "string")
         );
         let out = "";
         for (let i = 0; i < items.length; i++) {
@@ -256,17 +313,20 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
             out += item.str;
             continue;
           }
+          const prevTransform = prev.transform;
+          const itemTransform = item.transform;
           const sameLine =
-            Array.isArray(prev.transform) &&
-            Array.isArray(item.transform) &&
-            Math.abs(item.transform[5] - prev.transform[5]) <= 5;
-          if (!sameLine) {
+            Array.isArray(prevTransform) &&
+            Array.isArray(itemTransform) &&
+            Math.abs(itemTransform[5] - prevTransform[5]) <= 5;
+          if (!sameLine || !Array.isArray(prevTransform) || !Array.isArray(itemTransform)) {
             out += "\n" + item.str;
             continue;
           }
-          const hasWidth = typeof prev.width === "number" && prev.width > 0;
-          const fontHeight = Math.abs(prev.transform[0] || prev.transform[3] || 10) || 10;
-          const dx = hasWidth ? item.transform[4] - (prev.transform[4] + prev.width) : fontHeight;
+          const prevWidth = prev.width;
+          const hasWidth = typeof prevWidth === "number" && prevWidth > 0;
+          const fontHeight = Math.abs(prevTransform[0] || prevTransform[3] || 10) || 10;
+          const dx = hasWidth ? itemTransform[4] - (prevTransform[4] + prevWidth) : fontHeight;
           out += dx > Math.max(fontHeight * 0.18, 1.2) ? " " + item.str : item.str;
         }
         text = out;
@@ -302,7 +362,7 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
   };
 
   try {
-    const pdfParseModule = getPdfParseModule();
+    const pdfParseModule = await getPdfParseModule();
     let rawText = "";
     let numpages = 1;
     let info: Record<string, unknown> = {};
@@ -316,7 +376,7 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
             ? textResult
             : textResult?.text ||
               (textResult?.pages ? textResult.pages.map((p: PdfPage) => p.text || "").join("\n") : "");
-        numpages = textResult?.total || 1;
+        numpages = typeof textResult === "string" ? 1 : textResult?.total || 1;
         const pdfInfo = await parser.getInfo({ parsePageInfo: true });
         info = pdfInfo.info || {};
         for (const page of pdfInfo.pages || []) {

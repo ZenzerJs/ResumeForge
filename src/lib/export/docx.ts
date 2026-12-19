@@ -23,6 +23,7 @@ export async function generateAtsDocx(
   typstSource: string,
   options?: DocxExportOptions
 ): Promise<Uint8Array> {
+  void options;
   const { candidateName, contactLine, sections } = exportResumeSections(typstSource);
 
   const docChildren: Paragraph[] = [];
@@ -148,8 +149,11 @@ export async function generateAtsDocx(
     ],
   });
 
-  if (typeof (Packer as any).toBuffer === "function") {
-    const buf = await (Packer as any).toBuffer(doc);
+  const packerWithBuffer = Packer as typeof Packer & {
+    toBuffer?: (document: Document) => Promise<Uint8Array | ArrayBuffer>;
+  };
+  if (typeof packerWithBuffer.toBuffer === "function") {
+    const buf = await packerWithBuffer.toBuffer(doc);
     return new Uint8Array(buf);
   }
   const blob = await Packer.toBlob(doc);
