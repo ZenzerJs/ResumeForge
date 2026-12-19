@@ -1,0 +1,6 @@
+if git grep --cached -n -E '^(<<<<<<< |=======$|>>>>>>> )' -- . ':!package-lock.json'; then
+  echo "Unresolved merge conflict markers found in staged files."
+  exit 1
+fi
+
+npx --no-install lint-staged
