@@ -105,7 +105,7 @@ export async function GET(
         lastObserved: p.lastObserved || null,
       })),
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       { success: false, error: "Failed to fetch interview prep questions" },
       { status: 500 }

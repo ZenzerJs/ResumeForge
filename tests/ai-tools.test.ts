@@ -31,8 +31,8 @@ describe("AI Model Tool Protocol & Executor", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.overallScore).toBeGreaterThan(0);
-    expect(result.data.baseHealth).toBeDefined();
+    expect(result.data?.overallScore).toBeGreaterThan(0);
+    expect(result.data?.baseHealth).toBeDefined();
   });
 
   it("executes run_guardrail tool detecting clean vs violation states", async () => {
@@ -41,15 +41,15 @@ describe("AI Model Tool Protocol & Executor", () => {
       masterFacts,
     });
     expect(cleanResult.success).toBe(true);
-    expect(cleanResult.data.passed).toBe(true);
+    expect(cleanResult.data?.passed).toBe(true);
 
     const badResult = await executeServerTool("run_guardrail", {
       candidateTypst: `*Uber* -- *Principal Architect*\n- Scaled to 100M users.`,
       masterFacts,
     });
     expect(badResult.success).toBe(true);
-    expect(badResult.data.passed).toBe(false);
-    expect(badResult.data.hasHardViolations).toBe(true);
+    expect(badResult.data?.passed).toBe(false);
+    expect(badResult.data?.hasHardViolations).toBe(true);
   });
 
   it("rejects legacy client-authored apply_patches payloads", async () => {
@@ -75,10 +75,10 @@ describe("AI Model Tool Protocol & Executor", () => {
     });
 
     expect(compactResult.success).toBe(true);
-    expect(compactResult.data.estimatedPages).toBeNull();
-    expect(compactResult.data.exceedsLimit).toBeNull();
-    expect(compactResult.data.measured).toBe(false);
-    expect(compactResult.data.status).toBe("NOT_MEASURED");
+    expect(compactResult.data?.estimatedPages).toBeNull();
+    expect(compactResult.data?.exceedsLimit).toBeNull();
+    expect(compactResult.data?.measured).toBe(false);
+    expect(compactResult.data?.status).toBe("NOT_MEASURED");
 
     // Overflow source exceeding 1-page budget
     const overflowSource = Array.from({ length: 120 }, (_, i) => `- Built feature ${i + 1} with high reliability.`).join("\n");
@@ -88,10 +88,10 @@ describe("AI Model Tool Protocol & Executor", () => {
     });
 
     expect(overflowResult.success).toBe(true);
-    expect(overflowResult.data.estimatedPages).toBeNull();
-    expect(overflowResult.data.exceedsLimit).toBeNull();
-    expect(overflowResult.data.status).toBe("NOT_MEASURED");
-    expect(overflowResult.data.recommendation).toContain("compile and measure");
+    expect(overflowResult.data?.estimatedPages).toBeNull();
+    expect(overflowResult.data?.exceedsLimit).toBeNull();
+    expect(overflowResult.data?.status).toBe("NOT_MEASURED");
+    expect(overflowResult.data?.recommendation).toContain("compile and measure");
   });
 
   it.each([{}, { typstSource: null }, { typstSource: "" }, { typstSource: "  " }, { typstSource: "resume", pageLimit: 0 }])(
@@ -116,11 +116,14 @@ describe("AI Model Tool Protocol & Executor", () => {
 
     expect(result.success).toBe(true);
     expect(result.data).toBeDefined();
-    expect(Array.isArray(result.data.results)).toBe(true);
+    expect(Array.isArray(result.data?.results)).toBe(true);
   });
 
   it("rejects unsupported tools gracefully", async () => {
-    const result = await executeServerTool("invalid_tool" as any, {});
+    const result = await executeServerTool(
+      "invalid_tool" as Parameters<typeof executeServerTool>[0],
+      {}
+    );
     expect(result.success).toBe(false);
     expect(result.error).toContain("Unsupported tool");
   });

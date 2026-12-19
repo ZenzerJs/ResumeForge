@@ -137,7 +137,7 @@ export function classifyPatchApplicationError(
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const proposalList = (value: Prisma.JsonValue): PatchProposal[] =>
   PatchProposalSchema.array().parse(value);
-const gapsList = (value: Prisma.JsonValue) => GapSchema.array().parse(value);
+type GapList = ReturnType<typeof GapSchema.array.prototype.parse>;
 
 function masterHash(master: { id: string; typstSource: string; factSnapshot: Prisma.JsonValue | null; updatedAt: Date }) {
   return sha({ id: master.id, source: master.typstSource, facts: master.factSnapshot, updatedAt: master.updatedAt.toISOString() });
@@ -293,7 +293,7 @@ export async function createDiagnosticProposalBatch(input: {
   });
 }
 
-export async function createProposalBatch(input: CreateBatchInput): Promise<{ batch: BatchPublic; verified: PatchProposal[]; gaps: ReturnType<typeof gapsList>; validationContext: TailoringValidationContext }> {
+export async function createProposalBatch(input: CreateBatchInput): Promise<{ batch: BatchPublic; verified: PatchProposal[]; gaps: GapList; validationContext: TailoringValidationContext }> {
   const proposals = PatchProposalSchema.array().parse(input.proposals).map(p => ({ ...p, id: randomUUID() }));
   const gaps = GapSchema.array().parse(input.gaps);
   if (!proposals.length) {

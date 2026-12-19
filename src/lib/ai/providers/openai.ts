@@ -135,7 +135,7 @@ export async function completeText(
 export async function chatOpenAI(
   config: ProviderConfig,
   messages: ChatMessageInput[],
-  tools: any[],
+  tools: unknown[],
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
@@ -152,7 +152,7 @@ export async function chatOpenAI(
     throw new Error("OpenAI API key is missing.");
   }
 
-  const body: any = {
+  const body: Record<string, unknown> = {
     model,
     messages: toOpenAIChatMessages(messages),
     temperature: 0.4,

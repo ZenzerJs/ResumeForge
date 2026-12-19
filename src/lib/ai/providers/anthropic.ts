@@ -199,10 +199,42 @@ function parseToolInputSafe(raw: string): Record<string, unknown> {
   }
 }
 
+interface ToolSchemaLike {
+  name?: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  function?: {
+    name?: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+interface AnthropicContentBlock {
+  type?: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+}
+
+interface AnthropicStreamEvent {
+  type?: string;
+  index?: number;
+  message?: string;
+  error?: { message?: string };
+  content_block?: AnthropicContentBlock;
+  delta?: {
+    type?: string;
+    text?: string;
+    partial_json?: string;
+  };
+}
+
 export async function chatAnthropic(
   config: ProviderConfig,
   messages: ChatMessageInput[],
-  tools: any[],
+  tools: unknown[],
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
@@ -269,13 +301,16 @@ export async function chatAnthropic(
   }
 
   // Convert OpenAI tool schemas to Anthropic format
-  const anthropicTools = tools.map((t: any) => ({
-    name: t.function?.name || t.name,
-    description: t.function?.description || t.description || "",
-    input_schema: t.function?.parameters || t.parameters || { type: "object", properties: {} },
-  }));
+  const anthropicTools = tools.map((raw) => {
+    const t = (raw && typeof raw === "object" ? raw : {}) as ToolSchemaLike;
+    return {
+      name: t.function?.name || t.name,
+      description: t.function?.description || t.description || "",
+      input_schema: t.function?.parameters || t.parameters || { type: "object", properties: {} },
+    };
+  });
 
-  const body: any = {
+  const body: Record<string, unknown> = {
     model,
     messages: chatMessages,
     max_tokens: 4096,
@@ -325,7 +360,7 @@ export async function chatAnthropic(
     await consumeSseStream(res.body, ({ event, data }) => {
       const trimmed = data.trim();
       if (!trimmed) return;
-      let parsed: any;
+      let parsed: AnthropicStreamEvent;
       try {
         parsed = JSON.parse(trimmed);
       } catch {
@@ -375,23 +410,23 @@ export async function chatAnthropic(
     return { content, toolCalls };
   }
 
-  const data = await res.json();
+  const data = (await res.json()) as { content?: AnthropicContentBlock[] };
   const content = data.content
-    ?.filter((b: any) => b.type === "text")
-    .map((b: any) => b.text)
+    ?.filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
     .join("") || "";
 
   if (onTextDelta && content) {
     onTextDelta(content);
   }
 
-  const toolUseBlocks = data.content?.filter((b: any) => b.type === "tool_use") || [];
+  const toolUseBlocks = data.content?.filter((b) => b.type === "tool_use") || [];
 
   return {
     content,
-    toolCalls: toolUseBlocks.map((b: any) => ({
+    toolCalls: toolUseBlocks.map((b) => ({
       id: b.id || crypto.randomUUID(),
-      name: b.name,
+      name: b.name || "unknown",
       arguments: JSON.stringify(b.input || {}),
     })),
   };
