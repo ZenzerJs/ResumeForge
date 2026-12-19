@@ -3,7 +3,7 @@
 ## Stack & Verification
 
 - **Stack:** Next.js (App Router), TypeScript, Tailwind CSS, CodeMirror, Typst WASM, Prisma + Postgres.
-- **Verification:** Run the full CI verification suite before completion: `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, and `npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts` (Playwright resume render & export gate).
+- **Verification:** Run the full CI verification suite before completion: `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, `npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts` (Playwright resume render & export gate), and `actionlint` when `.github/` files change.
 
 ## Anti-Reread Circuit Breaker
 

@@ -16,7 +16,7 @@ Hard rules for every agent. Sprint 1 signed decisions sit under them so later ta
 2. All AI/LLM output is Zod-validated before it touches the DB.
 3. API keys (BYOK) never persist server-side. Never log request bodies that may contain keys. `src/lib/security/safe-fetch.ts` keeps its private-IP block.
 4. No destructive migration runs without a verified `--dry-run` report committed to the PR. Do not drop `Patch.evidenceCitations` in the same PR that adds `PatchCitation`.
-5. Every task ends with passing `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, and (when resume rendering/export paths or dependencies change) `npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts`.
+5. Every task ends with passing `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, (when resume rendering/export paths or dependencies change) `npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts`, and (when `.github/` files change) `actionlint`.
 6. One branch, one concern. Conventional commits (`feat:`, `fix:`, `chore:`, `test:`).
 
 Signed Sprint 1 decisions:
@@ -55,6 +55,14 @@ npm run test               # Vitest unit & smoke tests
 npm run test:integration   # PostgreSQL integration tests
 npm run build              # Prisma compilation and Next.js build
 npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts  # Playwright resume render & export gate
+```
+
+When modifying files under `.github/`, also run `actionlint` locally using either the pinned CI Docker image or a local `actionlint` binary:
+
+```bash
+docker run --rm -v "$(pwd):/repo" --workdir /repo rhysd/actionlint:1.7.7
+# or, if installed locally:
+actionlint
 ```
 
 If any check fails, you must diagnose the full, un-truncated error log, fix the root cause, and re-run all checks until they pass.
