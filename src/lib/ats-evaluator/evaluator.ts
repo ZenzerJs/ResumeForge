@@ -602,8 +602,8 @@ function parseTypstSections(typstContent: string): {
 } {
   // Simple heuristic parser for Typst markup
   const lines = typstContent.split("\n");
-  let bodyLines: string[] = [];
-  let skillsLines: string[] = [];
+  const bodyLines: string[] = [];
+  const skillsLines: string[] = [];
 
   let inSkillsSection = false;
 

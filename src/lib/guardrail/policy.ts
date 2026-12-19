@@ -155,9 +155,23 @@ export function assertCanApplyPatches(
   return result;
 }
 
-export interface TailoringGenerationResult {
-  patches: any[];
-  gaps: any[];
+type GuardrailPatchInput = NonNullable<
+  NonNullable<Parameters<typeof checkGuardrail>[2]>["patches"]
+>[number];
+
+export interface GuardrailGap {
+  requirement: string;
+  severity?: string;
+  recommendation?: string;
+  [key: string]: unknown;
+}
+
+export interface TailoringGenerationResult<
+  TPatch extends GuardrailPatchInput = GuardrailPatchInput,
+  TGap extends GuardrailGap = GuardrailGap,
+> {
+  patches: TPatch[];
+  gaps: Array<TGap | GuardrailGap>;
   guardrail: GuardrailResult;
   status: GuardrailStatus;
 }
@@ -165,11 +179,14 @@ export interface TailoringGenerationResult {
 /**
  * Executes tailoring with a 1x automatic retry policy before failing closed.
  */
-export async function executeTailoringWithRetry(
-  generateFn: (feedback?: string) => Promise<{ patches: any[]; gaps: any[] }>,
+export async function executeTailoringWithRetry<
+  TPatch extends GuardrailPatchInput = GuardrailPatchInput,
+  TGap extends GuardrailGap = GuardrailGap,
+>(
+  generateFn: (feedback?: string) => Promise<{ patches: TPatch[]; gaps: TGap[] }>,
   masterTypst: string,
   masterFacts: ResumeFacts | TailoringValidationContext
-): Promise<TailoringGenerationResult> {
+): Promise<TailoringGenerationResult<TPatch, TGap>> {
   // Attempt 1
   const attempt1 = await generateFn();
   const check1 = checkGuardrail(masterTypst, masterFacts, { patches: attempt1.patches });

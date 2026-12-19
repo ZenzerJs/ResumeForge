@@ -68,7 +68,8 @@ export async function POST(request: Request) {
       buildCoverLetterEvidenceContext(evidenceItems, master?.typstSource, input.candidateName);
 
     // Invoke BYOK AI Gateway (deduplicate concurrent identical in-flight requests)
-    const { providerConfig: _ignoredConfig, ...coverLetterInputForKey } = input;
+    const coverLetterInputForKey = { ...input };
+    delete (coverLetterInputForKey as Partial<typeof input>).providerConfig;
     const coverLetterKey = hashAiCacheKey([
       "generate-cover-letter",
       userId,

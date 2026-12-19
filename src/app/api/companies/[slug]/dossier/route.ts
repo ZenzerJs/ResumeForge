@@ -29,7 +29,7 @@ export async function GET(
       dossier,
       stale: isStale,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       { found: false, error: "Failed to fetch company dossier" },
       { status: 500 }

@@ -172,7 +172,7 @@ async function callDossierLlm(providerConfig: ProviderConfig, promptText: string
   const res = await sendChatCompletion(
     providerConfig,
     [{ role: "user", content: promptText }],
-    "Return ONLY valid JSON matching the schema." as any
+    "Return ONLY valid JSON matching the schema."
   );
   return res.content;
 }

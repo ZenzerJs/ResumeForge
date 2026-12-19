@@ -25,7 +25,6 @@ export const DSA_MAX_ERROR_CHARS = 2048;
 export const DSA_SANDBOX_CSP =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';";
 
-const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const SAFE_TOKEN_RE = /^[A-Za-z0-9-]+$/;
 
 const VALID_STATUSES = new Set<DsaExecutionSummary['status']>([

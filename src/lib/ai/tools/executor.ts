@@ -24,10 +24,25 @@ import {
   ExportDocxParamsSchema,
 } from "./definitions";
 
+export interface ToolExecutionData {
+  overallScore?: number;
+  baseHealth?: unknown;
+  passed?: boolean;
+  hasHardViolations?: boolean;
+  estimatedPages?: number | null;
+  exceedsLimit?: boolean | null;
+  measured?: boolean;
+  status?: string;
+  recommendation?: string;
+  results?: unknown[];
+  jobs?: Array<{ id: string; status?: string; [key: string]: unknown }>;
+  [key: string]: unknown;
+}
+
 export interface ToolExecutionResult {
   tool: string;
   success: boolean;
-  data?: any;
+  data?: ToolExecutionData;
   error?: string;
 }
 
@@ -69,8 +84,11 @@ export async function executeServerTool(
           include: { bullets: true },
         });
 
-        const facts = extractResumeFacts(typstSource, evidence as any);
-        return { tool: toolName, success: true, data: facts };
+        const facts = extractResumeFacts(
+          typstSource,
+          evidence as unknown as Parameters<typeof extractResumeFacts>[1]
+        );
+        return { tool: toolName, success: true, data: facts as unknown as ToolExecutionData };
       }
 
       case "run_guardrail": {
@@ -89,17 +107,20 @@ export async function executeServerTool(
           masterFacts = master?.factSnapshot
             ? buildTailoringValidationContext(
                 master.factSnapshot as unknown as ResumeFacts,
-                evidence as any,
+                evidence as unknown as Parameters<typeof buildTailoringValidationContext>[1],
                 { ownerId, authoritativeEvidence: true }
               )
-            : extractResumeFacts(master?.typstSource || "", evidence as any);
+            : extractResumeFacts(
+                master?.typstSource || "",
+                evidence as unknown as Parameters<typeof extractResumeFacts>[1]
+              );
         }
 
         const guardrailResult = checkGuardrail(params.candidateTypst, masterFacts, {
           patches: params.patches,
         });
 
-        return { tool: toolName, success: true, data: guardrailResult };
+        return { tool: toolName, success: true, data: guardrailResult as unknown as ToolExecutionData };
       }
 
       case "get_ats_score": {
@@ -109,7 +130,7 @@ export async function executeServerTool(
           params.requirements,
           params.roleProfile
         );
-        return { tool: toolName, success: true, data: scoreResult };
+        return { tool: toolName, success: true, data: scoreResult as unknown as ToolExecutionData };
       }
 
       case "get_job": {
@@ -130,17 +151,18 @@ export async function executeServerTool(
         if (!job) {
           return { tool: toolName, success: false, error: `Job not found: ${params.jobId}` };
         }
+        const jobRecord = job as unknown as Record<string, unknown>;
         return {
           tool: toolName,
           success: true,
           data: {
             id: job.id,
-            title: (job as any).title ?? job.roleTitle,
+            title: jobRecord.title ?? job.roleTitle,
             company: job.company,
             status: job.status,
             notes: job.notes,
             rawDescription: job.rawDescription,
-            parsedRequirements: (job as any).parsedRequirements ?? (job as any).extractedRequirements,
+            parsedRequirements: jobRecord.parsedRequirements ?? jobRecord.extractedRequirements,
           },
         };
       }

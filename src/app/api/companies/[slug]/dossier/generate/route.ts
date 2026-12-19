@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { generateDossier } from "@/lib/company-dossier";
@@ -78,8 +79,8 @@ export async function POST(
 
     const data = {
       displayName: dossier.companyName,
-      interviewStyle: dossier.interviewStyle as any,
-      cultureMetrics: dossier.engineeringCulture as any,
+      interviewStyle: dossier.interviewStyle as unknown as Prisma.InputJsonValue,
+      cultureMetrics: dossier.engineeringCulture as unknown as Prisma.InputJsonValue,
       recentSignals: dossier.recentSignals,
       source,
       lastUpdated: new Date(),
@@ -103,8 +104,8 @@ export async function POST(
     });
 
     return NextResponse.json({ found: true, dossier: saved, stale: false });
-  } catch (err: any) {
-    if (err?.code === "P2002") {
+  } catch (err: unknown) {
+    if (err && typeof err === "object" && "code" in err && err.code === "P2002") {
       // Lost race — another request wrote it first. Re-read and return
       const dossier = await prisma.companyDossier.findUnique({
         where: { companySlug: slug },
