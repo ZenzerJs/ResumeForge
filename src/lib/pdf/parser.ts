@@ -1,6 +1,4 @@
 // Compatible with both pdf-parse v1 function & pdf-parse v2 PDFParse class
-import { createRequire } from "node:module";
-import path from "node:path";
 import { normalizeSectionTitle, canonicalSectionRank } from "@/lib/typst/section-order";
 import { safeDestination } from "@/lib/typst/inline-content";
 import { typstContent, typstString } from "@/lib/typst/resume-document";
@@ -214,29 +212,29 @@ interface PdfPageData {
   getAnnotations: () => Promise<PdfPageAnnotation[]>;
 }
 
-let cachedPdfParseModule: PdfParseModule | null = null;
-const nodeRequire = createRequire(path.join(process.cwd(), "package.json"));
+let pdfModulePromise: Promise<PdfParseModule> | undefined;
 
-function getPdfParseModule(): PdfParseModule {
+async function loadPdfParseModule(): Promise<PdfParseModule> {
   ensurePdfJsNodeGlobals();
-  if (!cachedPdfParseModule) {
-    cachedPdfParseModule = nodeRequire("pdf-parse") as PdfParseModule;
-    if (typeof cachedPdfParseModule?.PDFParse?.setWorker === "function") {
-      try {
-        // Inline the pdfjs worker as a data URI so serverless bundles (e.g. Vercel)
-        // don't fail resolving the default "./pdf.worker.mjs" path at runtime.
-        const workerMod = nodeRequire("pdf-parse/worker") as {
-          getData?: () => string;
-        };
-        if (typeof workerMod?.getData === "function") {
-          cachedPdfParseModule.PDFParse.setWorker(workerMod.getData());
-        }
-      } catch {
-        // Ignore if pdf-parse/worker is unavailable (e.g. pdf-parse v1)
-      }
+  // Keep the imports visible to the server bundler, but load only after the polyfills.
+  const pdf = await import("pdf-parse") as unknown as PdfParseModule;
+  if (typeof pdf.PDFParse?.setWorker === "function") {
+    try {
+      const worker = await import("pdf-parse/worker");
+      pdf.PDFParse.setWorker(worker.getData());
+    } catch {
+      // Older releases can omit the optional worker entry point.
     }
   }
-  return cachedPdfParseModule;
+  return pdf;
+}
+
+function getPdfParseModule(): Promise<PdfParseModule> {
+  pdfModulePromise ??= loadPdfParseModule().catch((error) => {
+    pdfModulePromise = undefined;
+    throw error;
+  });
+  return pdfModulePromise;
 }
 
 export interface ExtractedPdfLink {
@@ -364,7 +362,7 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfResult> {
   };
 
   try {
-    const pdfParseModule = getPdfParseModule();
+    const pdfParseModule = await getPdfParseModule();
     let rawText = "";
     let numpages = 1;
     let info: Record<string, unknown> = {};
