@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useSearchParams } from "next/navigation";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Bot,
   Sparkles,
@@ -1091,7 +1092,7 @@ export const AiSidebar = React.memo(function AiSidebar({
           <label htmlFor={jdTextareaId} className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
             Job Description
           </label>
-          <textarea
+          <Textarea
             id={jdTextareaId}
             name="jobDescription"
             rows={6}
@@ -1102,7 +1103,7 @@ export const AiSidebar = React.memo(function AiSidebar({
               setNoKeyError(false);
             }}
             placeholder={"Paste the job posting here…\n\n(or navigate to a job in the Tracker and click Copy JD to auto-fill)"}
-            className="w-full bg-inset border border-hairline rounded-lg p-3 text-xs text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none font-mono leading-relaxed"
+            className="rounded-lg p-3 text-xs placeholder-text-muted resize-none font-mono leading-relaxed"
           />
         </div>
 

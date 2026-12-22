@@ -5,6 +5,9 @@ import { StudioPanel, type Layout } from "./studio-panel";
 import { layouts, defaultDesign } from "@/lib/editor/resume-design";
 import { Undo2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import type { InlineLink } from "@/lib/typst/inline-content";
 import {
   isSchemaRequiredBlockKind,
@@ -701,10 +704,10 @@ export function ManagedResumeForm({
     const currentValue = field.spanKey in drafts ? drafts[field.spanKey] : field.block.text;
     const errorMessage = errors[field.spanKey];
     const isSingleLine = SINGLE_LINE_BLOCK_KINDS.has(field.block.kind);
-    const sharedControlClass = `w-full rounded border px-3 py-2 text-sm text-foreground bg-inset transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+    const sharedControlClass = `rounded h-auto ${
       errorMessage
         ? "border-status-danger focus-visible:border-status-danger"
-        : "border-outline/70 focus-visible:border-ring"
+        : "focus-visible:border-ring"
     }`;
 
     const handleControlChange = (nextVal: string) => {
@@ -738,7 +741,7 @@ export function ManagedResumeForm({
           )}
         </div>
         {isSingleLine ? (
-          <input
+          <Input
             id={inputId}
             name={field.key}
             type="text"
@@ -750,7 +753,7 @@ export function ManagedResumeForm({
             className={sharedControlClass}
           />
         ) : (
-          <textarea
+          <Textarea
             id={inputId}
             name={field.key}
             value={currentValue}
@@ -811,17 +814,17 @@ export function ManagedResumeForm({
         <label htmlFor="resume-preset" className="text-xs text-text-secondary">
           Section order
         </label>
-        <select
+        <Select
           id="resume-preset"
           name="resumePreset"
           value={preset}
           onChange={(event) => setPreset(event.target.value as Preset)}
-          className="rounded border border-outline/70 bg-inset p-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="rounded p-2 text-xs"
         >
           <option value="student">Student</option>
           <option value="professional">Professional</option>
           <option value="research">Research</option>
-        </select>
+        </Select>
         <button
           type="button"
           onClick={applyPreset}
@@ -883,7 +886,7 @@ export function ManagedResumeForm({
                 <label htmlFor={selectId} className="block break-all">
                   Placement for {link.label || "link"}: {link.url}
                 </label>
-                <select
+                <Select
                   id={selectId}
                   name={`linkPlacement-${index}`}
                   data-testid={`link-placement-${index}`}
@@ -904,7 +907,7 @@ export function ManagedResumeForm({
                     lastCommittedValueRef.current = nextSource;
                     onChange(nextSource);
                   }}
-                  className="w-full rounded border border-outline/70 bg-inset p-2 text-sm text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  className="w-full rounded p-2 focus-visible:border-ring"
                 >
                   <option value="">Unassigned / automatic when unambiguous</option>
                   {choices.map((choice) => (
@@ -922,7 +925,7 @@ export function ManagedResumeForm({
                       {choice.label} — {choice.context}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             );
           })}

@@ -135,28 +135,43 @@ test.describe("Shared Tabs primitive accessibility & keyboard navigation", () =>
     }
   });
 
-  test("/library: Evidence views tablist with sliding indicator", async ({ page }) => {
+  test("/library: Evidence views tablist with sliding indicator", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/library", { waitUntil: "domcontentloaded" });
+    const evidence = await request.post("/api/evidence", {
+      data: {
+        type: "experience",
+        title: "Tabs accessibility evidence fixture",
+        verifiedSummary: "Created for a keyboard navigation test.",
+        status: "verified",
+      },
+    });
+    expect(evidence.ok()).toBeTruthy();
+    const evidenceId = (await evidence.json()).data.id as string;
 
-    const tablist = '[role="tablist"][aria-label="Evidence views"]';
-    await expect(page.locator(tablist)).toBeVisible({ timeout: 20_000 });
-    await assertTablistSemantics(page, tablist, "/library");
-    await assertZeroAriaValidAttrValueViolations(page, "/library");
+    try {
+      await page.goto("/library", { waitUntil: "domcontentloaded" });
 
-    const libraryTab = page.locator(tablist).getByRole("tab", { name: /^Library/i });
-    const reviewTab = page.locator(tablist).getByRole("tab", { name: /^Review Queue/i });
-    await libraryTab.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(reviewTab).toBeFocused();
-    await expect(reviewTab).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("Home");
-    await expect(libraryTab).toBeFocused();
-    await expect(libraryTab).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("End");
-    await expect(reviewTab).toBeFocused();
-    await page.keyboard.press("ArrowLeft");
-    await expect(libraryTab).toBeFocused();
+      const tablist = '[role="tablist"][aria-label="Evidence views"]';
+      await expect(page.locator(tablist)).toBeVisible({ timeout: 20_000 });
+      await assertTablistSemantics(page, tablist, "/library");
+      await assertZeroAriaValidAttrValueViolations(page, "/library");
+
+      const libraryTab = page.locator(tablist).getByRole("tab", { name: /^Library/i });
+      const reviewTab = page.locator(tablist).getByRole("tab", { name: /^Review Queue/i });
+      await libraryTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(reviewTab).toBeFocused();
+      await expect(reviewTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Home");
+      await expect(libraryTab).toBeFocused();
+      await expect(libraryTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("End");
+      await expect(reviewTab).toBeFocused();
+      await page.keyboard.press("ArrowLeft");
+      await expect(libraryTab).toBeFocused();
+    } finally {
+      await request.delete(`/api/evidence/${evidenceId}`);
+    }
   });
 
   test("/practice: Practice workspace views tablist", async ({ page }) => {
@@ -179,61 +194,64 @@ test.describe("Shared Tabs primitive accessibility & keyboard navigation", () =>
     await expect(questionsTab).toHaveAttribute("aria-selected", "true");
   });
 
-  test("/tracker: Display mode tablist and Apply Prep Sheet modal tabs", async ({ page }) => {
+  test("/tracker: Display mode tablist and Apply Prep Sheet modal tabs", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => {
-      const sampleJob = {
-        id: "guest-job-a11y-1",
+    const job = await request.post("/api/jobs", {
+      data: {
         company: "Acme Cloud",
-        roleTitle: "Senior Platform Engineer",
-        status: "APPLIED",
-        rawDescription: "Build distributed TypeScript and PostgreSQL services with high reliability.",
-        notes: "Location: San Francisco, CA",
-        source: "manual",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      window.localStorage.setItem("resumeforge_guest_jobs", JSON.stringify([sampleJob]));
+        roleTitle: "Tabs accessibility job fixture",
+        rawDescription: "Build TypeScript services and test keyboard navigation.",
+        source: "pasted",
+        personal: true,
+      },
     });
-    await page.goto("/tracker", { waitUntil: "domcontentloaded" });
+    expect(job.ok()).toBeTruthy();
+    const jobId = (await job.json()).data.id as string;
 
-    const tablist = '[role="tablist"][aria-label="Tracker display mode"]';
-    await expect(page.locator(tablist)).toBeVisible({ timeout: 20_000 });
-    await assertTablistSemantics(page, tablist, "/tracker");
-    await assertZeroAriaValidAttrValueViolations(page, "/tracker");
+    try {
+      await page.goto("/tracker", { waitUntil: "domcontentloaded" });
 
-    const splitTab = page.getByTestId("tracker-view-split");
-    const kanbanTab = page.getByTestId("tracker-view-kanban");
-    await splitTab.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(kanbanTab).toBeFocused();
-    await expect(kanbanTab).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("Home");
-    await expect(splitTab).toBeFocused();
-    await expect(splitTab).toHaveAttribute("aria-selected", "true");
+      const tablist = '[role="tablist"][aria-label="Tracker display mode"]';
+      await expect(page.locator(tablist)).toBeVisible({ timeout: 20_000 });
+      await assertTablistSemantics(page, tablist, "/tracker");
+      await assertZeroAriaValidAttrValueViolations(page, "/tracker");
 
-    // Open Apply Prep Sheet modal from the selected job detail pane
-    const prepBtn = page.getByTestId("open-prep-sheet-btn");
-    await expect(prepBtn).toBeVisible({ timeout: 10_000 });
-    await prepBtn.click();
-    const prepTablist = '[role="tablist"][aria-label="Prep sheet sections"]';
-    await expect(page.locator(prepTablist)).toBeVisible({ timeout: 10_000 });
-    await assertTablistSemantics(page, prepTablist, "apply-prep-sheet-modal");
-    await assertZeroAriaValidAttrValueViolations(page, "apply-prep-sheet-modal");
+      const splitTab = page.getByTestId("tracker-view-split");
+      const kanbanTab = page.getByTestId("tracker-view-kanban");
+      await splitTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(kanbanTab).toBeFocused();
+      await expect(kanbanTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Home");
+      await expect(splitTab).toBeFocused();
+      await expect(splitTab).toHaveAttribute("aria-selected", "true");
 
-    const firstTab = page.getByTestId("tab-oa-mock");
-    const secondTab = page.getByTestId("tab-star-stories");
-    const lastTab = page.getByTestId("tab-cover-letter");
-    await firstTab.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(secondTab).toBeFocused();
-    await expect(secondTab).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("End");
-    await expect(lastTab).toBeFocused();
-    await expect(lastTab).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("Home");
-    await expect(firstTab).toBeFocused();
-    await page.keyboard.press("Escape");
+      // Open Apply Prep Sheet modal from the selected job detail pane
+      await page.getByTestId(`tracker-job-card-${jobId}`).click();
+      const prepBtn = page.getByTestId("open-prep-sheet-btn");
+      await expect(prepBtn).toBeVisible({ timeout: 10_000 });
+      await prepBtn.click();
+      const prepTablist = '[role="tablist"][aria-label="Prep sheet sections"]';
+      await expect(page.locator(prepTablist)).toBeVisible({ timeout: 10_000 });
+      await assertTablistSemantics(page, prepTablist, "apply-prep-sheet-modal");
+      await assertZeroAriaValidAttrValueViolations(page, "apply-prep-sheet-modal");
+
+      const firstTab = page.getByTestId("tab-oa-mock");
+      const secondTab = page.getByTestId("tab-star-stories");
+      const lastTab = page.getByTestId("tab-cover-letter");
+      await firstTab.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(secondTab).toBeFocused();
+      await expect(secondTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("End");
+      await expect(lastTab).toBeFocused();
+      await expect(lastTab).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Home");
+      await expect(firstTab).toBeFocused();
+      await page.keyboard.press("Escape");
+    } finally {
+      await request.delete(`/api/jobs/${jobId}`);
+    }
   });
 
   test("/tailor: Review details secondary tablist skips disabled Preview tab", async ({ page }) => {

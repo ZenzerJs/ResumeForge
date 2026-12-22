@@ -43,9 +43,9 @@ const STATUS_BADGE_CLASSES: Record<JobStatus, string> = {
   INTERVIEWING: "border-signal/40 bg-signal/10 text-status-success-soft",
   APPLIED: "border-ember/40 bg-ember/10 text-ember",
   OFFER: "border-primary/45 bg-primary/12 text-primary",
-  SAVED: "border-outline/70 bg-popover text-on-surface-variant",
+  SAVED: "border-control bg-popover text-on-surface-variant",
   REJECTED: "border-status-danger/40 bg-status-danger/10 text-status-danger",
-  ARCHIVED: "border-hairline bg-inset text-text-muted",
+  ARCHIVED: "border-control bg-inset text-text-muted",
 };
 
 const ALL_STATUSES = Object.keys(STATUS_LABELS) as JobStatus[];
@@ -160,6 +160,7 @@ export const JobListRow = React.memo(function JobListRow({
                 className={cn(
                   "appearance-none rounded-full border px-2.5 py-1 pr-6 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background cursor-pointer",
                   STATUS_BADGE_CLASSES[job.status] ?? STATUS_BADGE_CLASSES.SAVED,
+                  isSelected && (job.status === "SAVED" || job.status === "ARCHIVED") && "border-text-muted",
                 )}
                 aria-label="Job status"
               >
