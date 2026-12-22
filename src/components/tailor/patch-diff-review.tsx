@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -40,7 +40,7 @@ import {
   type TailorWorkspaceTab,
 } from "@/lib/tailor/application-context";
 import { SuggestionPreview } from "./suggestion-preview";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 /**
  * Pure helper that merges accepted patches into Typst source and stamps the document
@@ -280,9 +280,6 @@ export function PatchDiffReview({
   const setSelectedPatch = onSelectedPatchChange ?? setInternalSelectedPatch;
 
   const [activeSubTab, setActiveSubTab] = useState<ReviewSubTab>("suggestions");
-  const { tablistRef: reviewTablistRef, getTabProps: getReviewTabProps } = useRovingTablist(
-    (["suggestions", "gaps", "blocked"] as const).indexOf(activeSubTab)
-  );
   const [isApplying, setIsApplying] = useState(false);
   const [applyError, setApplyError] = useState<StructuredPatchError | null>(null);
   const [applySuccess, setApplySuccess] = useState<string | null>(null);
@@ -666,21 +663,21 @@ export function PatchDiffReview({
   }, [evidenceMetadata]);
 
   return (
-    <div ref={reviewContainerRef} className="space-y-4 pb-6 scroll-pb-20" data-testid="patch-diff-review">
+    <Tabs
+      ref={reviewContainerRef}
+      value={activeSubTab}
+      onValueChange={(next) => setActiveSubTab(next as ReviewSubTab)}
+      className="space-y-4 pb-6 scroll-pb-20"
+      data-testid="patch-diff-review"
+    >
       {/* Counted Review Tabs + Bulk Actions */}
       <div className="surface-raised rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div
-          ref={reviewTablistRef}
-          role="tablist"
+        <TabsList
           aria-label="Proposal review sections"
           className="flex flex-wrap items-center gap-1.5 rounded-lg bg-inset p-1 border border-hairline"
         >
-          <button
-            type="button"
-            role="tab"
-            {...getReviewTabProps(0)}
-            aria-selected={activeSubTab === "suggestions"}
-            onClick={() => setActiveSubTab("suggestions")}
+          <TabsTrigger
+            value="suggestions"
             data-testid="review-tab-suggestions"
             className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "suggestions"
@@ -689,13 +686,9 @@ export function PatchDiffReview({
             }`}
           >
             Suggestions ({actionablePatches.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            {...getReviewTabProps(1)}
-            aria-selected={activeSubTab === "gaps"}
-            onClick={() => setActiveSubTab("gaps")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="gaps"
             data-testid="review-tab-gaps"
             className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "gaps"
@@ -704,13 +697,9 @@ export function PatchDiffReview({
             }`}
           >
             Gaps ({gaps.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            {...getReviewTabProps(2)}
-            aria-selected={activeSubTab === "blocked"}
-            onClick={() => setActiveSubTab("blocked")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="blocked"
             data-testid="review-tab-blocked"
             className={`min-h-9 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none ${
               activeSubTab === "blocked"
@@ -719,8 +708,8 @@ export function PatchDiffReview({
             }`}
           >
             Blocked ({blockedCount})
-          </button>
-        </div>
+          </TabsTrigger>
+        </TabsList>
 
         {actionablePatches.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -760,8 +749,7 @@ export function PatchDiffReview({
       )}
 
       {/* TAB 1: Suggestions (Primary Review List) */}
-      {activeSubTab === "suggestions" && (
-        <div className="space-y-4" data-testid="verified-patches-panel">
+      <TabsContent value="suggestions" className="space-y-4" data-testid="verified-patches-panel">
           {actionablePatches.length > 0 ? (
             <>
               {/* Compact Patch Navigator */}
@@ -1119,12 +1107,10 @@ export function PatchDiffReview({
               </p>
             </div>
           )}
-        </div>
-      )}
+      </TabsContent>
 
       {/* TAB 2: Gaps */}
-      {activeSubTab === "gaps" && (
-        <div className="space-y-3" data-testid="gaps-panel">
+      <TabsContent value="gaps" className="space-y-3" data-testid="gaps-panel">
           {gaps.length > 0 ? (
             <>
               <h3 className="text-sm font-semibold text-status-warning flex items-center gap-2">
@@ -1180,12 +1166,10 @@ export function PatchDiffReview({
               No unmet requirement gaps reported for this batch.
             </div>
           )}
-        </div>
-      )}
+      </TabsContent>
 
       {/* TAB 3: Blocked (Rejected citations + Preflight-blocked proposals) */}
-      {activeSubTab === "blocked" && (
-        <div className="space-y-4" data-testid="rejected-patches-panel">
+      <TabsContent value="blocked" className="space-y-4" data-testid="rejected-patches-panel">
           {blockedCount > 0 ? (
             <>
               {preflightBlockedPatches.length > 0 && (
@@ -1309,8 +1293,7 @@ export function PatchDiffReview({
               No blocked or rejected proposals in this batch.
             </div>
           )}
-        </div>
-      )}
+      </TabsContent>
 
       {/* Unverified Skills Acknowledgment + Error / Success Feedback */}
       {verified.length > 0 && (
@@ -1481,6 +1464,6 @@ export function PatchDiffReview({
           No patch proposals generated yet.
         </div>
       )}
-    </div>
+    </Tabs>
   );
 }

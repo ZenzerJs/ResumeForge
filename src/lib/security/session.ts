@@ -238,7 +238,7 @@ function httpUrl(value: string): URL | null {
 
 function parseConfiguredOrigin(raw: string | undefined): URL | null {
   const trimmed = raw?.trim();
-  if (!trimmed) return null;
+  if (!trimmed || !/^https?:\/\/[^\s*/?#@\\]+\/?$/i.test(trimmed)) return null;
   return httpUrl(trimmed);
 }
 
@@ -248,42 +248,6 @@ function parseCandidateHost(rawHost: string, protocol: "http" | "https" = "http"
   const parsed = httpUrl(`${protocol}://${trimmed}`);
   if (!parsed || parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
   return parsed;
-}
-
-function parseAllowedHostPattern(raw: string): string | null {
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return null;
-
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    const parsed = httpUrl(trimmed);
-    return parsed ? parsed.host.toLowerCase() : null;
-  }
-
-  if (/[\s/?#@\\]/.test(trimmed)) return null;
-
-  if (trimmed.includes("*")) {
-    // Reject overly broad wildcards like "*", "*.", or "*.com" without a concrete domain suffix.
-    if (trimmed.startsWith("*.")) {
-      const suffix = trimmed.slice(2);
-      if (!suffix || suffix.includes("*")) return null;
-      const suffixLabels = suffix.split(".");
-      if (suffixLabels.length < 2 || suffixLabels.some((label) => !label)) return null;
-      const parsedSuffix = parseCandidateHost(suffix);
-      if (!parsedSuffix) return null;
-      return `*.${parsedSuffix.host.toLowerCase()}`;
-    }
-    const lastWildcard = trimmed.lastIndexOf("*");
-    const afterWildcard = trimmed.slice(lastWildcard + 1);
-    const dotIdx = afterWildcard.indexOf(".");
-    if (dotIdx === -1) return null;
-    const domainPart = afterWildcard.slice(dotIdx + 1);
-    if (!domainPart || domainPart.split(".").some((label) => !label)) return null;
-    if (!/^[a-z0-9.*:-]+$/.test(trimmed)) return null;
-    return trimmed;
-  }
-
-  const parsed = parseCandidateHost(trimmed);
-  return parsed ? parsed.host.toLowerCase() : null;
 }
 
 function getConfiguredOriginUrls(prefer: "app" | "auth" = "app"): URL[] {
@@ -304,66 +268,35 @@ export function getConfiguredCanonicalOrigin(prefer: "app" | "auth" = "app"): st
   return urls[0]?.origin ?? null;
 }
 
-export function getExplicitAllowedHosts(): string[] {
-  const raw = process.env.ALLOWED_HOSTS?.trim();
-  if (!raw) return [];
-  const hosts = new Set<string>();
-  for (const entry of raw.split(",")) {
-    const normalized = parseAllowedHostPattern(entry);
-    if (normalized) hosts.add(normalized);
+export function getExplicitAllowedOrigins(): string[] {
+  const origins = new Set<string>();
+  for (const entry of (process.env.ALLOWED_HOSTS ?? "").split(",")) {
+    const value = entry.trim();
+    if (!value || value.includes("*")) continue;
+    const parsed = value.includes("://")
+      ? parseConfiguredOrigin(value)
+      : parseCandidateHost(value, "https");
+    if (parsed?.protocol === "https:") origins.add(parsed.origin);
   }
-  return [...hosts];
+  return [...origins];
 }
 
-export function getConfiguredAllowedHosts(): string[] {
-  const hosts = new Set<string>();
-  for (const parsed of getConfiguredOriginUrls("app")) {
-    hosts.add(parsed.host.toLowerCase());
-  }
-  for (const host of getExplicitAllowedHosts()) {
-    hosts.add(host);
-  }
-  return [...hosts];
+export function getConfiguredAllowedOrigins(): string[] {
+  return [...new Set([
+    ...getConfiguredOriginUrls("app").map((url) => url.origin),
+    ...getExplicitAllowedOrigins(),
+  ])];
 }
 
 export function hasConfiguredOriginAllowlist(): boolean {
-  return getConfiguredAllowedHosts().length > 0;
+  return getConfiguredAllowedOrigins().length > 0;
 }
 
-function matchesHostPattern(candidate: URL, pattern: string): boolean {
-  const host = candidate.host.toLowerCase();
-  const hostname = candidate.hostname.toLowerCase();
-
-  if (!pattern.includes("*")) {
-    return host === pattern;
-  }
-
-  if (pattern.startsWith("*.")) {
-    const suffix = pattern.slice(2);
-    const hasPort = /:\d+$/.test(suffix);
-    const target = hasPort ? host : hostname;
-    return target.endsWith(`.${suffix}`) && target.length > suffix.length + 1;
-  }
-
-  const hasPort = /:\d+$/.test(pattern);
-  const target = hasPort ? host : hostname;
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[a-z0-9-]+");
-  return new RegExp(`^${escaped}$`).test(target);
-}
-
-export function isHostAllowed(
-  rawHost: string,
-  options?: { allowedHosts?: readonly string[]; protocol?: "http" | "https" }
-): boolean {
-  const parsed = parseCandidateHost(rawHost, options?.protocol ?? "http");
-  if (!parsed) return false;
-
-  if (process.env.NODE_ENV !== "production" && isLoopbackHostname(parsed.hostname)) {
-    return true;
-  }
-
-  const allowlist = options?.allowedHosts ?? getConfiguredAllowedHosts();
-  return allowlist.some((pattern) => matchesHostPattern(parsed, pattern));
+function isOriginAllowed(candidate: URL): boolean {
+  return (
+    (process.env.NODE_ENV !== "production" && isLoopbackHostname(candidate.hostname)) ||
+    getConfiguredAllowedOrigins().includes(candidate.origin)
+  );
 }
 
 function resolveAllowedHostOrigin(
@@ -372,18 +305,18 @@ function resolveAllowedHostOrigin(
   hasExplicitProto: boolean
 ): string | null {
   const parsed = parseCandidateHost(rawHost, protocol);
-  if (!parsed) return null;
-  if (!isHostAllowed(rawHost, { protocol })) return null;
+  if (parsed && isOriginAllowed(parsed)) return parsed.origin;
 
+  // Without a trusted scheme, emit only the already configured origin for a
+  // matching host. Never create a new scheme/host/port combination.
   if (!hasExplicitProto) {
-    const matchingConfigured = getConfiguredOriginUrls("app").find(
-      (configured) => configured.host.toLowerCase() === parsed.host.toLowerCase()
-    );
-    if (matchingConfigured) {
-      return matchingConfigured.origin;
+    for (const origin of getConfiguredAllowedOrigins()) {
+      const configured = new URL(origin);
+      const candidate = parseCandidateHost(rawHost, configured.protocol === "https:" ? "https" : "http");
+      if (candidate?.origin === origin) return origin;
     }
   }
-  return parsed.origin;
+  return null;
 }
 
 export function getTrustedRequestOrigin(request: Request): string | null {
@@ -459,10 +392,8 @@ export function originAllowed(request: Request): boolean {
       : (requestUrl?.protocol ?? "http:");
   const normalizedProto: "http" | "https" = protocol === "https:" ? "https" : "http";
 
-  if (
-    hasConfiguredOriginAllowlist() &&
-    !isHostAllowed(expectedHost, { protocol: normalizedProto })
-  ) {
+  const expected = parseCandidateHost(expectedHost, normalizedProto);
+  if (!expected || (hasConfiguredOriginAllowlist() && !isOriginAllowed(expected))) {
     return false;
   }
 
@@ -473,8 +404,7 @@ export function originAllowed(request: Request): boolean {
   const target = httpUrl(origin ?? referer ?? "");
   if (!target) return false;
 
-  const expected = httpUrl(`${protocol}//${expectedHost}`);
-  if (!expected || target.protocol !== expected.protocol) return false;
+  if (target.protocol !== expected.protocol) return false;
   if (target.host === expected.host) return true;
 
   // Localhost / Loopback aliases handling (localhost:3000 vs 127.0.0.1:3000 vs 0.0.0.0:3000)

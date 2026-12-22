@@ -73,7 +73,6 @@ describe("Guest-to-Account Draft Migration (Release Hardening)", () => {
   });
 
   it("enforces cross-tab migration lock correctly", () => {
-    const lockKey = "resumeforge_migration_lock";
     const now = Date.now();
 
     // Lock active from 2 seconds ago -> should reject concurrent attempt

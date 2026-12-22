@@ -244,7 +244,7 @@ describe("canonical origin allowlist enforcement", () => {
   it("accepts X-Forwarded-Host only when proxy is trusted AND host matches ALLOWED_HOSTS", () => {
     const env = process.env as Record<string, string | undefined>;
     env.NODE_ENV = "production";
-    env.ALLOWED_HOSTS = "resumeforge.app, *.vercel.app, *, *.com";
+    env.ALLOWED_HOSTS = "resumeforge.app, https://preview-123.vercel.app";
     delete env.NEXT_PUBLIC_APP_URL;
     delete env.BETTER_AUTH_URL;
     delete env.TRUST_PROXY;
@@ -263,7 +263,7 @@ describe("canonical origin allowlist enforcement", () => {
       )
     ).toBeNull();
 
-    // With VERCEL=1, allowlisted wildcard host is accepted
+    // With VERCEL=1, the explicitly configured preview origin is accepted
     env.VERCEL = "1";
     expect(
       getTrustedRequestOrigin(
@@ -276,7 +276,7 @@ describe("canonical origin allowlist enforcement", () => {
       )
     ).toBe("https://preview-123.vercel.app");
 
-    // Overly broad wildcards (* and *.com) must not be accepted
+    // A host absent from the exact list is not selected
     expect(
       getTrustedRequestOrigin(
         new Request("http://127.0.0.1:3000/api/auth/callback/google", {
@@ -318,7 +318,7 @@ describe("canonical origin allowlist enforcement", () => {
     env.NODE_ENV = "production";
     env.TRUST_PROXY = "true";
     env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
-    env.ALLOWED_HOSTS = "*.vercel.app";
+    env.ALLOWED_HOSTS = "https://preview-42.vercel.app";
     delete env.BETTER_AUTH_URL;
 
     // Forged Host + matching Origin must fail
@@ -363,7 +363,7 @@ describe("canonical origin allowlist enforcement", () => {
       )
     ).toBe(true);
 
-    // Allowlisted wildcard preview host + matching Origin passes
+    // Explicitly configured preview origin passes
     expect(
       originAllowed(
         new Request("http://127.0.0.1:3000/api/auth/forgot-password", {

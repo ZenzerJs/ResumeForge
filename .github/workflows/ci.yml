@@ -20,6 +20,7 @@ jobs:
   changes:
     name: Detect Changed Paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -57,6 +58,7 @@ jobs:
     needs: [changes]
     if: github.event_name == 'push' || needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -70,6 +72,7 @@ jobs:
   static-checks:
     name: Lint, Typecheck & Env
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -132,6 +135,7 @@ jobs:
   tests:
     name: Unit & PostgreSQL Integration
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -193,6 +197,7 @@ jobs:
     name: Build & Resume Render Gate
     needs: [changes]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -288,6 +293,7 @@ jobs:
     name: verify
     permissions: {}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [actionlint, static-checks, tests, build-and-render]
     if: always()
     steps:

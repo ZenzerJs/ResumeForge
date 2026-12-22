@@ -98,11 +98,12 @@ describe("sanitizeTypstSvg fail-closed & allowlist policy", () => {
     const XHTML_NS = "http://www.w3.org/1999/xhtml";
     const XLINK_NS = "http://www.w3.org/1999/xlink";
 
+    type StubTextNode = { nodeType: 3; textContent: string; parentNode: StubEl | null };
     type StubAttr = { name: string; localName: string; value: string; namespaceURI: string | null };
     class StubEl {
       nodeType = 1;
       parentNode: StubEl | null = null;
-      childNodes: StubEl[] = [];
+      childNodes: Array<StubEl | StubTextNode> = [];
       attributes: StubAttr[] = [];
       constructor(
         public localName: string,
@@ -116,7 +117,7 @@ describe("sanitizeTypstSvg fail-closed & allowlist policy", () => {
       get firstChild() {
         return this.childNodes[0] ?? null;
       }
-      appendChild(child: StubEl) {
+      appendChild(child: StubEl | StubTextNode) {
         if (child.parentNode) {
           child.parentNode.removeChild(child);
         }
@@ -124,12 +125,12 @@ describe("sanitizeTypstSvg fail-closed & allowlist policy", () => {
         this.childNodes.push(child);
         return child;
       }
-      removeChild(child: StubEl) {
+      removeChild(child: StubEl | StubTextNode) {
         const idx = this.childNodes.indexOf(child);
         if (idx >= 0) this.childNodes.splice(idx, 1);
         child.parentNode = null;
       }
-      replaceChild(next: StubEl, prev: StubEl) {
+      replaceChild(next: StubEl | StubTextNode, prev: StubEl | StubTextNode) {
         const idx = this.childNodes.indexOf(prev);
         if (idx >= 0) {
           prev.parentNode = null;
@@ -205,9 +206,12 @@ describe("sanitizeTypstSvg fail-closed & allowlist policy", () => {
       documentElement: root,
       getElementsByTagName: () => [],
       createElementNS: (ns: string, tag: string) => new StubEl(tag, ns),
+      createTextNode: (text: string): StubTextNode => ({ nodeType: 3, textContent: text, parentNode: null }),
     };
 
-    const serializeNode = (el: StubEl): string => {
+    const serializeNode = (node: StubEl | StubTextNode): string => {
+      if (node.nodeType === 3) return (node as StubTextNode).textContent;
+      const el = node as StubEl;
       const attrs = el.attributes.map((a) => `${a.name}="${a.value}"`).join(" ");
       const open = attrs ? `<${el.localName} ${attrs}>` : `<${el.localName}>`;
       return `${open}${el.childNodes.map(serializeNode).join("")}</${el.localName}>`;
@@ -233,8 +237,187 @@ describe("sanitizeTypstSvg fail-closed & allowlist policy", () => {
     expect(out.svg).toContain('id="g5t/Mrw8"');
     expect(out.svg).toContain('href="#g5t/Mrw8"');
     expect(out.svg).toContain('clip-path="url(#clip1)"');
-    expect(out.svg).toContain('<a href="https://example.com/" target="_blank" rel="noopener noreferrer">');
-    expect(out.svg).toContain('<rect class="pseudo-link" width="20" height="10" fill="transparent">');
+    expect(out.svg).toContain(
+      '<a href="https://example.com/" target="_blank" rel="noopener noreferrer" aria-label="example.com">'
+    );
+    expect(out.svg).toContain('<rect class="pseudo-link" width="20" height="10" fill="transparent"></rect><title>example.com</title></a>');
+  });
+
+  it("synthesizes accessible names for unnamed SVG links and preserves existing labels", () => {
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const XLINK_NS = "http://www.w3.org/1999/xlink";
+
+    type StubTextNode = { nodeType: 3; textContent: string; parentNode: StubEl | null };
+    type StubAttr = { name: string; localName: string; value: string; namespaceURI: string | null };
+    class StubEl {
+      nodeType = 1;
+      parentNode: StubEl | null = null;
+      childNodes: Array<StubEl | StubTextNode> = [];
+      attributes: StubAttr[] = [];
+      constructor(
+        public localName: string,
+        public namespaceURI: string = SVG_NS,
+        attrs: Record<string, string> = {}
+      ) {
+        for (const [k, v] of Object.entries(attrs)) {
+          this.setAttribute(k, v);
+        }
+      }
+      get firstChild() {
+        return this.childNodes[0] ?? null;
+      }
+      appendChild(child: StubEl | StubTextNode) {
+        if (child.parentNode) {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        this.childNodes.push(child);
+        return child;
+      }
+      removeChild(child: StubEl | StubTextNode) {
+        const idx = this.childNodes.indexOf(child);
+        if (idx >= 0) this.childNodes.splice(idx, 1);
+        child.parentNode = null;
+      }
+      replaceChild(next: StubEl | StubTextNode, prev: StubEl | StubTextNode) {
+        const idx = this.childNodes.indexOf(prev);
+        if (idx >= 0) {
+          prev.parentNode = null;
+          next.parentNode = this;
+          this.childNodes[idx] = next;
+        }
+      }
+      hasAttribute(name: string) {
+        return this.attributes.some((a) => a.name === name);
+      }
+      getAttribute(name: string) {
+        return this.attributes.find((a) => a.name === name)?.value ?? null;
+      }
+      getAttributeNS(ns: string, local: string) {
+        return this.attributes.find((a) => a.namespaceURI === ns && a.localName === local)?.value ?? null;
+      }
+      setAttribute(name: string, value: string) {
+        const idx = this.attributes.findIndex((a) => a.name === name);
+        const colon = name.indexOf(":");
+        const localName = colon >= 0 ? name.slice(colon + 1) : name;
+        const namespaceURI = name.startsWith("xlink:") ? XLINK_NS : null;
+        const entry: StubAttr = { name, localName, value, namespaceURI };
+        if (idx >= 0) this.attributes[idx] = entry;
+        else this.attributes.push(entry);
+      }
+      removeAttribute(name: string) {
+        this.attributes = this.attributes.filter((a) => a.name !== name);
+      }
+    }
+
+    const createTextNode = (text: string): StubTextNode => ({
+      nodeType: 3,
+      textContent: text,
+      parentNode: null,
+    });
+
+    const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const serializeNode = (node: StubEl | StubTextNode): string => {
+      if (node.nodeType === 3) return escapeXml((node as StubTextNode).textContent);
+      const el = node as StubEl;
+      const attrs = el.attributes.map((a) => `${a.name}="${escapeXml(a.value)}"`).join(" ");
+      const open = attrs ? `<${el.localName} ${attrs}>` : `<${el.localName}>`;
+      return `${open}${el.childNodes.map(serializeNode).join("")}</${el.localName}>`;
+    };
+
+    const runSanitize = (root: StubEl) => {
+      const fakeDoc = {
+        documentElement: root,
+        getElementsByTagName: () => [],
+        createElementNS: (ns: string, tag: string) => new StubEl(tag, ns),
+        createTextNode,
+      };
+      return sanitizeTypstSvg("<svg/>", {
+        domParser: { parseFromString: () => fakeDoc } as unknown as DOMParser,
+        xmlSerializer: { serializeToString: (n: Node) => serializeNode(n as unknown as StubEl) } as unknown as XMLSerializer,
+      });
+    };
+
+    const root = new StubEl("svg", SVG_NS);
+
+    // 1. mailto: link with query string and percent encoding
+    const mailtoLink = new StubEl("a", SVG_NS, { href: "mailto:sample%2Bdev@example.invalid?subject=Hello" });
+    mailtoLink.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(mailtoLink);
+
+    // 2. https:// link with path, trailing slash, query, and fragment
+    const httpsLink = new StubEl("a", SVG_NS, { href: "https://github.com/zenzer/resumeforge/?tab=readme#top" });
+    httpsLink.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(httpsLink);
+
+    // 3. Existing aria-label with control chars and whitespace should be cleaned and preserved without adding <title>
+    const ariaLabeledLink = new StubEl("a", SVG_NS, {
+      href: "https://example.com/profile",
+      "aria-label": "  Jane\u0000 Doe\nProfile  ",
+    });
+    ariaLabeledLink.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(ariaLabeledLink);
+
+    // 4. Empty/control-char-only aria-label should be stripped and replaced with synthesized name
+    const blankAriaLink = new StubEl("a", SVG_NS, {
+      href: "https://example.org/docs/",
+      "aria-label": "  \u0000\u001f  ",
+    });
+    blankAriaLink.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(blankAriaLink);
+
+    // 5. Existing <title> child should be preserved without overwriting or adding aria-label
+    const titledLink = new StubEl("a", SVG_NS, { href: "https://example.com/work" });
+    const existingTitle = new StubEl("title", SVG_NS);
+    existingTitle.appendChild(createTextNode("Portfolio Site"));
+    titledLink.appendChild(existingTitle);
+    titledLink.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(titledLink);
+
+    // 6. Existing visible text inside <text> should be preserved without synthesizing aria-label/<title>
+    const textLink = new StubEl("a", SVG_NS, { href: "https://example.com/blog" });
+    const textChild = new StubEl("text", SVG_NS);
+    textChild.appendChild(createTextNode("Read Blog"));
+    textLink.appendChild(textChild);
+    root.appendChild(textLink);
+
+    // 7. Malformed percent-encoding in mailto: falls back cleanly to safeHref
+    const malformedMailto = new StubEl("a", SVG_NS, { href: "mailto:bad%E0%A4%A@example.invalid" });
+    malformedMailto.appendChild(new StubEl("rect", SVG_NS, { class: "pseudo-link" }));
+    root.appendChild(malformedMailto);
+
+    // 8. Unsafe link is replaced with inert <g> and receives no aria-label or <title>
+    const unsafeLink = new StubEl("a", SVG_NS, { href: "javascript:alert(1)" });
+    unsafeLink.appendChild(new StubEl("rect", SVG_NS, { width: "12", height: "12" }));
+    root.appendChild(unsafeLink);
+
+    const out = runSanitize(root);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    expect(out.svg).toContain(
+      '<a href="mailto:sample%2Bdev@example.invalid?subject=Hello" aria-label="sample+dev@example.invalid"><rect class="pseudo-link" fill="transparent"></rect><title>sample+dev@example.invalid</title></a>'
+    );
+    expect(out.svg).toContain(
+      '<a href="https://github.com/zenzer/resumeforge/?tab=readme#top" aria-label="github.com/zenzer/resumeforge"><rect class="pseudo-link" fill="transparent"></rect><title>github.com/zenzer/resumeforge</title></a>'
+    );
+    expect(out.svg).toContain(
+      '<a aria-label="Jane DoeProfile" href="https://example.com/profile"><rect class="pseudo-link" fill="transparent"></rect></a>'
+    );
+    expect(out.svg).toContain(
+      '<a href="https://example.org/docs/" aria-label="example.org/docs"><rect class="pseudo-link" fill="transparent"></rect><title>example.org/docs</title></a>'
+    );
+    expect(out.svg).toContain(
+      '<a href="https://example.com/work"><title>Portfolio Site</title><rect class="pseudo-link" fill="transparent"></rect></a>'
+    );
+    expect(out.svg).toContain(
+      '<a href="https://example.com/blog"><text>Read Blog</text></a>'
+    );
+    expect(out.svg).toContain(
+      '<a href="mailto:bad%E0%A4%A@example.invalid" aria-label="mailto:bad%E0%A4%A@example.invalid"><rect class="pseudo-link" fill="transparent"></rect><title>mailto:bad%E0%A4%A@example.invalid</title></a>'
+    );
+    expect(out.svg).toContain('<g><rect width="12" height="12"></rect></g>');
+    expect(out.svg).not.toContain("javascript:");
   });
 
   it("normalizes CDATA sections to escaped text and strips namespaced attributes", () => {

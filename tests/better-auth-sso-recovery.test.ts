@@ -867,8 +867,11 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
       expect(resolveBetterAuthBaseUrl()).toBe("https://resumeforge.app");
 
       env.ALLOWED_HOSTS = "*.vercel.app";
+      expect(resolveBetterAuthBaseUrl()).toBe("https://resumeforge.app");
+
+      env.ALLOWED_HOSTS = "https://preview-123.vercel.app";
       expect(resolveBetterAuthBaseUrl()).toEqual({
-        allowedHosts: ["resumeforge.app", "*.vercel.app"],
+        allowedHosts: ["resumeforge.app", "preview-123.vercel.app"],
         fallback: "https://resumeforge.app",
         protocol: "https",
       });

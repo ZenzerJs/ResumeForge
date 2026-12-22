@@ -11,9 +11,9 @@ import {
   syncPasswordChangeToLegacyUser,
 } from "@/lib/auth/user-sync";
 import {
-  getConfiguredAllowedHosts,
+  getConfiguredAllowedOrigins,
   getConfiguredCanonicalOrigin,
-  getExplicitAllowedHosts,
+  getExplicitAllowedOrigins,
   isTrustedForwardingProxy,
 } from "@/lib/security/session";
 
@@ -45,19 +45,19 @@ function resolveBetterAuthSecret(): string {
 }
 
 export function resolveBetterAuthBaseUrl(): BetterAuthBaseUrlConfig {
-  const explicitAllowedHosts = getExplicitAllowedHosts();
   const canonicalOrigin = getConfiguredCanonicalOrigin("auth");
 
-  if (explicitAllowedHosts.length > 0) {
-    const allowedHosts = new Set<string>(getConfiguredAllowedHosts());
-    if (process.env.NODE_ENV !== "production") {
-      allowedHosts.add("localhost:3000");
-      allowedHosts.add("127.0.0.1:3000");
-    }
+  if (getExplicitAllowedOrigins().length > 0) {
+    const allowedHosts = getConfiguredAllowedOrigins()
+      .map((origin) => new URL(origin))
+      .filter((origin) => origin.protocol === "https:")
+      .map((origin) => origin.host);
+    const fallback = canonicalOrigin ??
+      (process.env.NODE_ENV !== "production" ? "http://localhost:3000" : undefined);
     return {
-      allowedHosts: [...allowedHosts],
-      ...(canonicalOrigin ? { fallback: canonicalOrigin } : {}),
-      protocol: process.env.NODE_ENV === "production" ? "https" : "auto",
+      allowedHosts: [...new Set(allowedHosts)],
+      ...(fallback ? { fallback } : {}),
+      protocol: "https",
     };
   }
 
@@ -79,22 +79,7 @@ export function resolveBetterAuthBaseUrl(): BetterAuthBaseUrlConfig {
 }
 
 function buildTrustedOrigins(): string[] {
-  const origins = new Set<string>();
-  for (const raw of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_APP_URL]) {
-    const trimmed = raw?.trim();
-    if (!trimmed) continue;
-    try {
-      origins.add(new URL(trimmed).origin);
-    } catch {
-      // Ignore malformed env origin
-    }
-  }
-  for (const host of getExplicitAllowedHosts()) {
-    origins.add(`https://${host}`);
-    if (process.env.NODE_ENV !== "production") {
-      origins.add(`http://${host}`);
-    }
-  }
+  const origins = new Set(getConfiguredAllowedOrigins());
   if (process.env.NODE_ENV !== "production") {
     origins.add("http://localhost:3000");
     origins.add("http://127.0.0.1:3000");

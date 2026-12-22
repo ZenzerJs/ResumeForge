@@ -175,7 +175,13 @@ describe("Migrate Guest Drafts API Endpoint (POST /api/auth/migrate-guest-drafts
     expect(prevMaster?.isMaster).toBe(false);
 
     // Snapshot was created for old master
-    const snapshots = await (prisma as any).masterHistory.findMany({
+    const snapshots = await (
+      prisma as unknown as {
+        masterHistory: {
+          findMany: (args: { where: { resumeId: string } }) => Promise<Array<{ reason: string }>>;
+        };
+      }
+    ).masterHistory.findMany({
       where: { resumeId: oldMaster.id },
     });
     expect(snapshots.length).toBeGreaterThanOrEqual(1);

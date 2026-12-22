@@ -49,7 +49,7 @@ Never mark a task complete or report success to the user until ALL of the follow
 
 ```bash
 npm run check:env          # Environment parity check
-npm run lint               # ESLint rules check (--max-warnings=0)
+npm run lint               # ESLint rules check across src, packages, scripts, tests, e2e, prisma (--max-warnings=0)
 npm run typecheck          # TypeScript compilation check (tsc --noEmit)
 npm run test               # Vitest unit & smoke tests
 npm run test:integration   # PostgreSQL integration tests
