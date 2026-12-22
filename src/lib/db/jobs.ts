@@ -1360,24 +1360,31 @@ export interface CleanupStalePositionsOptions {
 export async function cleanupStalePositions(options: CleanupStalePositionsOptions = {}) {
   const now = options.now ?? new Date();
   const maxAgeDays = options.maxAgeDays ?? jobMaxAgeDays();
-  const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000);
+  const cutoffMs = now.getTime() - maxAgeDays * 86_400_000;
+  const cutoffDate = new Date(cutoffMs).toISOString();
+  // Stored timestamps have millisecond precision; ceil before a strict < query
+  // to match the legacy numeric eligibility test even at a fractional cutoff.
+  const cutoff = new Date(Math.ceil(cutoffMs));
   const pageSize = 500;
 
   const auditJobs = async () => {
-    const expiredIndexedWhere: Prisma.JobWhereInput = {
-      OR: [
-        { postedAt: { lt: cutoff } },
-        { AND: [{ postedAt: { gt: now } }, { createdAt: { lt: cutoff } }] },
-        { AND: [{ postedAt: null }, { notes: null }, { createdAt: { lt: cutoff } }] },
-      ],
+    // The original audit used dates in notes, or createdAt if none was usable.
+    // Non-null postedAt does not certify a parse: the historical migration
+    // backfilled relative dates as createdAt and truncated ISO timestamps to a day.
+    const expiredNoNotesWhere: Prisma.JobWhereInput = {
+      notes: null,
+      createdAt: { lt: cutoff },
     };
 
-    const scanLegacyExpiredJobIds = async (): Promise<string[]> => {
-      const legacyExpiredIds: string[] = [];
+    const auditJobsWithNotes = async () => {
+      let jobs = 0;
+      let applications = 0;
+      let variants = 0;
+      let coverLetters = 0;
+      let proposalBatches = 0;
       for (let cursorId: string | undefined; ;) {
         const rows = await prisma.job.findMany({
           where: {
-            postedAt: null,
             notes: { not: null },
             ...(cursorId ? { id: { gt: cursorId } } : {}),
           },
@@ -1385,15 +1392,28 @@ export async function cleanupStalePositions(options: CleanupStalePositionsOption
           take: pageSize,
           select: { id: true, notes: true, createdAt: true },
         });
-        for (const j of rows) {
-          if (!isBoardEligible(extractPostingDateFromNotes(j.notes), j.createdAt, now, maxAgeDays)) {
-            legacyExpiredIds.push(j.id);
-          }
+        const expiredIds = rows
+          .filter((j) => !isBoardEligible(extractPostingDateFromNotes(j.notes), j.createdAt, now, maxAgeDays))
+          .map((j) => j.id);
+        jobs += expiredIds.length;
+        // Count relationships before advancing so neither the rows nor their IDs accumulate.
+        if (expiredIds.length > 0) {
+          const pageWhere = { id: { in: expiredIds } };
+          const [pageApps, pageVariants, pageLetters, pageBatches] = await Promise.all([
+            prisma.job.count({ where: { ...pageWhere, applications: { some: {} } } }),
+            prisma.job.count({ where: { ...pageWhere, variants: { some: {} } } }),
+            prisma.job.count({ where: { ...pageWhere, coverLetters: { some: {} } } }),
+            prisma.job.count({ where: { ...pageWhere, patchProposalBatches: { some: {} } } }),
+          ]);
+          applications += pageApps;
+          variants += pageVariants;
+          coverLetters += pageLetters;
+          proposalBatches += pageBatches;
         }
         if (rows.length < pageSize) break;
         cursorId = rows[rows.length - 1].id;
       }
-      return legacyExpiredIds;
+      return { jobs, applications, variants, coverLetters, proposalBatches };
     };
 
     const [
@@ -1402,43 +1422,29 @@ export async function cleanupStalePositions(options: CleanupStalePositionsOption
       indexedVariants,
       indexedCoverLetters,
       indexedProposalBatches,
-      legacyExpiredIds,
+      legacy,
     ] = await Promise.all([
-      prisma.job.count({ where: expiredIndexedWhere }),
-      prisma.job.count({ where: { AND: [expiredIndexedWhere, { applications: { some: {} } }] } }),
-      prisma.job.count({ where: { AND: [expiredIndexedWhere, { variants: { some: {} } }] } }),
-      prisma.job.count({ where: { AND: [expiredIndexedWhere, { coverLetters: { some: {} } }] } }),
-      prisma.job.count({ where: { AND: [expiredIndexedWhere, { patchProposalBatches: { some: {} } }] } }),
-      scanLegacyExpiredJobIds(),
+      prisma.job.count({ where: expiredNoNotesWhere }),
+      prisma.job.count({ where: { AND: [expiredNoNotesWhere, { applications: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredNoNotesWhere, { variants: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredNoNotesWhere, { coverLetters: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredNoNotesWhere, { patchProposalBatches: { some: {} } }] } }),
+      auditJobsWithNotes(),
     ]);
 
-    const jobs = indexedExpired + legacyExpiredIds.length;
-    let applications = indexedApplications;
-    let variants = indexedVariants;
-    let coverLetters = indexedCoverLetters;
-    let proposalBatches = indexedProposalBatches;
-
-    for (let i = 0; i < legacyExpiredIds.length; i += pageSize) {
-      const chunk = legacyExpiredIds.slice(i, i + pageSize);
-      const [chunkApps, chunkVariants, chunkLetters, chunkBatches] = await Promise.all([
-        prisma.job.count({ where: { id: { in: chunk }, applications: { some: {} } } }),
-        prisma.job.count({ where: { id: { in: chunk }, variants: { some: {} } } }),
-        prisma.job.count({ where: { id: { in: chunk }, coverLetters: { some: {} } } }),
-        prisma.job.count({ where: { id: { in: chunk }, patchProposalBatches: { some: {} } } }),
-      ]);
-      applications += chunkApps;
-      variants += chunkVariants;
-      coverLetters += chunkLetters;
-      proposalBatches += chunkBatches;
-    }
-
-    return { jobs, applications, variants, coverLetters, proposalBatches };
+    return {
+      jobs: indexedExpired + legacy.jobs,
+      applications: indexedApplications + legacy.applications,
+      variants: indexedVariants + legacy.variants,
+      coverLetters: indexedCoverLetters + legacy.coverLetters,
+      proposalBatches: indexedProposalBatches + legacy.proposalBatches,
+    };
   };
 
   const auditIngestedJobs = async () => {
     const expiredWhere: Prisma.IngestedJobWhereInput = {
       OR: [
-        { postedAt: { lt: cutoff } },
+        { postedAt: { lt: cutoff, lte: now } },
         {
           AND: [
             { OR: [{ postedAt: null }, { postedAt: { gt: now } }] },
@@ -1457,20 +1463,18 @@ export async function cleanupStalePositions(options: CleanupStalePositionsOption
   };
 
   const auditDiscoveredJobs = async () => {
-    const expiredIndexedWhere: Prisma.DiscoveredJobWhereInput = {
-      OR: [
-        { datePostedAt: { lt: cutoff } },
-        { AND: [{ datePostedAt: { gt: now } }, { createdAt: { lt: cutoff } }] },
-        { AND: [{ datePostedAt: null }, { datePosted: null }, { createdAt: { lt: cutoff } }] },
-      ],
+    // Use the raw listing date whenever present, including when a promoted
+    // date exists. Only absent raw dates have an unambiguous createdAt fallback.
+    const expiredNoRawDateWhere: Prisma.DiscoveredJobWhereInput = {
+      datePosted: null,
+      createdAt: { lt: cutoff },
     };
 
-    const countLegacyExpired = async (): Promise<number> => {
+    const countExpiredWithRawDate = async (): Promise<number> => {
       let legacyExpired = 0;
       for (let cursorId: string | undefined; ;) {
         const rows = await prisma.discoveredJob.findMany({
           where: {
-            datePostedAt: null,
             datePosted: { not: null },
             ...(cursorId ? { id: { gt: cursorId } } : {}),
           },
@@ -1488,8 +1492,8 @@ export async function cleanupStalePositions(options: CleanupStalePositionsOption
     };
 
     const [indexedExpired, legacyExpired] = await Promise.all([
-      prisma.discoveredJob.count({ where: expiredIndexedWhere }),
-      countLegacyExpired(),
+      prisma.discoveredJob.count({ where: expiredNoRawDateWhere }),
+      countExpiredWithRawDate(),
     ]);
 
     return { discoveredJobs: indexedExpired + legacyExpired };
@@ -1504,7 +1508,7 @@ export async function cleanupStalePositions(options: CleanupStalePositionsOption
   return {
     dryRun: options.dryRun ?? false,
     maxAgeDays,
-    cutoffDate: cutoff.toISOString(),
+    cutoffDate,
     expired: {
       jobs: jobAudit.jobs,
       ingestedJobs: ingestedAudit.ingestedJobs,

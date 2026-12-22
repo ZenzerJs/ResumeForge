@@ -21,7 +21,7 @@ import { fetchResumesCached } from "@/lib/client-cache";
 import { downloadBlob } from "@/lib/utils";
 import { extractCandidateNameFromTypst, replacePlaceholderSignature } from "@/lib/export/resume-text";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 interface CoverLetterPanelProps {
   jobId: string;
@@ -64,9 +64,6 @@ export function CoverLetterPanel({
   const coverLetter = draftCoverLetter !== undefined ? draftCoverLetter : internalCoverLetter;
   const setCoverLetter = onDraftCoverLetterChange ?? setInternalCoverLetter;
   const [activeFormat, setActiveFormat] = useState<"markdown" | "text">("markdown");
-  const { tablistRef: formatTablistRef, getTabProps: getFormatTabProps } = useRovingTablist(
-    activeFormat === "markdown" ? 0 : 1
-  );
   const generateAbortRef = React.useRef<AbortController | null>(null);
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -422,49 +419,46 @@ export function CoverLetterPanel({
 
       {/* Generated Cover Letter Workspace */}
       {coverLetter && (
-        <div className="space-y-4" data-testid="cover-letter-workspace">
+        <Tabs
+          value={activeFormat}
+          onValueChange={(next) => setActiveFormat(next as "markdown" | "text")}
+          className="space-y-4"
+          data-testid="cover-letter-workspace"
+        >
           {/* Format selector and action toolbar */}
           <div className="bg-inset border border-hairline rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
             {/* Format toggle */}
-            <div
-              ref={formatTablistRef}
-              role="tablist"
-              aria-label="Cover letter format"
-              className="flex items-center gap-1.5"
-            >
+            <div className="flex items-center gap-1.5">
               <span className="text-xs text-muted-foreground font-medium mr-1">View Format:</span>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeFormat === "markdown"}
-                {...getFormatTabProps(0)}
-                onClick={() => setActiveFormat("markdown")}
-                data-testid="format-markdown-btn"
-                className={`px-3 py-1 rounded-md text-xs font-mono transition flex items-center gap-1.5 ${
-                  activeFormat === "markdown"
-                    ? "bg-primary text-primary-foreground font-semibold"
-                    : "bg-elevated text-muted-foreground hover:text-foreground"
-                }`}
+              <TabsList
+                aria-label="Cover letter format"
+                className="flex items-center gap-1.5"
               >
-                <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Markdown
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeFormat === "text"}
-                {...getFormatTabProps(1)}
-                onClick={() => setActiveFormat("text")}
-                data-testid="format-text-btn"
-                className={`px-3 py-1 rounded-md text-xs font-mono transition flex items-center gap-1.5 ${
-                  activeFormat === "text"
-                    ? "bg-primary text-primary-foreground font-semibold"
-                    : "bg-elevated text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                Plain Text
-              </button>
+                <TabsTrigger
+                  value="markdown"
+                  data-testid="format-markdown-btn"
+                  className={`px-3 py-1 rounded-md text-xs font-mono transition flex items-center gap-1.5 ${
+                    activeFormat === "markdown"
+                      ? "bg-primary text-primary-foreground font-semibold"
+                      : "bg-elevated text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Markdown
+                </TabsTrigger>
+                <TabsTrigger
+                  value="text"
+                  data-testid="format-text-btn"
+                  className={`px-3 py-1 rounded-md text-xs font-mono transition flex items-center gap-1.5 ${
+                    activeFormat === "text"
+                      ? "bg-primary text-primary-foreground font-semibold"
+                      : "bg-elevated text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  Plain Text
+                </TabsTrigger>
+              </TabsList>
             </div>
 
             {/* Action buttons */}
@@ -527,15 +521,14 @@ export function CoverLetterPanel({
           )}
 
           {/* Letter body — markdown shows assembled letter; text shows modular paragraphs */}
-          {activeFormat === "markdown" ? (
-            <div
-              data-testid="cover-letter-markdown-view"
-              className="bg-inset border border-hairline rounded-xl p-5 text-sm text-foreground leading-relaxed whitespace-pre-wrap font-sans"
-            >
-              {replacePlaceholderSignature(coverLetter.fullMarkdown, resolvedCandidateName)}
-            </div>
-          ) : (
-            <div className="space-y-3" data-testid="cover-letter-plain-view">
+          <TabsContent
+            value="markdown"
+            data-testid="cover-letter-markdown-view"
+            className="bg-inset border border-hairline rounded-xl p-5 text-sm text-foreground leading-relaxed whitespace-pre-wrap font-sans"
+          >
+            {replacePlaceholderSignature(coverLetter.fullMarkdown, resolvedCandidateName)}
+          </TabsContent>
+          <TabsContent value="text" className="space-y-3" data-testid="cover-letter-plain-view">
               <div className="bg-inset border border-hairline rounded-xl p-4 space-y-2">
                 <span className="text-xs uppercase font-bold text-muted-foreground tracking-wider">
                   Salutation & Opening Hook
@@ -562,9 +555,8 @@ export function CoverLetterPanel({
                   {`Sincerely,\n${resolveSignatureName(coverLetter.fullMarkdown, resolvedCandidateName)}`}
                 </p>
               </div>
-            </div>
-          )}
-        </div>
+          </TabsContent>
+        </Tabs>
       )}
 
       <ConfirmDialog

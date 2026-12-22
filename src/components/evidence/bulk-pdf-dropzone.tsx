@@ -8,6 +8,28 @@ import { convertExtractedPdfToEvidenceItems, type CreateEvidencePayload } from "
 
 const loadPdfExtractor = () => import("@/lib/evidence/pdfExtractor");
 
+export const PDF_PARSE_CONCURRENCY = 4;
+
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.min(items.length, Math.max(1, Math.floor(concurrency)));
+  let nextIndex = 0;
+
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      await worker(items[currentIndex], currentIndex);
+    }
+  };
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+}
+
 export function buildSelectedPdfEvidence(
   fileName: string,
   extracted: ExtractedPdfEvidence,
@@ -128,8 +150,8 @@ export function BulkPdfDropzone({ onComplete, welcome }: Props) {
       return;
     }
 
-    for (let i = 0; i < currentFiles.length; i++) {
-      const file = currentFiles[i];
+    let expandedInBatch = false;
+    await runWithConcurrency(currentFiles, PDF_PARSE_CONCURRENCY, async (file, i) => {
       const { id } = initialStates[i];
       try {
         updateFile(id, { status: "Extracting", progress: 50 });
@@ -138,11 +160,14 @@ export function BulkPdfDropzone({ onComplete, welcome }: Props) {
         const extracted = await extractPdfEvidence(buffer, file.name);
 
         updateFile(id, { status: "Indexed", progress: 85, tokenCount: 100, extracted });
-        setExpandedFile(id);
+        if (!expandedInBatch) {
+          expandedInBatch = true;
+          setExpandedFile(id);
+        }
       } catch (err) {
         updateFile(id, { status: "Error", progress: 0, error: String(err) });
       }
-    }
+    });
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -344,7 +369,7 @@ export function BulkPdfDropzone({ onComplete, welcome }: Props) {
                                     disabled={file.status === "Saved" || file.status === "Saving" || Boolean(file.retryItems)}
                                     onChange={() => toggleBulletSelection(bulletKey)}
                                     data-testid={`pdf-bullet-checkbox-${sIdx}-${bIdx}`}
-                                    className="mt-0.5 rounded border-hairline bg-panel text-primary focus:ring-primary"
+                                    className="mt-0.5 rounded border-control bg-panel text-primary focus:ring-primary"
                                   />
                                   <span className={isChecked ? "text-foreground" : "text-muted-foreground line-through"}>
                                     {b}

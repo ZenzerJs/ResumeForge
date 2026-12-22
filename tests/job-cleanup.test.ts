@@ -5,6 +5,7 @@ import { POST } from "@/app/api/jobs/cleanup/route";
 import * as jobs from "@/lib/db/jobs";
 import { cleanupStalePositions } from "@/lib/db/jobs";
 import { prisma } from "@/lib/prisma";
+import { resetMockStore } from "@/lib/db-mock";
 
 const now = new Date("2026-10-21T12:00:00Z");
 const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
@@ -48,7 +49,7 @@ describe("job board expiry", () => {
     expect(first.totalDeleted).toBe(0);
   });
 
-  it("audits expired and preserved counts across all three tables without scanning active records", async () => {
+  it("audits all three tables with raw date priority and protects linked history", async () => {
     const user = await prisma.user.create({
       data: { email: "cleanup@test.invalid", username: "cleanup-user", passwordHash: "hash" },
     });
@@ -61,10 +62,10 @@ describe("job board expiry", () => {
       data: { company: "ActiveCo", rawDescription: "fresh", postedAt: ago(10), createdAt: ago(10) },
     });
     await prisma.job.create({
-      data: { company: "BoundaryCo", rawDescription: "exact boundary", postedAt: ago(60), createdAt: ago(90) },
+      data: { company: "BoundaryCo", rawDescription: "exact boundary", notes: `Date Posted: ${ago(60).toISOString()}`, postedAt: ago(61), createdAt: ago(90) },
     });
     await prisma.job.create({
-      data: { company: "LegacyFreshCo", rawDescription: "legacy fresh note", postedAt: null, notes: `Posted: ${ago(5).toISOString()}`, createdAt: ago(90) },
+      data: { company: "LegacyFreshCo", rawDescription: "legacy fresh note", postedAt: ago(90), notes: `Posted: ${ago(5).toISOString()}`, createdAt: ago(90) },
     });
     await prisma.jobApplication.create({ data: { userId: user.id, jobId: activeJob.id, status: "APPLIED" } });
 
@@ -73,10 +74,10 @@ describe("job board expiry", () => {
       data: { company: "OldAppCo", rawDescription: "old", postedAt: ago(70), createdAt: ago(70) },
     });
     const expiredFutureFallback = await prisma.job.create({
-      data: { company: "FutureCo", rawDescription: "future date", postedAt: new Date("2099-01-01T00:00:00Z"), createdAt: ago(80) },
+      data: { company: "FutureCo", rawDescription: "future date", notes: "Posted: 2099-01-01", postedAt: ago(5), createdAt: ago(80) },
     });
     const expiredNullNotes = await prisma.job.create({
-      data: { company: "NullNotesCo", rawDescription: "old null", postedAt: null, notes: null, createdAt: ago(75) },
+      data: { company: "NullNotesCo", rawDescription: "old null", postedAt: ago(5), notes: null, createdAt: ago(75) },
     });
     const expiredLegacyNotes = await prisma.job.create({
       data: { company: "LegacyOldCo", rawDescription: "legacy old", postedAt: null, notes: "Posted: 10 days ago", createdAt: ago(55) },
@@ -195,11 +196,12 @@ describe("job board expiry", () => {
       totalDeleted: 0,
     });
 
-    // IngestedJob is audited purely via indexed count queries; Job findMany is restricted to legacy null-postedAt rows
+    // IngestedJob uses SQL counts; only Job rows with potentially meaningful raw dates are scanned.
     expect(ingestedFindManySpy).not.toHaveBeenCalled();
     expect(jobFindManySpy).toHaveBeenCalled();
     for (const [callArgs] of jobFindManySpy.mock.calls) {
-      expect(callArgs?.where).toMatchObject({ postedAt: null, notes: { not: null } });
+      expect(callArgs?.where).toMatchObject({ notes: { not: null } });
+      expect(callArgs?.where).not.toHaveProperty("postedAt");
     }
 
     // All records remain intact (non-destructive)
@@ -207,4 +209,43 @@ describe("job board expiry", () => {
     expect(await prisma.ingestedJob.count()).toBe(4);
     expect(await prisma.discoveredJob.count()).toBe(5);
   });
+  it("counts expired legacy relationships page by page without counting or deleting active rows", async () => {
+    resetMockStore();
+    const user = await prisma.user.create({
+      data: { email: "cleanup-pages@test.invalid", username: "cleanup-pages", passwordHash: "hash" },
+    });
+    const rows = Array.from({ length: 502 }, (_, i) => ({
+      id: `legacy-${String(i).padStart(3, "0")}`,
+      company: "Legacy Co",
+      rawDescription: "A legacy job listing",
+      postedAt: i % 2 === 0 ? ago(5) : null,
+      notes: i === 499 ? `Posted: ${ago(60).toISOString()}` : "Posted: 10 days ago",
+      createdAt: ago(55),
+    }));
+    await prisma.job.createMany({ data: rows });
+    for (const i of [0, 499, 500]) {
+      await prisma.jobApplication.create({
+        data: { userId: user.id, jobId: rows[i].id, status: "SAVED" },
+      });
+    }
+
+    const reads = vi.spyOn(prisma.job, "findMany");
+    const counts = vi.spyOn(prisma.job, "count");
+    const result = await cleanupStalePositions({ now });
+
+    expect(result.expired.jobs).toBe(501);
+    expect(result.preserved.applications).toBe(2);
+    expect(result.totalDeleted).toBe(0);
+    expect(await prisma.job.count()).toBe(502);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(reads.mock.calls[1][0]?.where?.id).toEqual({ gt: rows[499].id });
+
+    const firstPageCount = counts.mock.calls.findIndex(([args]) =>
+      args?.where?.applications && typeof args.where.id === "object" &&
+      Array.isArray(args.where.id.in) && args.where.id.in.includes(rows[0].id)
+    );
+    expect(firstPageCount).toBeGreaterThanOrEqual(0);
+    expect(counts.mock.invocationCallOrder[firstPageCount]).toBeLessThan(reads.mock.invocationCallOrder[1]);
+  });
+
 });

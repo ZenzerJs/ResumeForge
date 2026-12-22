@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { buildPatchSystemPrompt, buildPatchUserPrompt } from "@/lib/ai/prompt-template";
 import { RESUMEFORGE_MASTER_SYSTEM_PROMPT } from "@/lib/ai/master-prompt";
 

@@ -27,7 +27,7 @@ import {
 import { extractResumeFacts } from "@/lib/facts/extract";
 import { computeLineDiff } from "@/lib/diff/simple-diff";
 import { cn } from "@/lib/utils";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 export interface ConfirmMasterDialogProps {
   open: boolean;
@@ -58,9 +58,6 @@ export function ConfirmMasterDialog({
 }: ConfirmMasterDialogProps) {
   const [confirmed, setConfirmed] = useState(false);
   const [activeTab, setActiveTab] = useState<"facts" | "diff">("facts");
-  const { tablistRef: masterTablistRef, getTabProps: getMasterTabProps } = useRovingTablist(
-    activeTab === "facts" ? 0 : 1
-  );
   const confirmingRef = React.useRef(false);
   const wasOpenRef = React.useRef(false);
   const [localSaving, setLocalSaving] = useState(false);
@@ -181,20 +178,17 @@ export function ConfirmMasterDialog({
         )}
 
         {/* Tab Selector with Accessible Semantics */}
-        <div
-          ref={masterTablistRef}
-          role="tablist"
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as "facts" | "diff")}
+          className="space-y-3"
+        >
+        <TabsList
           aria-label="Master freeze inspection views"
           className="flex items-center gap-1.5 border-b border-hairline pb-2"
         >
-          <button
-            type="button"
-            role="tab"
-            id="tab-facts"
-            {...getMasterTabProps(0)}
-            aria-selected={activeTab === "facts"}
-            aria-controls="panel-facts"
-            onClick={() => setActiveTab("facts")}
+          <TabsTrigger
+            value="facts"
             data-testid="confirm-dialog-tab-facts"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5",
@@ -205,15 +199,9 @@ export function ConfirmMasterDialog({
           >
             <ShieldCheck className="size-3.5" aria-hidden="true" />
             <span>Extracted Facts</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-diff"
-            {...getMasterTabProps(1)}
-            aria-selected={activeTab === "diff"}
-            aria-controls="panel-diff"
-            onClick={() => setActiveTab("diff")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="diff"
             data-testid="confirm-dialog-tab-diff"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5",
@@ -230,17 +218,16 @@ export function ConfirmMasterDialog({
                 <span className="text-status-danger font-bold">-{diff.stats.deletedCount}</span>
               </span>
             )}
-          </button>
-        </div>
+          </TabsTrigger>
+        </TabsList>
 
         {/* Tab 1: Extracted Facts View */}
-        {activeTab === "facts" && facts && (
-          <div
-            id="panel-facts"
-            role="tabpanel"
-            aria-labelledby="tab-facts"
-            className="space-y-3.5 max-h-[48vh] overflow-y-auto pr-1 text-xs"
-          >
+        <TabsContent
+          value="facts"
+          className="space-y-3.5 max-h-[48vh] overflow-y-auto pr-1 text-xs"
+        >
+          {facts && (
+            <>
             {/* Employers */}
             <div className="p-3 bg-inset rounded-lg border border-hairline space-y-1.5">
               <div className="flex items-center gap-1.5 font-semibold text-foreground text-xs">
@@ -314,12 +301,12 @@ export function ConfirmMasterDialog({
                 ))}
               </div>
             </div>
-          </div>
-        )}
+            </>
+          )}
+        </TabsContent>
 
         {/* Tab 2: Source Diff Review */}
-        {activeTab === "diff" && (
-          <div id="panel-diff" role="tabpanel" aria-labelledby="tab-diff" className="max-h-[48vh] overflow-y-auto pr-1 space-y-2">
+        <TabsContent value="diff" className="max-h-[48vh] overflow-y-auto pr-1 space-y-2">
             {diff?.isTruncated && (
               <div className="p-2.5 rounded bg-status-warning/15 border border-status-warning/40 text-xs text-status-warning flex items-center gap-2">
                 <AlertTriangle className="size-4 shrink-0 text-status-warning" />
@@ -405,8 +392,8 @@ export function ConfirmMasterDialog({
                 })}
               </div>
             )}
-          </div>
-        )}
+        </TabsContent>
+        </Tabs>
 
         {/* Confirmation Checkbox */}
         <div className="flex items-start gap-2.5 p-3 rounded-lg border border-status-warning/40 bg-status-warning/15 mt-1">
