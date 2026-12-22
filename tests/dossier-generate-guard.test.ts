@@ -132,8 +132,8 @@ describe("dossier generate guard", () => {
       llmUsed: true,
       source: "llm",
     });
-    let capturedCreate: any;
-    upsert.mockImplementation(async ({ create }: { create: any }) => {
+    let capturedCreate: Record<string, unknown> | undefined;
+    upsert.mockImplementation(async ({ create }: { create: Record<string, unknown> }) => {
       capturedCreate = create;
       return {
         companySlug: "acme",
@@ -147,9 +147,9 @@ describe("dossier generate guard", () => {
       processNotes: "Pair programming session on PR",
     });
     expect(res.status).toBe(200);
-    expect(capturedCreate.source).toBe("seed+llm");
-    expect(capturedCreate.referenceNotes).toBeUndefined();
-    expect(capturedCreate.processNotes).toBeUndefined();
+    expect(capturedCreate?.source).toBe("seed+llm");
+    expect(capturedCreate?.referenceNotes).toBeUndefined();
+    expect(capturedCreate?.processNotes).toBeUndefined();
   });
 
   it("recovers cleanly from P2002 unique constraint race condition", async () => {
