@@ -9,6 +9,7 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { WorkspaceArt } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
+import { Select } from "@/components/ui/select";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
 import {
   buildTrackerDisambiguators,
@@ -306,13 +307,13 @@ export function PracticeWorkspace() {
                   </p>
                 </div>
               </div>
-              <select
+              <Select
                 id="practice-job-context-select"
                 name="practiceJobContext"
                 data-testid="practice-job-context-select"
                 value={selectedJobId}
                 onChange={(e) => handleSelectJobChange(e.target.value)}
-                className="min-h-11 sm:min-h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 py-[11px] sm:py-[9px] text-base sm:text-xs leading-5 sm:leading-4 text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="min-h-11 sm:min-h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full py-[11px] sm:py-[9px] text-base sm:text-xs leading-5 sm:leading-4 focus-visible:border-ring"
               >
                 <option value="">General Prep (All Roles)</option>
                 {trackedJobs.map((job) => (
@@ -320,7 +321,7 @@ export function PracticeWorkspace() {
                     {formatPracticeJobOptionLabel(job, disambiguators.get(job.id))}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {selectedJob && (

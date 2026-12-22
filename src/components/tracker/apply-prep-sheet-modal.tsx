@@ -22,6 +22,8 @@ import {
   Search,
 } from "lucide-react";
 import { isSafeHref } from "@/lib/security/safe-url";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   synthesizeStarInterviewPrep,
   formatStarStoryForClipboard,
@@ -524,14 +526,14 @@ export function ApplyPrepSheetModal({
                   Dismiss
                 </button>
               </div>
-              <textarea
+              <Textarea
                 id="prep-clipboard-fallback"
                 name="clipboardFallback"
                 readOnly
                 aria-label="Clipboard fallback text"
                 value={fallbackText}
                 data-testid="clipboard-fallback-textarea"
-                className="w-full h-24 p-2 bg-inset border border-control/70 rounded-[6px] text-foreground font-mono text-xs select-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                className="h-24 p-2 font-mono text-xs select-all focus-visible:ring-offset-panel"
                 onFocus={(e) => e.target.select()}
               />
             </div>
@@ -594,7 +596,7 @@ export function ApplyPrepSheetModal({
               <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
                 <div className="relative flex-1">
                   <Search className="absolute left-3 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <input
+                  <Input
                     id="prep-problem-search"
                     name="problemSearch"
                     type="text"
@@ -602,7 +604,7 @@ export function ApplyPrepSheetModal({
                     value={problemSearch}
                     onChange={(e) => setProblemSearch(e.target.value)}
                     placeholder="Search practice problems by title, topic, or tag (e.g. DP, array, graph)..."
-                    className="w-full bg-inset border border-control/70 rounded-[6px] pl-9 pr-8 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel focus-visible:border-ring"
+                    className="h-auto pl-9 pr-8 py-1.5 text-xs focus-visible:ring-offset-panel focus-visible:border-ring"
                   />
                   {problemSearch && (
                     <button

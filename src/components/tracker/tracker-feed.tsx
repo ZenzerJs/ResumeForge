@@ -18,6 +18,7 @@ import { JobsMast } from "./jobs-mast";
 import { AppShell } from "@/components/design-system/app-shell";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select } from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -1896,7 +1897,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                             </div>
 
                             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-hairline">
-                              <select
+                              <Select
                                 id={`kanban-job-status-${job.id}`}
                                 name="jobStatus"
                                 value={job.status}
@@ -1904,7 +1905,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                                   void handleStatusChange(job.id, e.target.value as JobStatus)
                                 }
                                 aria-label={`Change status for ${job.roleTitle}`}
-                                className="min-w-0 max-w-full rounded-[6px] border border-control/70 bg-inset px-2 py-0.5 text-xs font-mono text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                                className="min-w-0 max-w-full px-2 py-0.5 text-xs font-mono focus-visible:border-ring"
                               >
                                 {(["SAVED", "APPLIED", "INTERVIEWING", "OFFER", "REJECTED"] as JobStatus[]).map(
                                   (st) => (
@@ -1913,7 +1914,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
                                     </option>
                                   )
                                 )}
-                              </select>
+                              </Select>
 
                               <Link
                                 href={`/tailor?jobId=${job.id}&tab=overview`}
