@@ -369,6 +369,129 @@ describe("real PostgreSQL contracts", () => {
     expect(await prisma.jobApplication.findUnique({ where: { userId_jobId: { userId: owner.id, jobId: job.id } } })).not.toBeNull();
   });
 
+  it("audits expired and preserved counts accurately across Job, IngestedJob, and DiscoveredJob in PostgreSQL", async () => {
+    const suffix = crypto.randomUUID();
+    const owner = await createUser(`audit-all-${suffix}@test.invalid`);
+    const now = new Date();
+    const staleDate = new Date(now.getTime() - 90 * 86_400_000);
+    const freshDate = new Date(now.getTime() - 10 * 86_400_000);
+
+    const before = await cleanupStalePositions({ now, dryRun: true });
+
+    const activeJob = await prisma.job.create({
+      data: { company: `active-${suffix}`, rawDescription: "fresh", postedAt: freshDate, createdAt: freshDate },
+    });
+    const expiredIndexedJob = await prisma.job.create({
+      data: { company: `expired-idx-${suffix}`, rawDescription: "old", postedAt: staleDate, createdAt: staleDate },
+    });
+    const expiredLegacyJob = await prisma.job.create({
+      data: {
+        company: `expired-legacy-${suffix}`,
+        rawDescription: "legacy old",
+        postedAt: null,
+        notes: "Posted: 10 days ago",
+        createdAt: new Date(now.getTime() - 55 * 86_400_000),
+      },
+    });
+    jobIds.push(activeJob.id, expiredIndexedJob.id, expiredLegacyJob.id);
+
+    await prisma.jobApplication.create({ data: { userId: owner.id, jobId: activeJob.id, status: "APPLIED" } });
+    await prisma.jobApplication.create({ data: { userId: owner.id, jobId: expiredIndexedJob.id, status: "SAVED" } });
+    const resume = await prisma.resume.create({
+      data: { userId: owner.id, title: "Audit Master", typstSource: "resume", isMaster: true },
+    });
+    await prisma.resumeVariant.create({
+      data: { masterResumeId: resume.id, jobId: expiredLegacyJob.id, variantTitle: "Legacy Variant", typstContent: "resume" },
+    });
+
+    const activeIngested = await prisma.ingestedJob.create({
+      data: {
+        fingerprint: `fp-active-${suffix}`,
+        externalId: `ext-a-${suffix}`,
+        source: JobSource.GREENHOUSE,
+        companyName: "ActiveCo",
+        title: "Engineer",
+        location: "Remote",
+        workplaceType: WorkplaceType.REMOTE,
+        description: "desc",
+        descriptionHtml: "<p>desc</p>",
+        applyUrl: `https://example.com/${suffix}/a`,
+        postedAt: freshDate,
+        createdAt: staleDate,
+      },
+    });
+    const expiredLinkedIngested = await prisma.ingestedJob.create({
+      data: {
+        fingerprint: `fp-exp-linked-${suffix}`,
+        externalId: `ext-b-${suffix}`,
+        source: JobSource.LEVER,
+        companyName: "OldCo",
+        title: "Engineer",
+        location: "Remote",
+        workplaceType: WorkplaceType.REMOTE,
+        description: "desc",
+        descriptionHtml: "<p>desc</p>",
+        applyUrl: `https://example.com/${suffix}/b`,
+        postedAt: staleDate,
+        createdAt: staleDate,
+        trackedJobId: expiredIndexedJob.id,
+      },
+    });
+    ingestedJobIds.push(activeIngested.id, expiredLinkedIngested.id);
+
+    const discoveredIds: string[] = [];
+    try {
+      const activeDiscovered = await prisma.discoveredJob.create({
+        data: {
+          externalId: `disc-active-${suffix}`,
+          company: "ActiveCo",
+          roleTitle: "Intern",
+          location: "Remote",
+          applyUrl: `https://example.com/${suffix}/da`,
+          datePostedAt: freshDate,
+          createdAt: freshDate,
+        },
+      });
+      const expiredDiscovered = await prisma.discoveredJob.create({
+        data: {
+          externalId: `disc-exp-${suffix}`,
+          company: "OldCo",
+          roleTitle: "Intern",
+          location: "Remote",
+          applyUrl: `https://example.com/${suffix}/db`,
+          datePostedAt: staleDate,
+          createdAt: staleDate,
+        },
+      });
+      const expiredLegacyDiscovered = await prisma.discoveredJob.create({
+        data: {
+          externalId: `disc-legacy-exp-${suffix}`,
+          company: "LegacyCo",
+          roleTitle: "Intern",
+          location: "Remote",
+          applyUrl: `https://example.com/${suffix}/dc`,
+          datePostedAt: null,
+          datePosted: "10 days ago",
+          createdAt: new Date(now.getTime() - 55 * 86_400_000),
+        },
+      });
+      discoveredIds.push(activeDiscovered.id, expiredDiscovered.id, expiredLegacyDiscovered.id);
+
+      const after = await cleanupStalePositions({ now, dryRun: true });
+      expect(after.expired.jobs - before.expired.jobs).toBe(2);
+      expect(after.expired.ingestedJobs - before.expired.ingestedJobs).toBe(1);
+      expect(after.expired.discoveredJobs - before.expired.discoveredJobs).toBe(2);
+      expect(after.preserved.applications - before.preserved.applications).toBe(1);
+      expect(after.preserved.variants - before.preserved.variants).toBe(1);
+      expect(after.preserved.linkedIngestedJobs - before.preserved.linkedIngestedJobs).toBe(1);
+      expect(after.totalDeleted).toBe(0);
+    } finally {
+      if (discoveredIds.length > 0) {
+        await prisma.discoveredJob.deleteMany({ where: { id: { in: discoveredIds } } });
+      }
+    }
+  });
+
   it("rolls back records from a failed transaction", async () => {
     const suffix = crypto.randomUUID();
     const email = `rollback-${suffix}@test.invalid`;
