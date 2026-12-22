@@ -17,14 +17,38 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build:
+  verify-ci:
+    name: Verify CI
     # A workflow_run uses the default branch SHA. Build only if that is the tested push.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_sha == github.sha)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Verify passing CI run for tagged commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passing_run="$(
+            gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&status=completed&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success") | .html_url][0] // ""'
+          )"
+          if [[ -z "$passing_run" ]]; then
+            echo "No completed passing CI push run found for commit $GITHUB_SHA. Wait for CI to pass before publishing a v* tag." >&2
+            exit 1
+          fi
+          echo "Verified passing CI run for $GITHUB_SHA: $passing_run"
+
+  build:
     name: Build (${{ matrix.arch }})
+    needs: verify-ci
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
