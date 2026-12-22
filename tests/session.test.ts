@@ -1,10 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import {
   createSessionToken,
+  getTrustedRequestOrigin,
   isPublicPath,
   cookieSecure,
   originAllowed,
   passwordsMatch,
+  resolveResetRedirectOrigin,
   verifySessionToken,
 } from "@/lib/security/session";
 
@@ -150,5 +152,229 @@ describe("session helpers", () => {
     expect(originAllowed(new Request("http://localhost:3005/api/auth/login", {
       headers: { referer: "http://localhost:3005/login" },
     }))).toBe(true);
+  });
+});
+
+describe("canonical origin allowlist enforcement", () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it("rejects forged Host and X-Forwarded-Host in production when unconfigured", () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "production";
+    env.TRUST_PROXY = "true";
+    delete env.NEXT_PUBLIC_APP_URL;
+    delete env.BETTER_AUTH_URL;
+    delete env.ALLOWED_HOSTS;
+    delete env.VERCEL;
+
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/magic-link/verify", {
+          headers: { host: "canary-host.invalid" },
+        })
+      )
+    ).toBeNull();
+
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google", {
+          headers: {
+            "x-forwarded-host": "forwarded-canary.invalid",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBeNull();
+
+    expect(
+      resolveResetRedirectOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: { host: "canary-host.invalid" },
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("falls back to configured canonical origin when request Host or X-Forwarded-Host is untrusted", () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "production";
+    env.TRUST_PROXY = "true";
+    env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
+    delete env.BETTER_AUTH_URL;
+    delete env.ALLOWED_HOSTS;
+
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/magic-link/verify", {
+          headers: { host: "canary-host.invalid" },
+        })
+      )
+    ).toBe("https://resumeforge.app");
+
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google", {
+          headers: {
+            host: "resumeforge.app",
+            "x-forwarded-host": "forwarded-canary.invalid",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe("https://resumeforge.app");
+
+    expect(
+      resolveResetRedirectOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            host: "canary-host.invalid",
+            "x-forwarded-host": "forwarded-canary.invalid",
+          },
+        })
+      )
+    ).toBe("https://resumeforge.app");
+  });
+
+  it("accepts X-Forwarded-Host only when proxy is trusted AND host matches ALLOWED_HOSTS", () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "production";
+    env.ALLOWED_HOSTS = "resumeforge.app, *.vercel.app, *, *.com";
+    delete env.NEXT_PUBLIC_APP_URL;
+    delete env.BETTER_AUTH_URL;
+    delete env.TRUST_PROXY;
+    delete env.VERCEL;
+
+    // Without TRUST_PROXY or VERCEL, X-Forwarded-Host is ignored even if allowlisted
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google", {
+          headers: {
+            host: "127.0.0.1:3000",
+            "x-forwarded-host": "preview-123.vercel.app",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBeNull();
+
+    // With VERCEL=1, allowlisted wildcard host is accepted
+    env.VERCEL = "1";
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google", {
+          headers: {
+            "x-forwarded-host": "preview-123.vercel.app",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe("https://preview-123.vercel.app");
+
+    // Overly broad wildcards (* and *.com) must not be accepted
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google", {
+          headers: {
+            "x-forwarded-host": "attacker.com",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("preserves loopback ergonomics in non-production", () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "development";
+    delete env.NEXT_PUBLIC_APP_URL;
+    delete env.BETTER_AUTH_URL;
+    delete env.ALLOWED_HOSTS;
+
+    expect(
+      getTrustedRequestOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/magic-link/verify", {
+          headers: { host: "localhost:3000" },
+        })
+      )
+    ).toBe("http://localhost:3000");
+    expect(
+      resolveResetRedirectOrigin(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: { host: "127.0.0.1:3000" },
+        })
+      )
+    ).toBe("http://127.0.0.1:3000");
+  });
+
+  it("rejects forged Host + matching Origin pairs in originAllowed when allowlist is configured", () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "production";
+    env.TRUST_PROXY = "true";
+    env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
+    env.ALLOWED_HOSTS = "*.vercel.app";
+    delete env.BETTER_AUTH_URL;
+
+    // Forged Host + matching Origin must fail
+    expect(
+      originAllowed(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            host: "canary-host.invalid",
+            origin: "https://canary-host.invalid",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe(false);
+
+    // Forged X-Forwarded-Host + matching Origin must fail
+    expect(
+      originAllowed(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            "x-forwarded-host": "forwarded-canary.invalid",
+            origin: "https://forwarded-canary.invalid",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe(false);
+
+    // Allowlisted canonical host + matching Origin passes
+    expect(
+      originAllowed(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            host: "resumeforge.app",
+            origin: "https://resumeforge.app",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe(true);
+
+    // Allowlisted wildcard preview host + matching Origin passes
+    expect(
+      originAllowed(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            "x-forwarded-host": "preview-42.vercel.app",
+            origin: "https://preview-42.vercel.app",
+            "x-forwarded-proto": "https",
+          },
+        })
+      )
+    ).toBe(true);
   });
 });
