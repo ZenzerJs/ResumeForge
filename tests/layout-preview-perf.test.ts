@@ -415,9 +415,6 @@ describe("Unified PDF compile deduplication and bounded parallel page rendering"
       onmessage: ((event: MessageEvent) => void) | null = null;
       onerror: ((event: Event) => void) | null = null;
       onmessageerror: ((event: MessageEvent) => void) | null = null;
-      constructor() {
-        workerInstance = this;
-      }
       postMessage(msg: { id: number; kind: string; source?: string }) {
         dispatched.push({ id: msg.id, source: msg.source ?? "" });
       }
@@ -431,7 +428,10 @@ describe("Unified PDF compile deduplication and bounded parallel page rendering"
 
     const client = createTypstCompilerClient({
       isBrowser: () => true,
-      createWorker: () => new FakeWorker(),
+      createWorker: () => {
+        workerInstance = new FakeWorker();
+        return workerInstance;
+      },
     });
 
     // Job 1 is active in the worker

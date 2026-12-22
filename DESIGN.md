@@ -239,7 +239,7 @@ Every component combines `1px` umber hairlines, warm espresso surfaces, and acce
 - **Internal Padding:** Use 20px standard panel padding.
 
 ### Inputs / Fields
-- **Style:** `1px` `--border-control` / `--border-hairline` stroke, `--surface-inset` background, `6px` radius, `40px` height.
+- **Style:** `1px` opaque `--border-control` stroke, `--surface-inset` background, `6px` radius, `40px` height.
 - **Focus:** `2px solid rgb(var(--focus-ring))` outline with `2px` offset.
 
 ### Navigation
