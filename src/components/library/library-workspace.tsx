@@ -32,7 +32,11 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { EntryButton, EvidencePaper, ImportPanel } from "./evidence-paper";
 import styles from "./library.module.css";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
-import { cachedFetchJson, invalidateEvidenceCache } from "@/lib/client-cache";
+import {
+  cachedFetchJson,
+  EVIDENCE_CACHE_KEY,
+  invalidateEvidenceCache,
+} from "@/lib/client-cache";
 import {
   parseTailorReturnContext,
   type ApplicationAccountScope,
@@ -343,12 +347,153 @@ function writeGuestEvidenceToStorage(items: EvidenceItem[]): void {
   } catch {}
 }
 
+function matchesEvidenceStatus(status: string, filter: string): boolean {
+  return filter === "all"
+    ? true
+    : filter === "active"
+      ? status !== "archived"
+      : status === filter;
+}
+
+const PDF_EVIDENCE_BATCH_SIZE = 100;
+
+export function appendGuestEvidenceItemsToStorage(
+  items: PdfEvidenceSaveItem[],
+  storage?: Pick<Storage, "getItem" | "setItem">
+): EvidenceItem[] {
+  const targetStorage = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  if (!targetStorage) {
+    throw new Error("Local evidence storage is unavailable.");
+  }
+
+  const stored = JSON.parse(targetStorage.getItem("resumeforge_guest_evidence") ?? "[]");
+  if (!Array.isArray(stored)) {
+    throw new Error("Invalid local evidence storage.");
+  }
+
+  const existingIds = new Set<string>();
+  for (const entry of stored) {
+    if (entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string") {
+      existingIds.add(entry.id);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const newGuestItems: EvidenceItem[] = [];
+
+  for (const item of items) {
+    const { importId, ...payload } = item;
+    const id = `guest-evi-${importId}`;
+    if (existingIds.has(id)) continue;
+    existingIds.add(id);
+    newGuestItems.push({
+      ...payload,
+      id,
+      userId: "guest",
+      createdAt: now,
+      updatedAt: now,
+      bullets: item.bullets.map((bullet, index) => ({
+        ...bullet,
+        id: `${id}-bullet-${index}`,
+        orderIndex: index,
+      })),
+    });
+  }
+
+  if (newGuestItems.length > 0) {
+    targetStorage.setItem(
+      "resumeforge_guest_evidence",
+      JSON.stringify([...newGuestItems, ...stored])
+    );
+  }
+
+  return newGuestItems;
+}
+
+export async function persistPdfEvidenceItems(
+  items: PdfEvidenceSaveItem[],
+  options: {
+    demoMode: boolean;
+    accountScope: ApplicationAccountScope;
+    fetchImpl?: typeof fetch;
+    storage?: Pick<Storage, "getItem" | "setItem">;
+  }
+): Promise<PdfEvidenceSaveItem[]> {
+  if (items.length === 0) return [];
+
+  const { demoMode, accountScope, fetchImpl = fetch, storage } = options;
+
+  if (!demoMode) {
+    const failedIndices = new Set<number>();
+    const guestFallbackIndices: number[] = [];
+
+    for (let offset = 0; offset < items.length; offset += PDF_EVIDENCE_BATCH_SIZE) {
+      let pending = items.slice(offset, offset + PDF_EVIDENCE_BATCH_SIZE).map((_, index) => offset + index);
+
+      // A 400 with valid item indices is emitted before any write. Retain those failures
+      // for the caller and retry only their valid peers; every replay shrinks the batch.
+      while (pending.length > 0) {
+        try {
+          const response = await fetchImpl("/api/evidence", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: pending.map((index) => items[index]) }),
+          });
+          const { ok, data } = await readApiResponse<{ success?: boolean; invalidItemIndices?: unknown }>(response);
+          if (ok && data?.success) break;
+          if (response.status === 401 && !accountScope.userId && accountScope.scopeResolved !== false) {
+            guestFallbackIndices.push(...pending);
+            break;
+          }
+
+          const invalid = data?.invalidItemIndices;
+          if (
+            response.status === 400 &&
+            Array.isArray(invalid) &&
+            invalid.length > 0 &&
+            invalid.every((index) => Number.isInteger(index) && index >= 0 && index < pending.length)
+          ) {
+            const rejectedPositions = new Set<number>(invalid);
+            pending = pending.filter((index, position) => {
+              if (!rejectedPositions.has(position)) return true;
+              failedIndices.add(index);
+              return false;
+            });
+            continue;
+          }
+        } catch {
+          // Never replay ambiguous failures automatically; keep the ids for a user retry.
+        }
+        for (const index of pending) failedIndices.add(index);
+        break;
+      }
+    }
+
+    if (guestFallbackIndices.length > 0) {
+      try {
+        appendGuestEvidenceItemsToStorage(guestFallbackIndices.map((index) => items[index]), storage);
+      } catch {
+        for (const index of guestFallbackIndices) failedIndices.add(index);
+      }
+    }
+
+    return items.filter((_, index) => failedIndices.has(index));
+  }
+
+  try {
+    appendGuestEvidenceItemsToStorage(items, storage);
+    return [];
+  } catch {
+    return items;
+  }
+}
+
 export function LibraryWorkspace() {
   const searchParams = useSearchParams();
   const [accountScope, setAccountScope] = useState<ApplicationAccountScope>({
     scopeResolved: false,
   });
-  const [items, setItems] = useState<EvidenceItem[]>([]);
+  const [allItems, setAllItems] = useState<EvidenceItem[]>([]);
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("active");
   const [activeTab, setActiveTab] = useState<"library" | "review">("library");
@@ -464,12 +609,6 @@ export function LibraryWorkspace() {
         active: number;
         total: number;
       } | null = null;
-      const matchesStatus = (status: string, filter: string) =>
-        filter === "all"
-          ? true
-          : filter === "active"
-            ? status !== "archived"
-            : status === filter;
       const tallyCounts = (list: EvidenceItem[]) => {
         const verified = list.filter((i) => i.status === "verified").length;
         const draft = list.filter((i) => i.status === "draft").length;
@@ -481,9 +620,8 @@ export function LibraryWorkspace() {
         initializeDemoSamples();
         const localItems = readGuestEvidenceFromStorage();
         nextCounts = tallyCounts(localItems);
-        loadedItems = localItems.filter((item) => matchesStatus(item.status, filterStatus));
+        loadedItems = localItems;
       } else {
-        const url = filterStatus === "all" ? "/api/evidence" : `/api/evidence?status=${filterStatus}`;
         const json = await cachedFetchJson<{
           success?: boolean;
           data?: EvidenceItem[];
@@ -496,9 +634,9 @@ export function LibraryWorkspace() {
           };
           error?: string;
         }>(
-          url,
+          EVIDENCE_CACHE_KEY,
           async () => {
-            const res = await fetch(url, { signal: controller.signal });
+            const res = await fetch(EVIDENCE_CACHE_KEY, { signal: controller.signal });
             const { ok, data, error } = await readApiResponse<{
               success?: boolean;
               data?: EvidenceItem[];
@@ -538,55 +676,15 @@ export function LibraryWorkspace() {
           } else if (!nextCounts) {
             nextCounts = tallyCounts([...loadedItems, ...extraGuests]);
           }
-          loadedItems = [
-            ...loadedItems,
-            ...extraGuests.filter((item) => matchesStatus(item.status, filterStatus)),
-          ];
-        } else if (!nextCounts && (filterStatus === "all" || filterStatus === "active")) {
+          loadedItems = [...loadedItems, ...extraGuests];
+        } else if (!nextCounts) {
           nextCounts = tallyCounts(loadedItems);
         }
       }
 
-      // Annotate potential duplicate items for the Review Queue unless already dismissed
-      let reviewedSet = new Set<string>();
-      try {
-        const rawReviewed = typeof window !== "undefined" ? localStorage.getItem("rf_reviewed_duplicates") : null;
-        if (rawReviewed) {
-          reviewedSet = new Set(JSON.parse(rawReviewed));
-        }
-      } catch {}
-
-      const earlierByKey = new Map<string, EvidenceItem>();
-      const annotated = loadedItems.map((item) => {
-        const key = `${item.title.trim().toLowerCase()}||${(item.organization || "").trim().toLowerCase()}`;
-        const earlierMatch = earlierByKey.get(key);
-        if (!earlierMatch) {
-          earlierByKey.set(key, item);
-        }
-        if (reviewedSet.has(item.id)) return item;
-        if (item.needsReview) return item;
-        if (earlierMatch) {
-          return {
-            ...item,
-            needsReview: true,
-            duplicateTargetId: earlierMatch.id,
-            exactTitleOrgMatch: true,
-            candidateBullet: item.bullets?.[0]?.text || item.verifiedSummary,
-            existingBullet: earlierMatch.bullets?.[0]?.text || earlierMatch.verifiedSummary,
-          };
-        }
-        return item;
-      });
-
       if (controller.signal.aborted) return;
-      setItems(annotated);
-      if (nextCounts) {
-        setUnfilteredTotal(nextCounts.total);
-      } else if (filterStatus === "all" || filterStatus === "active") {
-        setUnfilteredTotal(annotated.length);
-      } else if (annotated.length > 0) {
-        setUnfilteredTotal((prev) => Math.max(prev ?? 0, annotated.length));
-      }
+      setAllItems(loadedItems);
+      setUnfilteredTotal(nextCounts ? nextCounts.total : loadedItems.length);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       console.error("Failed to fetch evidence items:", err);
@@ -599,7 +697,42 @@ export function LibraryWorkspace() {
         setIsLoading(false);
       }
     }
-  }, [filterStatus]);
+  }, []);
+
+  const items = useMemo(() => {
+    const matching = allItems.filter((item) => matchesEvidenceStatus(item.status, filterStatus));
+    // Annotate potential duplicate items for the Review Queue unless already dismissed
+    let reviewedSet = new Set<string>();
+    try {
+      const rawReviewed =
+        typeof window !== "undefined" ? localStorage.getItem("rf_reviewed_duplicates") : null;
+      if (rawReviewed) {
+        reviewedSet = new Set(JSON.parse(rawReviewed));
+      }
+    } catch {}
+
+    const earlierByKey = new Map<string, EvidenceItem>();
+    return matching.map((item) => {
+      const key = `${item.title.trim().toLowerCase()}||${(item.organization || "").trim().toLowerCase()}`;
+      const earlierMatch = earlierByKey.get(key);
+      if (!earlierMatch) {
+        earlierByKey.set(key, item);
+      }
+      if (reviewedSet.has(item.id)) return item;
+      if (item.needsReview) return item;
+      if (earlierMatch) {
+        return {
+          ...item,
+          needsReview: true,
+          duplicateTargetId: earlierMatch.id,
+          exactTitleOrgMatch: true,
+          candidateBullet: item.bullets?.[0]?.text || item.verifiedSummary,
+          existingBullet: earlierMatch.bullets?.[0]?.text || earlierMatch.verifiedSummary,
+        };
+      }
+      return item;
+    });
+  }, [allItems, filterStatus]);
 
   useEffect(() => {
     void fetchItems(false);
@@ -856,7 +989,7 @@ export function LibraryWorkspace() {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
           setFocusedId(guestItem.id);
-          setItems((prev) => [guestItem, ...prev]);
+          setAllItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
             type: "success",
@@ -886,7 +1019,7 @@ export function LibraryWorkspace() {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
           setFocusedId(guestItem.id);
-          setItems((prev) => [guestItem, ...prev]);
+          setAllItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
             type: "success",
@@ -1614,47 +1747,10 @@ export function LibraryWorkspace() {
   const handlePdfIngestComplete = async (items: PdfEvidenceSaveItem[]) => {
     setNotification(null);
     const { demoMode } = await fetchDemoConfig();
-    const failed: PdfEvidenceSaveItem[] = [];
-
-    for (const item of items) {
-      try {
-        if (!demoMode) {
-          const response = await fetch("/api/evidence", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(item),
-          });
-          const { ok, data } = await readApiResponse<{ success?: boolean }>(response);
-          if (ok && data?.success) continue;
-          if (response.status !== 401 || accountScope.userId || accountScope.scopeResolved === false) {
-            failed.push(item);
-            continue;
-          }
-        }
-
-        const stored = JSON.parse(localStorage.getItem("resumeforge_guest_evidence") ?? "[]");
-        if (!Array.isArray(stored)) throw new Error("Invalid local evidence storage.");
-        const { importId, ...payload } = item;
-        const id = `guest-evi-${importId}`;
-        if (stored.some((entry) => entry?.id === id)) continue;
-        const now = new Date().toISOString();
-        const guestItem = {
-          ...payload,
-          id,
-          userId: "guest",
-          createdAt: now,
-          updatedAt: now,
-          bullets: item.bullets.map((bullet, index) => ({
-            ...bullet,
-            id: `${id}-bullet-${index}`,
-            orderIndex: index,
-          })),
-        };
-        localStorage.setItem("resumeforge_guest_evidence", JSON.stringify([guestItem, ...stored]));
-      } catch {
-        failed.push(item);
-      }
-    }
+    const failed = await persistPdfEvidenceItems(items, {
+      demoMode,
+      accountScope,
+    });
 
     const savedCount = items.length - failed.length;
     const draftCount = items.filter((item) => item.status === "draft").length - failed.filter((item) => item.status === "draft").length;
@@ -1758,7 +1854,7 @@ export function LibraryWorkspace() {
 
       if (guestItemsToImport.length > 0) {
         writeGuestEvidenceToStorage([...guestItemsToImport, ...readGuestEvidenceFromStorage()]);
-        setItems((prev) => [...guestItemsToImport, ...prev]);
+        setAllItems((prev) => [...guestItemsToImport, ...prev]);
       }
 
       await fetchItems();
@@ -2379,7 +2475,7 @@ export function LibraryWorkspace() {
                                   )
                                 );
                               }
-                              setItems((prev) =>
+                              setAllItems((prev) =>
                                 prev.map((i) =>
                                   i.id === item.id ? { ...i, needsReview: false, status: "verified" } : i
                                 )
