@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { AiMarkdownRenderer } from "@/components/editor/ai-markdown-renderer";
 import { ToolBadge } from "@/components/editor/tool-badge";
+import { Textarea } from "@/components/ui/textarea";
 import type { ChatMessage, ChatStreamChunk, ToolCallRecord } from "@/lib/ai/chat-types";
 import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
@@ -773,7 +774,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
       )}
 
       <div className="border-t border-hairline p-3 space-y-2">
-        <textarea
+        <Textarea
           id="career-assistant-chat-input"
           name="chatMessage"
           ref={textareaRef}
@@ -789,7 +790,7 @@ export function ChatPanel({ typstSource, resumeTitle, jobId }: ChatPanelProps) {
           }}
           onKeyDown={onKeyDown}
           placeholder="Ask about your resume, evidence, or a job…"
-          className="w-full bg-inset border border-hairline rounded-lg p-2.5 text-xs text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none leading-relaxed"
+          className="rounded-lg p-2.5 text-xs placeholder-text-muted resize-none leading-relaxed"
         />
         <div className="flex justify-end">
           {isStreaming ? (

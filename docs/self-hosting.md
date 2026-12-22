@@ -80,3 +80,20 @@ To script non-interactively without placing the password in shell history, pipe 
 ```bash
 printf '%s\n' 'YourNewStrongPassword!' | npx tsx scripts/reset-user-password.ts --email you@example.com --stdin
 ```
+
+### Auth links and preview domains
+
+In production, set `NEXT_PUBLIC_APP_URL` to your public origin (for example,
+`https://app.example.com`, with no path, query, or fragment). Set
+`BETTER_AUTH_URL` when OAuth callbacks need a different canonical origin.
+Password resets prefer `NEXT_PUBLIC_APP_URL`.
+
+If auth must also work on project-owned preview deployments, set
+`ALLOWED_HOSTS` to comma-separated exact HTTPS origins or host names, including
+a port if needed. Configure the exact deployment address in preview environment
+settings; do not allow a hosting provider's shared domain. Wildcard entries and
+invalid origins are ignored. A single-origin deployment does not need this list.
+
+Enable `TRUST_PROXY` only behind a reverse proxy that replaces the forwarded host
+and protocol headers. After changing the origin settings, test OAuth and a
+password-reset link in your own environment before rolling the change out.

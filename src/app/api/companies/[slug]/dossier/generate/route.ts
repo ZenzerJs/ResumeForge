@@ -70,13 +70,19 @@ export async function POST(
         callerCompanyName.toLowerCase() !== canonicalDisplayName.toLowerCase() &&
         callerCompanyName.toLowerCase() !== slug.toLowerCase()
     );
+    // Every caller-controlled input to the generation prompt must be request-scoped.
+    const hasCallerCustomization =
+      hasCallerProviderConfig ||
+      hasCallerNotes ||
+      hasOverridingCompanyName ||
+      parsed.data.jobTitle !== undefined;
     const trustedProcessNotes = !hasCallerProcessNotes && Boolean(existing?.processNotes);
     const effectiveReferenceNotes = parsed.data.referenceNotes ?? existing?.referenceNotes ?? undefined;
     const effectiveProcessNotes = parsed.data.processNotes ?? existing?.processNotes ?? undefined;
 
     const dossier = await generateDossier({
       companyName:
-        hasCallerProviderConfig || hasCallerNotes || hasOverridingCompanyName
+        hasCallerCustomization
           ? callerCompanyName || canonicalDisplayName
           : canonicalDisplayName,
       jobTitle: parsed.data.jobTitle,
@@ -90,11 +96,7 @@ export async function POST(
     const hasNotes = Boolean(effectiveReferenceNotes || effectiveProcessNotes);
     const source = isLiveLlm ? (hasNotes ? "seed+llm" : "llm") : "seed";
 
-    const shouldPersist =
-      isLiveLlm &&
-      !hasCallerProviderConfig &&
-      !hasCallerNotes &&
-      !hasOverridingCompanyName;
+    const shouldPersist = isLiveLlm && !hasCallerCustomization;
 
     const data = {
       displayName: shouldPersist ? canonicalDisplayName : dossier.companyName,

@@ -175,13 +175,37 @@ describe("dossier generate guard", () => {
       }
     );
 
-    const res = await post({ companyName: "Acme", jobTitle: "Software Engineer" }, "acme");
+    const res = await post({ companyName: "Acme" }, "acme");
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.persisted).toBeUndefined();
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(capturedCreate?.displayName).toBe("acme");
     expect(capturedCreate?.source).toBe("llm");
+  });
+
+  it("returns a role-specific live dossier without writing to the shared cache", async () => {
+    findUnique.mockResolvedValue(null);
+    generateDossier.mockResolvedValue({
+      companyName: "Acme",
+      interviewStyle: {},
+      engineeringCulture: {},
+      recentSignals: "Reliability engineering interview",
+      llmUsed: true,
+      source: "llm",
+    });
+
+    const response = await post({ companyName: "Acme", jobTitle: "Site Reliability Engineer" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      found: true,
+      persisted: false,
+      dossier: { source: "llm", recentSignals: "Reliability engineering interview" },
+    });
+    expect(generateDossier).toHaveBeenCalledWith(expect.objectContaining({
+      jobTitle: "Site Reliability Engineer",
+    }));
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it("does not persist caller-supplied standard providerConfig even on live LLM success", async () => {

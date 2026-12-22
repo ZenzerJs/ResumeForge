@@ -37,7 +37,7 @@ export async function normalizeAllJobsInDb() {
 
   let fetchedCount = 0;
   let normalizedCount = 0;
-  let failedCount = 0;
+  const failedCount = 0;
 
   for (const job of jobs) {
     let raw = job.rawDescription || "";
