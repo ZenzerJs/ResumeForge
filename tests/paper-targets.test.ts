@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   layoutPaperTargets,
+  paperEditControls,
   paperTargets,
   type PaperTargetBand,
 } from "@/lib/editor/paper-targets";
@@ -161,6 +162,21 @@ describe("accessible paper target layout", () => {
       expect(t.top).toBeGreaterThanOrEqual(0);
       expect(t.top + t.height).toBeLessThanOrEqual(100);
     }
+  });
+
+  it("keeps all dense cross-section actions without overlapping the paper", () => {
+    const targets = [
+      band("summary", "summary", "Summary", 0, 2.5),
+      band("skills", "skill-0-category", "Skills", 2.5, 2.5),
+      band("experience", "experience-0-title", "Experience", 5, 2.5),
+      band("education", "education-0-degree", "Education", 7.5, 2.5),
+    ];
+    const fit = paperEditControls(targets, fitPageHeight);
+    expect(fit.overlays).toEqual([]);
+    expect(fit.fallback).toEqual(targets);
+    const actual = paperEditControls(targets, actualPageHeight);
+    expect(actual.fallback).toEqual([]);
+    expect(actual.overlays.map((target) => target.field)).toEqual(targets.map((target) => target.field));
   });
 
   it("falls back safely when pageHeightPx is 0 before ResizeObserver runs", () => {

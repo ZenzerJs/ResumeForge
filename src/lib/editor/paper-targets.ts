@@ -218,6 +218,7 @@ export function paperTargets(source: string, items: PreviewTextItem[]) {
 }
 
 const EPSILON = 1e-6;
+export const MIN_PAPER_TARGET_PX = 24;
 
 function sectionLabel(label: string) {
   const separatorIndex = label.indexOf(" · ");
@@ -361,7 +362,7 @@ function layoutPageTargets(
 export function layoutPaperTargets(
   targets: PaperTargetBand[],
   pageHeightPx: number,
-  minTargetPx = 24,
+  minTargetPx = MIN_PAPER_TARGET_PX,
 ): PaperTargetBand[] {
   if (!targets.length) return [];
   const resolvedPageHeight =
@@ -382,4 +383,28 @@ export function layoutPaperTargets(
     laidOut.push(...layoutPageTargets(byPage.get(page)!, minHeightPct));
   }
   return laidOut;
+}
+
+
+export function paperEditControls(targets: PaperTargetBand[], pageHeightPx: number) {
+  const resolvedHeight =
+    Number.isFinite(pageHeightPx) && pageHeightPx > 0
+      ? pageHeightPx
+      : DEFAULT_FIT_PAGE_HEIGHT_PX;
+  // Leave a one-pixel margin for subpixel rounding and paper borders.
+  const minTargetPx = MIN_PAPER_TARGET_PX + 1;
+  const laidOut = layoutPaperTargets(targets, resolvedHeight, minTargetPx);
+  const fits = laidOut.every((band, index) => {
+    const prev = laidOut[index - 1];
+    return (
+      band.height * resolvedHeight / 100 >= minTargetPx - EPSILON &&
+      band.top >= 0 && band.bottom <= 100 &&
+      (!prev || prev.page !== band.page || prev.bottom <= band.top + EPSILON)
+    );
+  });
+  // Don't place minimum-size absolute buttons on top of one another. Preserve
+  // the original field-level actions as normal-flow buttons outside the paper.
+  return fits
+    ? { overlays: laidOut, fallback: [] }
+    : { overlays: [], fallback: targets };
 }

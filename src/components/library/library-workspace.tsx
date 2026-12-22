@@ -25,6 +25,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { AppShell } from "@/components/design-system/app-shell";
 import { EntryButton, EvidencePaper, ImportPanel } from "./evidence-paper";
 import styles from "./library.module.css";
@@ -39,7 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { PdfEvidenceSaveItem } from "@/components/evidence/bulk-pdf-dropzone";
 import { initializeDemoSamples } from "@/lib/demo-client";
 import { parseApiError, readApiResponse } from "@/lib/api-error";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -385,9 +388,7 @@ export function LibraryWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addEvidenceBtnRef = useRef<HTMLButtonElement | null>(null);
   const modalOpenerRef = useRef<HTMLElement | null>(null);
-  const { tablistRef: tabListRef, getTabProps: getLibraryTabProps } = useRovingTablist(
-    activeTab === "library" ? 0 : 1
-  );
+  const tabListRef = useRef<HTMLDivElement>(null);
   const bulkSubmittingRef = useRef<boolean>(false);
   const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number } | null>(null);
 
@@ -1936,11 +1937,13 @@ export function LibraryWorkspace() {
         )}
 
         {!empty && (
-          <>
+          <Tabs
+            value={activeTab}
+            onValueChange={(next) => handleTabChange(next as "library" | "review")}
+          >
             {/* Tabs */}
-            <div
+            <TabsList
               ref={tabListRef}
-              role="tablist"
               aria-label="Evidence views"
               className="relative flex gap-1 border-b border-hairline"
             >
@@ -1954,22 +1957,14 @@ export function LibraryWorkspace() {
                     : { opacity: 0 }
                 }
               />
-              <button
-                type="button"
-                role="tab"
-                {...getLibraryTabProps(0)}
-                aria-selected={activeTab === "library"}
-                onClick={() => handleTabChange("library")}
+              <TabsTrigger
+                value="library"
                 className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors"
               >
                 Library
-              </button>
-              <button
-                type="button"
-                role="tab"
-                {...getLibraryTabProps(1)}
-                aria-selected={activeTab === "review"}
-                onClick={() => handleTabChange("review")}
+              </TabsTrigger>
+              <TabsTrigger
+                value="review"
                 className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors flex items-center gap-2"
               >
                 Review Queue
@@ -1978,10 +1973,9 @@ export function LibraryWorkspace() {
                     {reviewItems.length}
                   </span>
                 )}
-              </button>
-            </div>
-            {activeTab === "library" ? (
-              <>
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="library">
                 <div className={styles.board}>
                   <div className={styles.catalog}>
                     <div className="space-y-3">
@@ -1994,7 +1988,7 @@ export function LibraryWorkspace() {
                           className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
                           aria-hidden
                         />
-                        <input
+                        <Input
                           id="evidence-search"
                           type="search"
                           name="evidence-search"
@@ -2002,7 +1996,7 @@ export function LibraryWorkspace() {
                           value={searchQuery}
                           onChange={(e) => handleSearchQueryChange(e.target.value)}
                           placeholder="Search evidence…"
-                          className="w-full h-11 pl-9 pr-4 rounded-[6px] bg-inset border border-hairline text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring text-xs font-mono"
+                          className="h-11 pl-9 pr-4 text-xs font-mono"
                         />
                       </div>
 
@@ -2010,21 +2004,21 @@ export function LibraryWorkspace() {
                       <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full justify-between">
                         <div className="flex items-center gap-2 min-w-0 shrink-0">
                           <span className="sr-only">Status:</span>
-                          <select
+                          <Select
                             id="evidence-status-filter"
                             name="evidenceStatusFilter"
                             value={filterStatus}
                             onChange={(e) => handleFilterStatusChange(e.target.value)}
                             data-testid="evidence-status-filter"
                             aria-label="Filter evidence by status"
-                            className="min-h-11 sm:min-h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap bg-inset border border-hairline text-foreground rounded-[6px] px-3 pr-7 py-[13px] sm:py-[9px] leading-4 text-xs font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="min-h-11 sm:min-h-9 min-w-[8.75rem] w-auto max-w-full whitespace-nowrap pr-7 py-[13px] sm:py-[9px] leading-4 text-xs font-mono"
                           >
                             <option value="active">Active</option>
                             <option value="all">All statuses</option>
                             <option value="verified">Verified Only</option>
                             <option value="draft">Draft Only</option>
                             <option value="archived">Archived Only</option>
-                          </select>
+                          </Select>
                         </div>
 
                         <Button
@@ -2262,8 +2256,8 @@ export function LibraryWorkspace() {
                     ) : null}
                   </div>
                 </div>
-              </>
-            ) : (
+            </TabsContent>
+            <TabsContent value="review">
               <div className="grid gap-4" data-testid="duplicate-review-queue">
                 {reviewItems.length === 0 ? (
                   <div className="rounded-xl border-dashed surface-raised text-center p-10 text-muted-foreground text-xs font-mono">
@@ -2516,9 +2510,9 @@ export function LibraryWorkspace() {
                   })
                 )}
               </div>
-            )}
+            </TabsContent>
 
-          </>
+          </Tabs>
         )}
         {activeTab === "library" && isSelectMode && selectedIds.length > 0 && (
           <div
@@ -2689,12 +2683,12 @@ export function LibraryWorkspace() {
                 <label htmlFor="evidence-item-type" className="block text-xs font-mono text-on-surface-variant mb-1">
                   Type
                 </label>
-                <select
+                <Select
                   id="evidence-item-type"
                   name="evidenceType"
                   value={formData.type}
                   onChange={(e) => setFormData({ ...formData, type: e.target.value })}
-                  className="min-h-10 sm:min-h-0 w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                  className="min-h-10 sm:min-h-0 w-full py-1.5 text-xs focus-visible:ring-offset-panel"
                 >
                   <option value="experience">Experience</option>
                   <option value="project">Project</option>
@@ -2702,24 +2696,24 @@ export function LibraryWorkspace() {
                   <option value="education">Education</option>
                   <option value="award">Award</option>
                   <option value="metric">Metric</option>
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label htmlFor="evidence-item-status" className="block text-xs font-mono text-on-surface-variant mb-1">
                   Status
                 </label>
-                <select
+                <Select
                   id="evidence-item-status"
                   name="evidenceStatus"
                   value={formData.status}
                   onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                  className="min-h-10 sm:min-h-0 w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                  className="min-h-10 sm:min-h-0 w-full py-1.5 text-xs focus-visible:ring-offset-panel"
                 >
                   <option value="draft">Draft</option>
                   <option value="verified">Verified</option>
                   <option value="archived">Archived</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -2727,14 +2721,14 @@ export function LibraryWorkspace() {
               <label htmlFor="evidence-item-title" className="block text-xs font-mono text-on-surface-variant mb-1">
                 Title
               </label>
-              <input
+              <Input
                 id="evidence-item-title"
                 name="evidenceTitle"
                 type="text"
                 required
                 value={formData.title}
                 onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                className="min-h-10 sm:min-h-0 w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                className="h-auto min-h-10 sm:min-h-0 py-1.5 text-xs focus-visible:ring-offset-panel"
                 placeholder="e.g. Software Engineer Intern"
               />
             </div>
@@ -2744,13 +2738,13 @@ export function LibraryWorkspace() {
                 <label htmlFor="evidence-item-org" className="block text-xs font-mono text-on-surface-variant mb-1">
                   Organization
                 </label>
-                <input
+                <Input
                   id="evidence-item-org"
                   name="evidenceOrganization"
                   type="text"
                   value={formData.organization}
                   onChange={(e) => setFormData({ ...formData, organization: e.target.value })}
-                  className="min-h-10 sm:min-h-0 w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                  className="h-auto min-h-10 sm:min-h-0 py-1.5 text-xs focus-visible:ring-offset-panel"
                   placeholder="e.g. Stripe"
                 />
               </div>
@@ -2759,13 +2753,13 @@ export function LibraryWorkspace() {
                 <label htmlFor="evidence-item-dates" className="block text-xs font-mono text-on-surface-variant mb-1">
                   Dates
                 </label>
-                <input
+                <Input
                   id="evidence-item-dates"
                   name="evidenceDates"
                   type="text"
                   value={formData.dates}
                   onChange={(e) => setFormData({ ...formData, dates: e.target.value })}
-                  className="min-h-10 sm:min-h-0 w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                  className="h-auto min-h-10 sm:min-h-0 py-1.5 text-xs focus-visible:ring-offset-panel"
                   placeholder="e.g. Jun 29, 2023"
                 />
               </div>
@@ -2775,14 +2769,14 @@ export function LibraryWorkspace() {
               <label htmlFor="evidence-item-summary" className="block text-xs font-mono text-on-surface-variant mb-1">
                 Verified Summary
               </label>
-              <textarea
+              <Textarea
                 id="evidence-item-summary"
                 name="evidenceVerifiedSummary"
                 required
                 rows={3}
                 value={formData.verifiedSummary}
                 onChange={(e) => setFormData({ ...formData, verifiedSummary: e.target.value })}
-                className="w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                className="py-1.5 text-xs focus-visible:ring-offset-panel"
                 placeholder="Detailed summary of verified accomplishment claim..."
               />
             </div>
@@ -2791,13 +2785,13 @@ export function LibraryWorkspace() {
               <label htmlFor="evidence-item-tags" className="block text-xs font-mono text-on-surface-variant mb-1">
                 Tags (Comma-separated)
               </label>
-              <input
+              <Input
                 id="evidence-item-tags"
                 name="evidenceTags"
                 type="text"
                 value={formData.tagsInput}
                 onChange={(e) => setFormData({ ...formData, tagsInput: e.target.value })}
-                className="w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel font-mono"
+                className="h-auto py-1.5 text-xs focus-visible:ring-offset-panel font-mono"
                 placeholder="TypeScript, React, Node.js"
               />
             </div>
@@ -2806,13 +2800,13 @@ export function LibraryWorkspace() {
               <label htmlFor="evidence-item-bullets" className="block text-xs font-mono text-on-surface-variant mb-1">
                 Bullets (One per line)
               </label>
-              <textarea
+              <Textarea
                 id="evidence-item-bullets"
                 name="evidenceBullets"
                 rows={3}
                 value={formData.bulletsInput.join("\n")}
                 onChange={(e) => setFormData({ ...formData, bulletsInput: e.target.value.split("\n") })}
-                className="w-full rounded-[6px] border border-control/70 bg-inset px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel font-mono"
+                className="py-1.5 text-xs focus-visible:ring-offset-panel font-mono"
                 placeholder="Developed high-throughput API endpoints..."
               />
             </div>
