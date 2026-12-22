@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { generateDossier } from "@/lib/company-dossier";
+import { normalizeCompany } from "@/lib/company";
 import { requireUserId } from "@/lib/security/auth-request";
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { sanitizeError } from "@/lib/ai/redact";
@@ -58,27 +59,45 @@ export async function POST(
       return NextResponse.json({ found: true, dossier: existing, stale: false, cooldown: true });
     }
 
+    const canonicalDisplayName = existing?.displayName || normalizeCompany(slug) || slug;
+    const callerCompanyName = parsed.data.companyName?.trim();
+    const hasCallerProviderConfig = Boolean(parsed.data.providerConfig);
+    const hasCallerReferenceNotes = parsed.data.referenceNotes !== undefined;
+    const hasCallerProcessNotes = parsed.data.processNotes !== undefined;
+    const hasCallerNotes = hasCallerReferenceNotes || hasCallerProcessNotes;
+    const hasOverridingCompanyName = Boolean(
+      callerCompanyName &&
+        callerCompanyName.toLowerCase() !== canonicalDisplayName.toLowerCase() &&
+        callerCompanyName.toLowerCase() !== slug.toLowerCase()
+    );
+    const trustedProcessNotes = !hasCallerProcessNotes && Boolean(existing?.processNotes);
+    const effectiveReferenceNotes = parsed.data.referenceNotes ?? existing?.referenceNotes ?? undefined;
+    const effectiveProcessNotes = parsed.data.processNotes ?? existing?.processNotes ?? undefined;
+
     const dossier = await generateDossier({
-      companyName: parsed.data.companyName || existing?.displayName || slug,
+      companyName:
+        hasCallerProviderConfig || hasCallerNotes || hasOverridingCompanyName
+          ? callerCompanyName || canonicalDisplayName
+          : canonicalDisplayName,
       jobTitle: parsed.data.jobTitle,
-      referenceNotes: parsed.data.referenceNotes ?? existing?.referenceNotes ?? undefined,
-      processNotes: parsed.data.processNotes ?? existing?.processNotes ?? undefined,
+      referenceNotes: effectiveReferenceNotes,
+      processNotes: effectiveProcessNotes,
+      ...(trustedProcessNotes ? { trustedProcessNotes: true } : {}),
       providerConfig: parsed.data.providerConfig,
     });
 
-    const isLlm = Boolean(dossier.llmUsed);
-    const hasCustomProvider = Boolean(
-      parsed.data.providerConfig?.baseUrl ||
-        parsed.data.providerConfig?.provider === "custom" ||
-        parsed.data.providerConfig?.provider === "ollama"
-    );
-    const effectiveReferenceNotes = parsed.data.referenceNotes ?? existing?.referenceNotes ?? undefined;
-    const effectiveProcessNotes = parsed.data.processNotes ?? existing?.processNotes ?? undefined;
+    const isLiveLlm = Boolean(dossier.llmUsed) && dossier.source === "llm";
     const hasNotes = Boolean(effectiveReferenceNotes || effectiveProcessNotes);
-    const source = isLlm ? (hasNotes ? "seed+llm" : "llm") : "seed";
+    const source = isLiveLlm ? (hasNotes ? "seed+llm" : "llm") : "seed";
+
+    const shouldPersist =
+      isLiveLlm &&
+      !hasCallerProviderConfig &&
+      !hasCallerNotes &&
+      !hasOverridingCompanyName;
 
     const data = {
-      displayName: dossier.companyName,
+      displayName: shouldPersist ? canonicalDisplayName : dossier.companyName,
       interviewStyle: dossier.interviewStyle as unknown as Prisma.InputJsonValue,
       cultureMetrics: dossier.engineeringCulture as unknown as Prisma.InputJsonValue,
       recentSignals: dossier.recentSignals,
@@ -86,8 +105,8 @@ export async function POST(
       lastUpdated: new Date(),
     };
 
-    if (hasCustomProvider) {
-      // Do not persist results generated from caller-controlled endpoints into the shared dossier cache.
+    if (!shouldPersist) {
+      // Do not persist offline fallbacks or caller-customized/BYOK results into the shared dossier cache.
       return NextResponse.json({
         found: true,
         dossier: { companySlug: slug, ...data },
