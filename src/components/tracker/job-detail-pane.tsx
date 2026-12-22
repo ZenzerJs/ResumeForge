@@ -4,7 +4,7 @@ import { CompanyAvatar } from "@/components/tracker/company-avatar";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchDemoConfig } from "@/components/auth/session-user";
-import { fetchEvidenceCached, fetchResumesCached } from "@/lib/client-cache";
+import { fetchEvidenceCached, fetchMasterResumeCached } from "@/lib/client-cache";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -396,7 +396,7 @@ export function JobDetailPane({
           if (localSource) setLocalMasterTypst(localSource);
           return;
         }
-        const json = await fetchResumesCached<{
+        const json = await fetchMasterResumeCached<{
           success?: boolean;
           data?: Array<{ isMaster?: boolean; typstSource?: string }>;
         }>();
