@@ -38,7 +38,7 @@ import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import type { Gap } from "@/lib/ai/patch-schema";
 import { fetchDemoConfig } from "@/components/auth/session-user";
-import { fetchResumesCached } from "@/lib/client-cache";
+import { fetchMasterResumeCached } from "@/lib/client-cache";
 import { downloadBlob } from "@/lib/utils";
 import { readApiResponse, parseApiError } from "@/lib/api-error";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -164,7 +164,7 @@ export function ApplySheet({
             const demoConfig = await fetchDemoConfig();
             if (cancelled) return;
             if (!demoConfig?.demoMode) {
-              const json = await fetchResumesCached<{
+              const json = await fetchMasterResumeCached<{
                 success?: boolean;
                 data?: { isMaster?: boolean; typstSource?: string }[];
               }>();

@@ -29,7 +29,11 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { EntryButton, EvidencePaper, ImportPanel } from "./evidence-paper";
 import styles from "./library.module.css";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
-import { cachedFetchJson, invalidateEvidenceCache } from "@/lib/client-cache";
+import {
+  cachedFetchJson,
+  EVIDENCE_CACHE_KEY,
+  invalidateEvidenceCache,
+} from "@/lib/client-cache";
 import {
   parseTailorReturnContext,
   type ApplicationAccountScope,
@@ -340,12 +344,20 @@ function writeGuestEvidenceToStorage(items: EvidenceItem[]): void {
   } catch {}
 }
 
+function matchesEvidenceStatus(status: string, filter: string): boolean {
+  return filter === "all"
+    ? true
+    : filter === "active"
+      ? status !== "archived"
+      : status === filter;
+}
+
 export function LibraryWorkspace() {
   const searchParams = useSearchParams();
   const [accountScope, setAccountScope] = useState<ApplicationAccountScope>({
     scopeResolved: false,
   });
-  const [items, setItems] = useState<EvidenceItem[]>([]);
+  const [allItems, setAllItems] = useState<EvidenceItem[]>([]);
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("active");
   const [activeTab, setActiveTab] = useState<"library" | "review">("library");
@@ -463,12 +475,6 @@ export function LibraryWorkspace() {
         active: number;
         total: number;
       } | null = null;
-      const matchesStatus = (status: string, filter: string) =>
-        filter === "all"
-          ? true
-          : filter === "active"
-            ? status !== "archived"
-            : status === filter;
       const tallyCounts = (list: EvidenceItem[]) => {
         const verified = list.filter((i) => i.status === "verified").length;
         const draft = list.filter((i) => i.status === "draft").length;
@@ -480,9 +486,8 @@ export function LibraryWorkspace() {
         initializeDemoSamples();
         const localItems = readGuestEvidenceFromStorage();
         nextCounts = tallyCounts(localItems);
-        loadedItems = localItems.filter((item) => matchesStatus(item.status, filterStatus));
+        loadedItems = localItems;
       } else {
-        const url = filterStatus === "all" ? "/api/evidence" : `/api/evidence?status=${filterStatus}`;
         const json = await cachedFetchJson<{
           success?: boolean;
           data?: EvidenceItem[];
@@ -495,9 +500,9 @@ export function LibraryWorkspace() {
           };
           error?: string;
         }>(
-          url,
+          EVIDENCE_CACHE_KEY,
           async () => {
-            const res = await fetch(url, { signal: controller.signal });
+            const res = await fetch(EVIDENCE_CACHE_KEY, { signal: controller.signal });
             const { ok, data, error } = await readApiResponse<{
               success?: boolean;
               data?: EvidenceItem[];
@@ -537,55 +542,15 @@ export function LibraryWorkspace() {
           } else if (!nextCounts) {
             nextCounts = tallyCounts([...loadedItems, ...extraGuests]);
           }
-          loadedItems = [
-            ...loadedItems,
-            ...extraGuests.filter((item) => matchesStatus(item.status, filterStatus)),
-          ];
-        } else if (!nextCounts && (filterStatus === "all" || filterStatus === "active")) {
+          loadedItems = [...loadedItems, ...extraGuests];
+        } else if (!nextCounts) {
           nextCounts = tallyCounts(loadedItems);
         }
       }
 
-      // Annotate potential duplicate items for the Review Queue unless already dismissed
-      let reviewedSet = new Set<string>();
-      try {
-        const rawReviewed = typeof window !== "undefined" ? localStorage.getItem("rf_reviewed_duplicates") : null;
-        if (rawReviewed) {
-          reviewedSet = new Set(JSON.parse(rawReviewed));
-        }
-      } catch {}
-
-      const earlierByKey = new Map<string, EvidenceItem>();
-      const annotated = loadedItems.map((item) => {
-        const key = `${item.title.trim().toLowerCase()}||${(item.organization || "").trim().toLowerCase()}`;
-        const earlierMatch = earlierByKey.get(key);
-        if (!earlierMatch) {
-          earlierByKey.set(key, item);
-        }
-        if (reviewedSet.has(item.id)) return item;
-        if (item.needsReview) return item;
-        if (earlierMatch) {
-          return {
-            ...item,
-            needsReview: true,
-            duplicateTargetId: earlierMatch.id,
-            exactTitleOrgMatch: true,
-            candidateBullet: item.bullets?.[0]?.text || item.verifiedSummary,
-            existingBullet: earlierMatch.bullets?.[0]?.text || earlierMatch.verifiedSummary,
-          };
-        }
-        return item;
-      });
-
       if (controller.signal.aborted) return;
-      setItems(annotated);
-      if (nextCounts) {
-        setUnfilteredTotal(nextCounts.total);
-      } else if (filterStatus === "all" || filterStatus === "active") {
-        setUnfilteredTotal(annotated.length);
-      } else if (annotated.length > 0) {
-        setUnfilteredTotal((prev) => Math.max(prev ?? 0, annotated.length));
-      }
+      setAllItems(loadedItems);
+      setUnfilteredTotal(nextCounts ? nextCounts.total : loadedItems.length);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       console.error("Failed to fetch evidence items:", err);
@@ -598,7 +563,42 @@ export function LibraryWorkspace() {
         setIsLoading(false);
       }
     }
-  }, [filterStatus]);
+  }, []);
+
+  const items = useMemo(() => {
+    const matching = allItems.filter((item) => matchesEvidenceStatus(item.status, filterStatus));
+    // Annotate potential duplicate items for the Review Queue unless already dismissed
+    let reviewedSet = new Set<string>();
+    try {
+      const rawReviewed =
+        typeof window !== "undefined" ? localStorage.getItem("rf_reviewed_duplicates") : null;
+      if (rawReviewed) {
+        reviewedSet = new Set(JSON.parse(rawReviewed));
+      }
+    } catch {}
+
+    const earlierByKey = new Map<string, EvidenceItem>();
+    return matching.map((item) => {
+      const key = `${item.title.trim().toLowerCase()}||${(item.organization || "").trim().toLowerCase()}`;
+      const earlierMatch = earlierByKey.get(key);
+      if (!earlierMatch) {
+        earlierByKey.set(key, item);
+      }
+      if (reviewedSet.has(item.id)) return item;
+      if (item.needsReview) return item;
+      if (earlierMatch) {
+        return {
+          ...item,
+          needsReview: true,
+          duplicateTargetId: earlierMatch.id,
+          exactTitleOrgMatch: true,
+          candidateBullet: item.bullets?.[0]?.text || item.verifiedSummary,
+          existingBullet: earlierMatch.bullets?.[0]?.text || earlierMatch.verifiedSummary,
+        };
+      }
+      return item;
+    });
+  }, [allItems, filterStatus]);
 
   useEffect(() => {
     void fetchItems(false);
@@ -855,7 +855,7 @@ export function LibraryWorkspace() {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
           setFocusedId(guestItem.id);
-          setItems((prev) => [guestItem, ...prev]);
+          setAllItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
             type: "success",
@@ -885,7 +885,7 @@ export function LibraryWorkspace() {
           const guestItem = buildGuestItem();
           writeGuestEvidenceToStorage([guestItem, ...readGuestEvidenceFromStorage()]);
           setFocusedId(guestItem.id);
-          setItems((prev) => [guestItem, ...prev]);
+          setAllItems((prev) => [guestItem, ...prev]);
           setIsModalOpen(false);
           setNotification({
             type: "success",
@@ -1757,7 +1757,7 @@ export function LibraryWorkspace() {
 
       if (guestItemsToImport.length > 0) {
         writeGuestEvidenceToStorage([...guestItemsToImport, ...readGuestEvidenceFromStorage()]);
-        setItems((prev) => [...guestItemsToImport, ...prev]);
+        setAllItems((prev) => [...guestItemsToImport, ...prev]);
       }
 
       await fetchItems();
@@ -2385,7 +2385,7 @@ export function LibraryWorkspace() {
                                   )
                                 );
                               }
-                              setItems((prev) =>
+                              setAllItems((prev) =>
                                 prev.map((i) =>
                                   i.id === item.id ? { ...i, needsReview: false, status: "verified" } : i
                                 )

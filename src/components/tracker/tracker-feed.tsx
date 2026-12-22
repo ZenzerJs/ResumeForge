@@ -54,7 +54,7 @@ import { fetchDemoConfig, fetchSessionPayload, fetchSessionUser } from "@/compon
 import {
   fetchConnectorStatusCached,
   fetchEvidenceCached,
-  fetchResumesCached,
+  fetchMasterResumeCached,
   invalidateConnectorStatusCache,
 } from "@/lib/client-cache";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -582,7 +582,7 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             guest?: boolean;
             data?: EvidenceItemWithBullets[];
           }>().catch(() => null),
-          fetchResumesCached<{
+          fetchMasterResumeCached<{
             success?: boolean;
             data?: Array<{ isMaster?: boolean; typstSource?: string }>;
           }>().catch(() => null),

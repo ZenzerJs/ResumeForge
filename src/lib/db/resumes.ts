@@ -168,6 +168,18 @@ export async function getMasterResume(userId?: string) {
   });
 }
 
+export async function getMasterResumeText(userId?: string) {
+  return await prisma.resume.findFirst({
+    where: userId ? { userId } : undefined,
+    orderBy: [{ isMaster: "desc" }, { updatedAt: "desc" }],
+    select: {
+      id: true,
+      isMaster: true,
+      typstSource: true,
+    },
+  });
+}
+
 export async function getResumeById(id: string, userId?: string) {
   return await prisma.resume.findFirst({
     where: {
