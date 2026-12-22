@@ -296,6 +296,62 @@ describe("Bulk PDF Evidence Import Optimization", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it("saves valid peers through the authenticated route despite invalid fields and duplicate IDs", async () => {
+      const owner = await createTestUser();
+      const first = makePdfSaveItem(0);
+      const malformed = { ...makePdfSaveItem(1), title: "" };
+      const last = makePdfSaveItem(2);
+      const duplicate = { ...first, title: "Duplicate entry" };
+      const items = [first, malformed, duplicate, last];
+      const storage = createMemoryStorage();
+      const requests: string[][] = [];
+      const fetchImpl: typeof fetch = async (input, init) => {
+        expect(input).toBe("/api/evidence");
+        const parsed = JSON.parse(String(init?.body)) as { items: PdfEvidenceSaveItem[] };
+        requests.push(parsed.items.map((item) => item.title));
+        return evidencePOST(authedRequest(
+          "http://localhost:3000/api/evidence",
+          init ?? {},
+          owner.cookie
+        ));
+      };
+
+      const failed = await persistPdfEvidenceItems(items, {
+        demoMode: false,
+        accountScope: { userId: owner.user.id, demoMode: false, scopeResolved: true },
+        fetchImpl,
+        storage,
+      });
+
+      expect(failed).toEqual([malformed, duplicate]);
+      expect(requests[0]).toEqual(items.map((item) => item.title));
+      expect(requests.at(-1)).toEqual([first.title, last.title]);
+      expect(requests.length).toBeLessThanOrEqual(3);
+      const persisted = await prisma.evidenceItem.findMany({
+        where: { userId: owner.user.id },
+        orderBy: { id: "asc" },
+      });
+      expect(persisted.map((item) => item.id)).toEqual([first.importId, last.importId]);
+      expect(storage.setItem).not.toHaveBeenCalled();
+    });
+
+    it("does not replay a batch if the 400 response does not identify valid failure positions", async () => {
+      const items = [makePdfSaveItem(0), makePdfSaveItem(1)];
+      const fetchImpl = vi.fn(async () => Response.json(
+        { success: false, invalidItemIndices: [0, items.length] },
+        { status: 400 }
+      ));
+
+      const failed = await persistPdfEvidenceItems(items, {
+        demoMode: false,
+        accountScope: { userId: "user-1", demoMode: false, scopeResolved: true },
+        fetchImpl,
+      });
+
+      expect(failed).toEqual(items);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
     it("returns failed items without touching guest storage when authenticated save fails", async () => {
       const items = [makePdfSaveItem(0), makePdfSaveItem(1)];
       const storage = createMemoryStorage();

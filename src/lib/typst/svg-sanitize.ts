@@ -70,6 +70,7 @@ const ALLOWED_SVG_ATTRS = new Set([
   "font-weight",
   "font-style",
   "letter-spacing",
+  "aria-label",
 ]);
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -87,6 +88,78 @@ function isSafeLocalFragment(value: string): boolean {
 function isSafeId(value: string): boolean {
   const trimmed = value.trim();
   return SAFE_ID_PATTERN.test(trimmed) && !trimmed.startsWith("//");
+}
+
+function sanitizeAccessibleLabel(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out.trim();
+}
+
+function deriveLinkLabel(safeHref: string): string {
+  try {
+    const url = new URL(safeHref);
+    const protocol = url.protocol.toLowerCase();
+    if (protocol === "mailto:") {
+      const decoded = decodeURIComponent(url.pathname);
+      const cleaned = sanitizeAccessibleLabel(decoded);
+      return cleaned || safeHref;
+    }
+    if (protocol === "http:" || protocol === "https:") {
+      const raw = `${url.host}${url.pathname}`.replace(/\/+$/, "");
+      const cleaned = sanitizeAccessibleLabel(raw);
+      return cleaned || safeHref;
+    }
+  } catch {
+    return safeHref;
+  }
+  return safeHref;
+}
+
+function getNodeTextContent(node: Node): string {
+  if (node.nodeType === 3) {
+    return node.textContent ?? "";
+  }
+  const children = node.childNodes;
+  if (children && children.length > 0) {
+    let text = "";
+    for (const child of Array.from(children)) {
+      if (child.nodeType === 1 && (child as Element).localName === "desc") {
+        continue;
+      }
+      text += getNodeTextContent(child);
+    }
+    return text;
+  }
+  return typeof node.textContent === "string" ? node.textContent : "";
+}
+
+function hasAccessibleLinkName(el: Element): boolean {
+  const ariaLabel = el.getAttribute("aria-label");
+  if (ariaLabel && sanitizeAccessibleLabel(ariaLabel)) {
+    return true;
+  }
+
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === 1) {
+      const childEl = child as Element;
+      if (childEl.localName === "title" && sanitizeAccessibleLabel(getNodeTextContent(childEl))) {
+        return true;
+      }
+      if (childEl.localName !== "desc" && sanitizeAccessibleLabel(getNodeTextContent(childEl))) {
+        return true;
+      }
+    } else if (child.nodeType === 3 && sanitizeAccessibleLabel(child.textContent ?? "")) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function sanitizePaintOrRefValue(attrName: string, value: string): string | null {
@@ -171,6 +244,16 @@ function sanitizeElementTree(doc: Document, root: Element): void {
         continue;
       }
 
+      if (name === "aria-label") {
+        const cleaned = sanitizeAccessibleLabel(attr.value);
+        if (!cleaned) {
+          el.removeAttribute(name);
+        } else if (cleaned !== attr.value) {
+          el.setAttribute(name, cleaned);
+        }
+        continue;
+      }
+
       if (name === "clip-path" || name === "mask" || name === "fill" || name === "stroke") {
         const safeVal = sanitizePaintOrRefValue(name, attr.value);
         if (safeVal === null) {
@@ -195,6 +278,13 @@ function sanitizeElementTree(doc: Document, root: Element): void {
         if (rawTarget === "_blank") {
           el.setAttribute("target", "_blank");
           el.setAttribute("rel", "noopener noreferrer");
+        }
+        if (!hasAccessibleLinkName(el)) {
+          const label = deriveLinkLabel(safeHref);
+          el.setAttribute("aria-label", label);
+          const titleEl = doc.createElementNS(SVG_NS, "title");
+          titleEl.appendChild(doc.createTextNode(label));
+          el.appendChild(titleEl);
         }
       } else {
         // Keep children inert if the link destination was invalid or unsafe.

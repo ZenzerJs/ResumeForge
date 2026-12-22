@@ -38,18 +38,20 @@ const BatchCreateEvidenceSchema = z
   .array(CreateEvidenceSchema)
   .min(1, "At least one evidence item is required")
   .max(MAX_BATCH_CREATE_ITEMS, `Cannot create more than ${MAX_BATCH_CREATE_ITEMS} items at once`)
-  .refine(
-    (items) => {
-      const seen = new Set<string>();
-      for (const item of items) {
-        if (!item.importId) continue;
-        if (seen.has(item.importId)) return false;
-        seen.add(item.importId);
+  .superRefine((items, context) => {
+    const seen = new Set<string>();
+    items.forEach((item, index) => {
+      if (!item.importId) return;
+      if (seen.has(item.importId)) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "importId"],
+          message: "Duplicate importId values are not allowed in a batch",
+        });
       }
-      return true;
-    },
-    { message: "Duplicate importId values are not allowed in a batch" }
-  );
+      seen.add(item.importId);
+    });
+  });
 
 const PRIVATE_CACHE_HEADERS = {
   "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
@@ -105,11 +107,17 @@ export async function POST(request: Request) {
       const rawItems = Array.isArray(body) ? body : (body as { items?: unknown }).items;
       const batchValidation = BatchCreateEvidenceSchema.safeParse(rawItems);
       if (!batchValidation.success) {
+        // Return only positions from the submitted array, never values or database IDs.
+        const issueIndices = batchValidation.error.issues.map((issue) => issue.path[0]);
+        const invalidItemIndices = issueIndices.every((index) => typeof index === "number")
+          ? [...new Set(issueIndices)]
+          : undefined;
         return NextResponse.json(
           {
             success: false,
             error: "Invalid request payload",
             details: batchValidation.error.flatten(),
+            ...(invalidItemIndices ? { invalidItemIndices } : {}),
           },
           { status: 400 }
         );

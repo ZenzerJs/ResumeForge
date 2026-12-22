@@ -3,9 +3,10 @@
 import React, { useState, useEffect, useCallback, useRef, useId } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useSearchParams } from "next/navigation";
 import { fetchDemoConfig, fetchSessionUser } from "@/components/auth/session-user";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Bot,
   Sparkles,
@@ -137,9 +138,6 @@ export const AiSidebar = React.memo(function AiSidebar({
   const urlJobId = searchParams ? searchParams.get("jobId") : null;
   const [resolvedJobId, setResolvedJobId] = useState<string | null>(urlJobId);
   const [mode, setMode] = useState<"chat" | "tailor">("chat");
-  const { tablistRef: modeTablistRef, getTabProps: getModeTabProps } = useRovingTablist(
-    mode === "chat" ? 0 : 1
-  );
   const onModeChangeRef = useRef(onModeChange);
   onModeChangeRef.current = onModeChange;
   const onRequestExpandRef = useRef(onRequestExpand);
@@ -827,63 +825,63 @@ export const AiSidebar = React.memo(function AiSidebar({
         </div>
       </div>
 
-      {!repairContext && (
-        <div
-          ref={modeTablistRef}
-          className="flex items-center gap-1 border-b border-hairline px-3 py-2"
-          role="tablist"
-          aria-label="AI assistant modes"
-          data-testid="ai-mode-tabs"
-        >
-          <button
-            type="button"
-            role="tab"
-            id="ai-tab-chat"
-            aria-controls="ai-panel-content"
-            {...getModeTabProps(0)}
-            aria-selected={mode === "chat"}
-            data-testid="ai-tab-chat"
-            onClick={() => handleModeChange("chat")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-              mode === "chat"
-                ? "bg-primary text-primary-foreground"
-                : "text-text-secondary hover:text-foreground hover:bg-elevated"
-            }`}
+      <Tabs
+        value={repairContext ? "tailor" : mode}
+        onValueChange={(next) => handleModeChange(next as "chat" | "tailor")}
+        className="flex flex-1 min-h-0 flex-col"
+      >
+        {!repairContext && (
+          <TabsList
+            className="flex items-center gap-1 border-b border-hairline px-3 py-2"
+            aria-label="AI assistant modes"
+            data-testid="ai-mode-tabs"
           >
-            Chat
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="ai-tab-tailor"
-            aria-controls="ai-panel-content"
-            {...getModeTabProps(1)}
-            aria-selected={mode === "tailor"}
-            data-testid="ai-tab-tailor"
-            onClick={() => handleModeChange("tailor")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-              mode === "tailor"
-                ? "bg-primary text-primary-foreground"
-                : "text-text-secondary hover:text-foreground hover:bg-elevated"
-            }`}
-          >
-            Tailor
-          </button>
-        </div>
-      )}
+            <TabsTrigger
+              value="chat"
+              data-testid="ai-tab-chat"
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                mode === "chat"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-text-secondary hover:text-foreground hover:bg-elevated"
+              }`}
+            >
+              Chat
+            </TabsTrigger>
+            <TabsTrigger
+              value="tailor"
+              data-testid="ai-tab-tailor"
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                mode === "tailor"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-text-secondary hover:text-foreground hover:bg-elevated"
+              }`}
+            >
+              Tailor
+            </TabsTrigger>
+          </TabsList>
+        )}
 
-      {mode === "chat" && !repairContext ? (
-        isPublicDemo ? (
-          <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="chat-panel">
-            <p className="text-sm leading-relaxed text-text-secondary">
-              Career Assistant chat is unavailable in the public demo. Use the Tailor tab or grade your local draft in Preview.
-            </p>
-          </div>
-        ) : (
-          <ChatPanel typstSource={source} jobId={resolvedJobId ?? urlJobId} />
-        )
-      ) : (
-      <div className="flex flex-1 min-h-0 flex-col overflow-y-auto p-4 gap-4">
+        {!repairContext && (
+          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">
+            {isPublicDemo ? (
+              <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="chat-panel">
+                <p className="text-sm leading-relaxed text-text-secondary">
+                  Career Assistant chat is unavailable in the public demo. Use the Tailor tab or grade your local draft in Preview.
+                </p>
+              </div>
+            ) : (
+              <ChatPanel typstSource={source} jobId={resolvedJobId ?? urlJobId} />
+            )}
+          </TabsContent>
+        )}
+
+        <TabsContent
+          value="tailor"
+          {...(repairContext
+            ? { role: undefined, "aria-labelledby": undefined, tabIndex: undefined }
+            : {})}
+          className="flex flex-1 min-h-0 flex-col overflow-y-auto p-4 gap-4"
+        >
         {/* Task 10.5: Typst Repair Assist Mode Card */}
         {repairContext && (
           <div className="rounded-lg border border-status-warning/40 bg-status-warning/15 p-3.5 text-xs text-foreground shadow-md space-y-3">
@@ -1094,7 +1092,7 @@ export const AiSidebar = React.memo(function AiSidebar({
           <label htmlFor={jdTextareaId} className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
             Job Description
           </label>
-          <textarea
+          <Textarea
             id={jdTextareaId}
             name="jobDescription"
             rows={6}
@@ -1105,7 +1103,7 @@ export const AiSidebar = React.memo(function AiSidebar({
               setNoKeyError(false);
             }}
             placeholder={"Paste the job posting here…\n\n(or navigate to a job in the Tracker and click Copy JD to auto-fill)"}
-            className="w-full bg-inset border border-hairline rounded-lg p-3 text-xs text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none font-mono leading-relaxed"
+            className="rounded-lg p-3 text-xs placeholder-text-muted resize-none font-mono leading-relaxed"
           />
         </div>
 
@@ -1343,8 +1341,8 @@ export const AiSidebar = React.memo(function AiSidebar({
             </Link>
           </div>
         )}
-      </div>
-      )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 });

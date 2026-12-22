@@ -2,10 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   H1BSponsorshipIntelSchema,
   CompanyFundingIntelSchema,
-  EnrichedCompanyDossierSchema,
 } from "@packages/schema/companyIntel";
 import {
-  normalizeCompanyIntel,
   enrichJobCardWithIntel,
   formatFundingBadge,
   formatH1BBadge,

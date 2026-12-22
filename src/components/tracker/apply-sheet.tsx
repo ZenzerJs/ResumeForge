@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { Select } from "@/components/ui/select";
 import {
   Briefcase,
   Download,
@@ -38,7 +39,7 @@ import { resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import type { Gap } from "@/lib/ai/patch-schema";
 import { fetchDemoConfig } from "@/components/auth/session-user";
-import { fetchResumesCached } from "@/lib/client-cache";
+import { fetchMasterResumeCached } from "@/lib/client-cache";
 import { downloadBlob } from "@/lib/utils";
 import { readApiResponse, parseApiError } from "@/lib/api-error";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
@@ -164,7 +165,7 @@ export function ApplySheet({
             const demoConfig = await fetchDemoConfig();
             if (cancelled) return;
             if (!demoConfig?.demoMode) {
-              const json = await fetchResumesCached<{
+              const json = await fetchMasterResumeCached<{
                 success?: boolean;
                 data?: { isMaster?: boolean; typstSource?: string }[];
               }>();
@@ -607,10 +608,10 @@ export function ApplySheet({
           {(job.variants?.length ?? 0) > 0 && (
             <label className="block text-xs text-muted-foreground">
               Sent variant
-              <select
+              <Select
                 id={`apply-sheet-variant-${job.id}`}
                 name="sentVariantId"
-                className="mt-1 w-full rounded border border-hairline bg-inset px-2 py-1.5 text-xs text-foreground"
+                className="mt-1 w-full rounded px-2 py-1.5 text-xs"
                 value={selectedVariantId ?? ""}
                 aria-label="Sent variant"
                 data-testid="apply-sheet-variant-select"
@@ -622,7 +623,7 @@ export function ApplySheet({
                 {job.variants?.map((variant) => (
                   <option key={variant.id} value={variant.id}>{variant.variantTitle}</option>
                 ))}
-              </select>
+              </Select>
               {variantError && (
                 <span className="mt-1 block text-xs text-status-danger" role="alert">{variantError}</span>
               )}
