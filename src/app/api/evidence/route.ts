@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { createEvidenceItem, getEvidenceItemById, getEvidenceItems, getEvidenceStatusCounts } from "@/lib/db/evidence";
+import {
+  createEvidenceItem,
+  createEvidenceItemsBatch,
+  EvidenceImportConflictError,
+  getEvidenceItemById,
+  getEvidenceItems,
+  getEvidenceStatusCounts,
+} from "@/lib/db/evidence";
 import { sanitizeError } from "@/lib/ai/redact";
 import { getRequestUserId, requireUserId } from "@/lib/security/auth-request";
+
+const MAX_BATCH_CREATE_ITEMS = 100;
 
 const BulletSchema = z.object({
   text: z.string().min(1, "Bullet text is required"),
@@ -24,6 +33,23 @@ const CreateEvidenceSchema = z.object({
   status: z.enum(["verified", "draft", "archived"]).optional(),
   bullets: z.array(BulletSchema).optional(),
 });
+
+const BatchCreateEvidenceSchema = z
+  .array(CreateEvidenceSchema)
+  .min(1, "At least one evidence item is required")
+  .max(MAX_BATCH_CREATE_ITEMS, `Cannot create more than ${MAX_BATCH_CREATE_ITEMS} items at once`)
+  .refine(
+    (items) => {
+      const seen = new Set<string>();
+      for (const item of items) {
+        if (!item.importId) continue;
+        if (seen.has(item.importId)) return false;
+        seen.add(item.importId);
+      }
+      return true;
+    },
+    { message: "Duplicate importId values are not allowed in a batch" }
+  );
 
 const PRIVATE_CACHE_HEADERS = {
   "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
@@ -71,6 +97,64 @@ export async function POST(request: Request) {
     if (userId instanceof NextResponse) return userId;
 
     const body = await request.json();
+    const isBatch =
+      Array.isArray(body) ||
+      (body !== null && typeof body === "object" && "items" in body);
+
+    if (isBatch) {
+      const rawItems = Array.isArray(body) ? body : (body as { items?: unknown }).items;
+      const batchValidation = BatchCreateEvidenceSchema.safeParse(rawItems);
+      if (!batchValidation.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Invalid request payload",
+            details: batchValidation.error.flatten(),
+          },
+          { status: 400 }
+        );
+      }
+
+      const inputs = batchValidation.data.map(({ importId, ...payload }) => ({
+        ...payload,
+        ...(importId ? { id: importId } : {}),
+        userId,
+      }));
+
+      try {
+        const { items, createdCount } = await createEvidenceItemsBatch(inputs, userId);
+        return NextResponse.json(
+          { success: true, data: items },
+          { status: createdCount > 0 ? 201 : 200 }
+        );
+      } catch (error) {
+        if (error instanceof EvidenceImportConflictError) {
+          return NextResponse.json(
+            { success: false, error: "Evidence import could not be saved." },
+            { status: 409 }
+          );
+        }
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+          const explicitIds = inputs
+            .map((item) => item.id)
+            .filter((id): id is string => Boolean(id));
+          if (explicitIds.length === inputs.length) {
+            const existingItems = await Promise.all(
+              explicitIds.map((id) => getEvidenceItemById(id, userId))
+            );
+            if (existingItems.every((item): item is NonNullable<typeof item> => Boolean(item))) {
+              return NextResponse.json({ success: true, data: existingItems }, { status: 200 });
+            }
+          }
+          return NextResponse.json(
+            { success: false, error: "Evidence import could not be saved." },
+            { status: 409 }
+          );
+        }
+        throw error;
+      }
+    }
+
     const validation = CreateEvidenceSchema.safeParse(body);
 
     if (!validation.success) {

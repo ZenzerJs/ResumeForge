@@ -340,6 +340,117 @@ function writeGuestEvidenceToStorage(items: EvidenceItem[]): void {
   } catch {}
 }
 
+const PDF_EVIDENCE_BATCH_SIZE = 100;
+
+export function appendGuestEvidenceItemsToStorage(
+  items: PdfEvidenceSaveItem[],
+  storage?: Pick<Storage, "getItem" | "setItem">
+): EvidenceItem[] {
+  const targetStorage = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  if (!targetStorage) {
+    throw new Error("Local evidence storage is unavailable.");
+  }
+
+  const stored = JSON.parse(targetStorage.getItem("resumeforge_guest_evidence") ?? "[]");
+  if (!Array.isArray(stored)) {
+    throw new Error("Invalid local evidence storage.");
+  }
+
+  const existingIds = new Set<string>();
+  for (const entry of stored) {
+    if (entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string") {
+      existingIds.add(entry.id);
+    }
+  }
+
+  const now = new Date().toISOString();
+  const newGuestItems: EvidenceItem[] = [];
+
+  for (const item of items) {
+    const { importId, ...payload } = item;
+    const id = `guest-evi-${importId}`;
+    if (existingIds.has(id)) continue;
+    existingIds.add(id);
+    newGuestItems.push({
+      ...payload,
+      id,
+      userId: "guest",
+      createdAt: now,
+      updatedAt: now,
+      bullets: item.bullets.map((bullet, index) => ({
+        ...bullet,
+        id: `${id}-bullet-${index}`,
+        orderIndex: index,
+      })),
+    });
+  }
+
+  if (newGuestItems.length > 0) {
+    targetStorage.setItem(
+      "resumeforge_guest_evidence",
+      JSON.stringify([...newGuestItems, ...stored])
+    );
+  }
+
+  return newGuestItems;
+}
+
+export async function persistPdfEvidenceItems(
+  items: PdfEvidenceSaveItem[],
+  options: {
+    demoMode: boolean;
+    accountScope: ApplicationAccountScope;
+    fetchImpl?: typeof fetch;
+    storage?: Pick<Storage, "getItem" | "setItem">;
+  }
+): Promise<PdfEvidenceSaveItem[]> {
+  if (items.length === 0) return [];
+
+  const { demoMode, accountScope, fetchImpl = fetch, storage } = options;
+
+  if (!demoMode) {
+    const failed: PdfEvidenceSaveItem[] = [];
+    const guestFallbackItems: PdfEvidenceSaveItem[] = [];
+
+    for (let offset = 0; offset < items.length; offset += PDF_EVIDENCE_BATCH_SIZE) {
+      const batch = items.slice(offset, offset + PDF_EVIDENCE_BATCH_SIZE);
+      try {
+        const response = await fetchImpl("/api/evidence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: batch }),
+        });
+        const { ok, data } = await readApiResponse<{ success?: boolean }>(response);
+        if (ok && data?.success) continue;
+        if (response.status === 401 && !accountScope.userId && accountScope.scopeResolved !== false) {
+          guestFallbackItems.push(...batch);
+          continue;
+        }
+        failed.push(...batch);
+      } catch {
+        failed.push(...batch);
+      }
+    }
+
+    if (guestFallbackItems.length > 0) {
+      try {
+        appendGuestEvidenceItemsToStorage(guestFallbackItems, storage);
+      } catch {
+        failed.push(...guestFallbackItems);
+      }
+    }
+
+    return failed;
+  }
+
+  try {
+    appendGuestEvidenceItemsToStorage(items, storage);
+    return [];
+  } catch {
+    return items;
+  }
+}
+
 export function LibraryWorkspace() {
   const searchParams = useSearchParams();
   const [accountScope, setAccountScope] = useState<ApplicationAccountScope>({
@@ -1613,47 +1724,10 @@ export function LibraryWorkspace() {
   const handlePdfIngestComplete = async (items: PdfEvidenceSaveItem[]) => {
     setNotification(null);
     const { demoMode } = await fetchDemoConfig();
-    const failed: PdfEvidenceSaveItem[] = [];
-
-    for (const item of items) {
-      try {
-        if (!demoMode) {
-          const response = await fetch("/api/evidence", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(item),
-          });
-          const { ok, data } = await readApiResponse<{ success?: boolean }>(response);
-          if (ok && data?.success) continue;
-          if (response.status !== 401 || accountScope.userId || accountScope.scopeResolved === false) {
-            failed.push(item);
-            continue;
-          }
-        }
-
-        const stored = JSON.parse(localStorage.getItem("resumeforge_guest_evidence") ?? "[]");
-        if (!Array.isArray(stored)) throw new Error("Invalid local evidence storage.");
-        const { importId, ...payload } = item;
-        const id = `guest-evi-${importId}`;
-        if (stored.some((entry) => entry?.id === id)) continue;
-        const now = new Date().toISOString();
-        const guestItem = {
-          ...payload,
-          id,
-          userId: "guest",
-          createdAt: now,
-          updatedAt: now,
-          bullets: item.bullets.map((bullet, index) => ({
-            ...bullet,
-            id: `${id}-bullet-${index}`,
-            orderIndex: index,
-          })),
-        };
-        localStorage.setItem("resumeforge_guest_evidence", JSON.stringify([guestItem, ...stored]));
-      } catch {
-        failed.push(item);
-      }
-    }
+    const failed = await persistPdfEvidenceItems(items, {
+      demoMode,
+      accountScope,
+    });
 
     const savedCount = items.length - failed.length;
     const draftCount = items.filter((item) => item.status === "draft").length - failed.filter((item) => item.status === "draft").length;
