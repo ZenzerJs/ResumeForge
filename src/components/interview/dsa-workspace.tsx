@@ -2,13 +2,16 @@
 
 import React, { useState, useEffect, useRef, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
-import {
-  recommendProblemsForJob,
-  type DsaProblem,
-  type DsaLanguage,
-  type DsaRecommendation,
+import type {
+  DsaProblem,
+  DsaLanguage,
+  DsaRecommendation,
 } from "@/lib/dsa-problems";
-import { listSandboxProblems } from "@/lib/sandbox-problems";
+import {
+  SANDBOX_PROBLEM_INDEX,
+  findSandboxProblemMeta,
+  loadSandboxProblemBySlug,
+} from "@/lib/sandbox-problem-index";
 import { executeDsaCode, type DsaExecutionSummary } from "@/lib/dsa-runner";
 import {
   askSocraticCoach,
@@ -36,7 +39,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const SANDBOX_PROBLEMS = listSandboxProblems();
+const DEFAULT_PROBLEM_SLUG = SANDBOX_PROBLEM_INDEX[0].slug;
 
 const FILE_EXT: Record<DsaLanguage, string> = {
   javascript: "js",
@@ -52,21 +55,25 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const queryProblem = searchParams.get("problem");
   const queryJd = searchParams.get("jd");
 
-  const [selectedProblem, setSelectedProblem] = useState<DsaProblem>(() => {
+  const [selectedSlug, setSelectedSlug] = useState<string>(() => {
     if (queryProblem) {
-      const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
-      if (match) return match;
+      const match = findSandboxProblemMeta(queryProblem);
+      if (match) return match.slug;
     }
-    return SANDBOX_PROBLEMS[0];
+    return DEFAULT_PROBLEM_SLUG;
   });
+  const [selectedProblem, setSelectedProblem] = useState<DsaProblem | null>(null);
+  const [problemLoadError, setProblemLoadError] = useState<string | null>(null);
   const [missingProblemSlug, setMissingProblemSlug] = useState<string | null>(() => {
     if (!queryProblem) return null;
-    const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
+    const match = findSandboxProblemMeta(queryProblem);
     return match ? null : queryProblem;
   });
 
   const [selectedLanguage, setSelectedLanguage] = useState<DsaLanguage>("javascript");
-  const [code, setCode] = useState<string>(() => selectedProblem.starterCode.javascript);
+  const selectedLanguageRef = useRef<DsaLanguage>(selectedLanguage);
+  selectedLanguageRef.current = selectedLanguage;
+  const [code, setCode] = useState<string>("");
   const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
   const [jdInput, setJdInput] = useState<string>(() => queryJd || "");
   const [recommendations, setRecommendations] = useState<DsaRecommendation[]>([]);
@@ -85,6 +92,8 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const [, startTransition] = useTransition();
   const gutterRef = useRef<HTMLDivElement>(null);
   const runAbortRef = useRef<AbortController | null>(null);
+  const problemLoadSeqRef = useRef(0);
+  const lastAppliedQueryProblemRef = useRef<string | null>(queryProblem);
   const [tabIndentMode, setTabIndentMode] = useState<boolean>(true);
 
   useEffect(() => {
@@ -93,44 +102,63 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     };
   }, []);
 
-  // If query parameters arrive after initial mount
+  // Load full problem payload on demand whenever selectedSlug changes
   useEffect(() => {
-    if (queryProblem) {
-      const match = SANDBOX_PROBLEMS.find((p) => p.slug === queryProblem || p.id === queryProblem);
+    const seq = ++problemLoadSeqRef.current;
+    setProblemLoadError(null);
+
+    void loadSandboxProblemBySlug(selectedSlug)
+      .then((loaded) => {
+        if (problemLoadSeqRef.current !== seq) return;
+        if (!loaded) {
+          setProblemLoadError(`Problem "${selectedSlug}" could not be loaded.`);
+          return;
+        }
+        setSelectedProblem(loaded);
+        setCode(loaded.starterCode[selectedLanguageRef.current]);
+      })
+      .catch(() => {
+        if (problemLoadSeqRef.current !== seq) return;
+        setProblemLoadError("Unable to load problem catalog. Please refresh and try again.");
+      });
+  }, [selectedSlug]);
+
+  // If query parameters arrive or change after initial mount
+  useEffect(() => {
+    if (queryProblem && queryProblem !== lastAppliedQueryProblemRef.current) {
+      lastAppliedQueryProblemRef.current = queryProblem;
+      const match = findSandboxProblemMeta(queryProblem);
       if (match) {
         setMissingProblemSlug(null);
-        if (match.slug !== selectedProblem.slug) {
-          setSelectedProblem(match);
-          setCode(match.starterCode[selectedLanguage]);
-          setRevealedHints({});
-          setExecutionSummary(null);
-          setActiveTestCaseIndex(0);
-          setCoachStage("CLARIFICATION");
-          setCoachMessages([]);
-          setCoachError(null);
-          setScorecard(null);
-          setAuditError(null);
-        }
+        setSelectedSlug(match.slug);
+        setRevealedHints({});
+        setExecutionSummary(null);
+        setActiveTestCaseIndex(0);
+        setCoachStage("CLARIFICATION");
+        setCoachMessages([]);
+        setCoachError(null);
+        setScorecard(null);
+        setAuditError(null);
       } else {
         setMissingProblemSlug(queryProblem);
       }
     }
     if (queryJd && !jdInput) {
       setJdInput(queryJd);
-      const recs = recommendProblemsForJob(queryJd, 5);
-      setRecommendations(recs);
+      void import("@/lib/dsa-problems").then((mod) => {
+        setRecommendations(mod.recommendProblemsForJob(queryJd, 5));
+      });
     }
-  }, [queryProblem, queryJd, selectedLanguage, selectedProblem.slug, jdInput]);
+  }, [queryProblem, queryJd, jdInput]);
 
   const handleSelectProblem = (slug: string) => {
-    const next = SANDBOX_PROBLEMS.find((p) => p.slug === slug);
+    const next = findSandboxProblemMeta(slug);
     if (!next) return;
     runAbortRef.current?.abort();
     runAbortRef.current = null;
     setIsRunning(false);
     setMissingProblemSlug(null);
-    setSelectedProblem(next);
-    setCode(next.starterCode[selectedLanguage]);
+    setSelectedSlug(next.slug);
     setRevealedHints({});
     setExecutionSummary(null);
     setActiveTestCaseIndex(0);
@@ -146,7 +174,9 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     runAbortRef.current = null;
     setIsRunning(false);
     setSelectedLanguage(lang);
-    setCode(selectedProblem.starterCode[lang]);
+    if (selectedProblem) {
+      setCode(selectedProblem.starterCode[lang]);
+    }
     setExecutionSummary(null);
     setCoachError(null);
     setScorecard(null);
@@ -157,15 +187,18 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     runAbortRef.current?.abort();
     runAbortRef.current = null;
     setIsRunning(false);
-    setCode(selectedProblem.starterCode[selectedLanguage]);
+    if (selectedProblem) {
+      setCode(selectedProblem.starterCode[selectedLanguage]);
+    }
     setExecutionSummary(null);
     setCoachError(null);
     setScorecard(null);
     setAuditError(null);
   };
 
-  const handleRecommend = () => {
+  const handleRecommend = async () => {
     if (!jdInput.trim()) return;
+    const { recommendProblemsForJob } = await import("@/lib/dsa-problems");
     const recs = recommendProblemsForJob(jdInput, 5);
     setRecommendations(recs);
   };
@@ -179,7 +212,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
 
   const handleAskCoach = async () => {
     const trimmed = coachInput.trim();
-    if (!trimmed || isAskingCoach) return;
+    if (!trimmed || isAskingCoach || !selectedProblem) return;
     setIsAskingCoach(true);
     setCoachError(null);
     const userMsg: DsaChatMessage = {
@@ -222,7 +255,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   };
 
   const handleAuditScorecard = async () => {
-    if (!executionSummary || isAuditing) return;
+    if (!executionSummary || isAuditing || !selectedProblem) return;
     setIsAuditing(true);
     setAuditError(null);
     try {
@@ -248,7 +281,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   };
 
   const handleRun = async () => {
-    if (isRunning) return;
+    if (isRunning || !selectedProblem) return;
     runAbortRef.current?.abort();
     const controller = new AbortController();
     runAbortRef.current = controller;
@@ -310,6 +343,23 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
+  if (!selectedProblem) {
+    return (
+      <div
+        className={cn(
+          "flex flex-col items-center justify-center bg-rf-bg p-8 text-xs font-mono text-muted-foreground",
+          embedded ? "min-h-0 flex-1" : "min-h-screen"
+        )}
+      >
+        {problemLoadError ? (
+          <span className="text-status-danger">{problemLoadError}</span>
+        ) : (
+          <span>Loading problem…</span>
+        )}
+      </div>
+    );
+  }
+
   const activeTestCase = selectedProblem.testCases[activeTestCaseIndex] || selectedProblem.testCases[0];
   const activeResult = executionSummary?.results[activeTestCaseIndex];
   const lineCount = Math.max(code.split("\n").length, 1);
@@ -336,7 +386,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
               onChange={(e) => handleSelectProblem(e.target.value)}
               className={cn(selectClass, "w-full max-w-[16rem] truncate sm:w-auto sm:max-w-xs")}
             >
-              {SANDBOX_PROBLEMS.map((problem) => (
+              {SANDBOX_PROBLEM_INDEX.map((problem) => (
                 <option key={problem.slug} value={problem.slug}>
                   {problem.title} ({problem.difficulty})
                 </option>

@@ -23,8 +23,17 @@ import {
   getAllCompanies,
 } from "@/lib/practice/practice-curriculum";
 import { ALL_QUESTIONS } from "@/lib/interview/questionDatabase";
+import { ALL_QUESTION_SUMMARIES } from "@/lib/interview/questionIndex";
+import { QUESTION_RUBRICS, getQuestionRubric } from "@/lib/interview/questionRubrics";
+import { listSandboxProblems } from "@/lib/sandbox-problems";
+import {
+  SANDBOX_PROBLEM_INDEX,
+  SANDBOX_PROBLEM_SLUGS,
+  loadSandboxProblemBySlug,
+} from "@/lib/sandbox-problem-index";
 import {
   InterviewHub,
+  PRACTICE_PROBLEMS_PAGE_SIZE,
   TRACK_FILTERS,
   filterInterviewQuestions,
   formatQuestionCountText,
@@ -173,5 +182,51 @@ describe("Practice Curriculum & Pattern Library", () => {
     const workspaceHtml = renderToStaticMarkup(React.createElement(PracticeWorkspace));
     expect(workspaceHtml).toContain("Core algorithmic patterns, system design, and online assessments");
     expect(workspaceHtml).not.toMatch(/NeetCode/i);
+  });
+
+  it("paginates initial InterviewHub render to a bounded first page while preserving total count", () => {
+    const hubHtml = renderToStaticMarkup(React.createElement(InterviewHub));
+    const renderedCards = hubHtml.match(/data-testid="interview-hub-problem-card"/g) ?? [];
+    expect(renderedCards.length).toBe(PRACTICE_PROBLEMS_PAGE_SIZE);
+    expect(renderedCards.length).toBeLessThan(ALL_QUESTION_SUMMARIES.length);
+    expect(hubHtml).toContain('data-testid="interview-hub-load-more"');
+    expect(hubHtml).toContain(
+      `Showing ${PRACTICE_PROBLEMS_PAGE_SIZE} of ${ALL_QUESTION_SUMMARIES.length} problems`
+    );
+  });
+
+  it("keeps lightweight question index and lazy rubrics in sync with ALL_QUESTIONS", () => {
+    expect(ALL_QUESTION_SUMMARIES.length).toBe(ALL_QUESTIONS.length);
+    for (const q of ALL_QUESTIONS) {
+      const rubric = getQuestionRubric(q.id);
+      expect(rubric).toBeDefined();
+      expect(rubric?.rubricGuide).toBe(q.rubricGuide);
+      expect(QUESTION_RUBRICS[q.id]?.spaceComplexity).toBe(q.spaceComplexity);
+    }
+  });
+
+  it("keeps SANDBOX_PROBLEM_INDEX in sync with listSandboxProblems and dynamically loads problems by slug", async () => {
+    const fullCatalog = listSandboxProblems();
+    expect(SANDBOX_PROBLEM_INDEX.length).toBe(fullCatalog.length);
+    expect(SANDBOX_PROBLEM_SLUGS.size).toBe(fullCatalog.length);
+
+    for (let i = 0; i < fullCatalog.length; i++) {
+      expect(SANDBOX_PROBLEM_INDEX[i].id).toBe(fullCatalog[i].id);
+      expect(SANDBOX_PROBLEM_INDEX[i].slug).toBe(fullCatalog[i].slug);
+      expect(SANDBOX_PROBLEM_INDEX[i].title).toBe(fullCatalog[i].title);
+      expect(SANDBOX_PROBLEM_INDEX[i].difficulty).toBe(fullCatalog[i].difficulty);
+      expect(SANDBOX_PROBLEM_INDEX[i].pattern).toBe(fullCatalog[i].pattern);
+    }
+
+    const dsaLoaded = await loadSandboxProblemBySlug("two-sum");
+    expect(dsaLoaded?.slug).toBe("two-sum");
+    expect(dsaLoaded?.starterCode.javascript).toContain("twoSum");
+
+    const practiceLoaded = await loadSandboxProblemBySlug("valid-palindrome");
+    expect(practiceLoaded?.slug).toBe("valid-palindrome");
+    expect(practiceLoaded?.starterCode.javascript).toContain("isPalindrome");
+
+    const missing = await loadSandboxProblemBySlug("non-existent-slug");
+    expect(missing).toBeNull();
   });
 });

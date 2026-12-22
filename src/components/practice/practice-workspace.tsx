@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Briefcase, Sparkles } from "lucide-react";
-import { ALL_QUESTIONS, COMPANY_LOGOS } from "@/lib/interview/questionDatabase";
+import { ALL_QUESTION_SUMMARIES, COMPANY_LOGOS } from "@/lib/interview/questionIndex";
 import { AppShell } from "@/components/design-system/app-shell";
 import { WorkspaceArt } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
@@ -109,9 +109,9 @@ export function describePracticeQuestionScope(
   if (!job) {
     return {
       kind: "general",
-      count: ALL_QUESTIONS.length,
+      count: ALL_QUESTION_SUMMARIES.length,
       companyName: null,
-      message: `Showing general question bank (${ALL_QUESTIONS.length} questions).`,
+      message: `Showing general question bank (${ALL_QUESTION_SUMMARIES.length} questions).`,
     };
   }
   const norm = job.company.trim().toLowerCase();
@@ -125,7 +125,7 @@ export function describePracticeQuestionScope(
       )
     : undefined;
   const companyCount = matchedCompany
-    ? ALL_QUESTIONS.filter((q) => q.companyTags.includes(matchedCompany.slug)).length
+    ? ALL_QUESTION_SUMMARIES.filter((q) => q.companyTags.includes(matchedCompany.slug)).length
     : 0;
 
   if (matchedCompany && companyCount > 0) {
@@ -139,9 +139,9 @@ export function describePracticeQuestionScope(
 
   return {
     kind: "general",
-    count: ALL_QUESTIONS.length,
+    count: ALL_QUESTION_SUMMARIES.length,
     companyName: null,
-    message: `Showing general question bank (${ALL_QUESTIONS.length} questions) — no role- or company-specific question set is on file for ${job.roleTitle} at ${job.company}.`,
+    message: `Showing general question bank (${ALL_QUESTION_SUMMARIES.length} questions) — no role- or company-specific question set is on file for ${job.roleTitle} at ${job.company}.`,
   };
 }
 
