@@ -1360,67 +1360,163 @@ export interface CleanupStalePositionsOptions {
 export async function cleanupStalePositions(options: CleanupStalePositionsOptions = {}) {
   const now = options.now ?? new Date();
   const maxAgeDays = options.maxAgeDays ?? jobMaxAgeDays();
-  // Bounded pages keep memory independent of catalog and history size.
-  const expired = { jobs: 0, ingestedJobs: 0, discoveredJobs: 0 };
-  const preserved = { applications: 0, variants: 0, coverLetters: 0, proposalBatches: 0, linkedIngestedJobs: 0 };
+  const cutoff = new Date(now.getTime() - maxAgeDays * 86_400_000);
   const pageSize = 500;
-  for (let cursor: string | undefined; ;) {
-    const rows = await prisma.job.findMany({
-      orderBy: { id: "asc" },
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: pageSize,
-      select: {
-        id: true,
-        notes: true,
-        createdAt: true,
-        _count: { select: { applications: true, variants: true, coverLetters: true, patchProposalBatches: true } },
-      },
-    });
-    for (const j of rows) {
-      if (isBoardEligible(extractPostingDateFromNotes(j.notes), j.createdAt, now, maxAgeDays)) continue;
-      expired.jobs++;
-      if (j._count?.applications) preserved.applications++;
-      if (j._count?.variants) preserved.variants++;
-      if (j._count?.coverLetters) preserved.coverLetters++;
-      if (j._count?.patchProposalBatches) preserved.proposalBatches++;
+
+  const auditJobs = async () => {
+    const expiredIndexedWhere: Prisma.JobWhereInput = {
+      OR: [
+        { postedAt: { lt: cutoff } },
+        { AND: [{ postedAt: { gt: now } }, { createdAt: { lt: cutoff } }] },
+        { AND: [{ postedAt: null }, { notes: null }, { createdAt: { lt: cutoff } }] },
+      ],
+    };
+
+    const scanLegacyExpiredJobIds = async (): Promise<string[]> => {
+      const legacyExpiredIds: string[] = [];
+      for (let cursorId: string | undefined; ;) {
+        const rows = await prisma.job.findMany({
+          where: {
+            postedAt: null,
+            notes: { not: null },
+            ...(cursorId ? { id: { gt: cursorId } } : {}),
+          },
+          orderBy: { id: "asc" },
+          take: pageSize,
+          select: { id: true, notes: true, createdAt: true },
+        });
+        for (const j of rows) {
+          if (!isBoardEligible(extractPostingDateFromNotes(j.notes), j.createdAt, now, maxAgeDays)) {
+            legacyExpiredIds.push(j.id);
+          }
+        }
+        if (rows.length < pageSize) break;
+        cursorId = rows[rows.length - 1].id;
+      }
+      return legacyExpiredIds;
+    };
+
+    const [
+      indexedExpired,
+      indexedApplications,
+      indexedVariants,
+      indexedCoverLetters,
+      indexedProposalBatches,
+      legacyExpiredIds,
+    ] = await Promise.all([
+      prisma.job.count({ where: expiredIndexedWhere }),
+      prisma.job.count({ where: { AND: [expiredIndexedWhere, { applications: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredIndexedWhere, { variants: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredIndexedWhere, { coverLetters: { some: {} } }] } }),
+      prisma.job.count({ where: { AND: [expiredIndexedWhere, { patchProposalBatches: { some: {} } }] } }),
+      scanLegacyExpiredJobIds(),
+    ]);
+
+    const jobs = indexedExpired + legacyExpiredIds.length;
+    let applications = indexedApplications;
+    let variants = indexedVariants;
+    let coverLetters = indexedCoverLetters;
+    let proposalBatches = indexedProposalBatches;
+
+    for (let i = 0; i < legacyExpiredIds.length; i += pageSize) {
+      const chunk = legacyExpiredIds.slice(i, i + pageSize);
+      const [chunkApps, chunkVariants, chunkLetters, chunkBatches] = await Promise.all([
+        prisma.job.count({ where: { id: { in: chunk }, applications: { some: {} } } }),
+        prisma.job.count({ where: { id: { in: chunk }, variants: { some: {} } } }),
+        prisma.job.count({ where: { id: { in: chunk }, coverLetters: { some: {} } } }),
+        prisma.job.count({ where: { id: { in: chunk }, patchProposalBatches: { some: {} } } }),
+      ]);
+      applications += chunkApps;
+      variants += chunkVariants;
+      coverLetters += chunkLetters;
+      proposalBatches += chunkBatches;
     }
-    if (rows.length < pageSize) break;
-    cursor = rows[rows.length - 1].id;
-  }
-  for (let cursor: string | undefined; ;) {
-    const rows = await prisma.ingestedJob.findMany({
-      orderBy: { id: "asc" },
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: pageSize,
-      select: { id: true, postedAt: true, createdAt: true, trackedJobId: true },
-    });
-    for (const j of rows) {
-      if (isBoardEligible(j.postedAt ? new Date(j.postedAt).toISOString() : null, j.createdAt, now, maxAgeDays)) continue;
-      expired.ingestedJobs++;
-      if (j.trackedJobId) preserved.linkedIngestedJobs++;
-    }
-    if (rows.length < pageSize) break;
-    cursor = rows[rows.length - 1].id;
-  }
-  for (let cursor: string | undefined; ;) {
-    const rows = await prisma.discoveredJob.findMany({
-      orderBy: { id: "asc" },
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: pageSize,
-      select: { id: true, datePosted: true, createdAt: true },
-    });
-    for (const j of rows) {
-      if (!isBoardEligible(j.datePosted, j.createdAt, now, maxAgeDays)) expired.discoveredJobs++;
-    }
-    if (rows.length < pageSize) break;
-    cursor = rows[rows.length - 1].id;
-  }
+
+    return { jobs, applications, variants, coverLetters, proposalBatches };
+  };
+
+  const auditIngestedJobs = async () => {
+    const expiredWhere: Prisma.IngestedJobWhereInput = {
+      OR: [
+        { postedAt: { lt: cutoff } },
+        {
+          AND: [
+            { OR: [{ postedAt: null }, { postedAt: { gt: now } }] },
+            { createdAt: { lt: cutoff } },
+          ],
+        },
+      ],
+    };
+
+    const [ingestedJobs, linkedIngestedJobs] = await Promise.all([
+      prisma.ingestedJob.count({ where: expiredWhere }),
+      prisma.ingestedJob.count({ where: { AND: [expiredWhere, { trackedJobId: { not: null } }] } }),
+    ]);
+
+    return { ingestedJobs, linkedIngestedJobs };
+  };
+
+  const auditDiscoveredJobs = async () => {
+    const expiredIndexedWhere: Prisma.DiscoveredJobWhereInput = {
+      OR: [
+        { datePostedAt: { lt: cutoff } },
+        { AND: [{ datePostedAt: { gt: now } }, { createdAt: { lt: cutoff } }] },
+        { AND: [{ datePostedAt: null }, { datePosted: null }, { createdAt: { lt: cutoff } }] },
+      ],
+    };
+
+    const countLegacyExpired = async (): Promise<number> => {
+      let legacyExpired = 0;
+      for (let cursorId: string | undefined; ;) {
+        const rows = await prisma.discoveredJob.findMany({
+          where: {
+            datePostedAt: null,
+            datePosted: { not: null },
+            ...(cursorId ? { id: { gt: cursorId } } : {}),
+          },
+          orderBy: { id: "asc" },
+          take: pageSize,
+          select: { id: true, datePosted: true, createdAt: true },
+        });
+        for (const j of rows) {
+          if (!isBoardEligible(j.datePosted, j.createdAt, now, maxAgeDays)) legacyExpired++;
+        }
+        if (rows.length < pageSize) break;
+        cursorId = rows[rows.length - 1].id;
+      }
+      return legacyExpired;
+    };
+
+    const [indexedExpired, legacyExpired] = await Promise.all([
+      prisma.discoveredJob.count({ where: expiredIndexedWhere }),
+      countLegacyExpired(),
+    ]);
+
+    return { discoveredJobs: indexedExpired + legacyExpired };
+  };
+
+  const [jobAudit, ingestedAudit, discoveredAudit] = await Promise.all([
+    auditJobs(),
+    auditIngestedJobs(),
+    auditDiscoveredJobs(),
+  ]);
+
   return {
     dryRun: options.dryRun ?? false,
     maxAgeDays,
-    cutoffDate: new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString(),
-    expired,
-    preserved,
+    cutoffDate: cutoff.toISOString(),
+    expired: {
+      jobs: jobAudit.jobs,
+      ingestedJobs: ingestedAudit.ingestedJobs,
+      discoveredJobs: discoveredAudit.discoveredJobs,
+    },
+    preserved: {
+      applications: jobAudit.applications,
+      variants: jobAudit.variants,
+      coverLetters: jobAudit.coverLetters,
+      proposalBatches: jobAudit.proposalBatches,
+      linkedIngestedJobs: ingestedAudit.linkedIngestedJobs,
+    },
     deletedJobs: 0,
     deletedIngestedJobs: 0,
     deletedDiscoveredJobs: 0,
