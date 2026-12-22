@@ -48,6 +48,7 @@ import {
 import dynamic from "next/dynamic";
 import { preflightPatchProposal, type PatchPreflightResult } from "./patch-preflight";
 import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 const PatchDiffReview = dynamic(
   () => import("./patch-diff-review").then((mod) => mod.PatchDiffReview),
@@ -2105,10 +2106,6 @@ export function TailorWorkspace() {
   const effectiveSecondaryTab: "preview" | "ats" | "job" =
     actionablePreviewPatches.length === 0 && secondaryDeskTab === "preview" ? "ats" : secondaryDeskTab;
 
-  const { tablistRef: secondaryTablistRef, getTabProps: getSecondaryTabProps } = useRovingTablist(
-    (["preview", "ats", "job"] as const).indexOf(effectiveSecondaryTab)
-  );
-
   const isHighlightedJdVisible =
     showJobContextSheet || (activeTab === "3-pane" && effectiveSecondaryTab === "job");
 
@@ -3063,20 +3060,19 @@ export function TailorWorkspace() {
                 className="min-w-0 xl:sticky xl:top-6 rounded-xl surface-raised p-4 sm:p-5 flex flex-col gap-4"
                 data-testid="tailor-pane-right"
               >
+                <Tabs
+                  value={effectiveSecondaryTab}
+                  onValueChange={(next) => setSecondaryDeskTab(next as "preview" | "ats" | "job")}
+                  className="flex flex-col gap-4"
+                >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
-                  <div
-                    ref={secondaryTablistRef}
+                  <TabsList
                     className="flex items-center gap-1 rounded-lg border border-hairline bg-inset p-1"
-                    role="tablist"
                     aria-label="Review details"
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      {...getSecondaryTabProps(0)}
-                      aria-selected={effectiveSecondaryTab === "preview"}
+                    <TabsTrigger
+                      value="preview"
                       disabled={actionablePreviewPatches.length === 0}
-                      onClick={() => setSecondaryDeskTab("preview")}
                       data-testid="workspace-secondary-preview-tab"
                       className={`min-h-9 px-3 rounded-md text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 ${
                         effectiveSecondaryTab === "preview"
@@ -3086,13 +3082,9 @@ export function TailorWorkspace() {
                     >
                       <Eye className="h-3.5 w-3.5" aria-hidden />
                       Preview {actionablePreviewPatches.length > 0 ? `(${actionablePreviewPatches.length})` : ""}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      {...getSecondaryTabProps(1)}
-                      aria-selected={effectiveSecondaryTab === "ats"}
-                      onClick={() => setSecondaryDeskTab("ats")}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="ats"
                       data-testid="workspace-secondary-ats-tab"
                       className={`min-h-9 px-3 rounded-md text-xs font-medium flex items-center gap-1.5 ${
                         effectiveSecondaryTab === "ats"
@@ -3102,13 +3094,9 @@ export function TailorWorkspace() {
                     >
                       <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />
                       ATS {atsResult ? `${atsResult.overallScore}%` : "Score"}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      {...getSecondaryTabProps(2)}
-                      aria-selected={effectiveSecondaryTab === "job"}
-                      onClick={() => setSecondaryDeskTab("job")}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="job"
                       data-testid="workspace-secondary-job-tab"
                       className={`min-h-9 px-3 rounded-md text-xs font-medium flex items-center gap-1.5 ${
                         effectiveSecondaryTab === "job"
@@ -3118,12 +3106,15 @@ export function TailorWorkspace() {
                     >
                       <Briefcase className="h-3.5 w-3.5" aria-hidden />
                       Job Details
-                    </button>
-                  </div>
+                    </TabsTrigger>
+                  </TabsList>
                 </div>
 
-                {effectiveSecondaryTab === "preview" && actionablePreviewPatches.length > 0 && (
-                  <div className="transition-opacity duration-150 motion-reduce:transition-none">
+                <TabsContent
+                  value="preview"
+                  className="transition-opacity duration-150 motion-reduce:transition-none"
+                >
+                  {actionablePreviewPatches.length > 0 && (
                     <SuggestionPreview
                       base={masterResumeId === "demo-local" ? demoPatchBaseSource : patchBatch?.baseTypstSource}
                       current={masterTypstSource || activeVariantContent}
@@ -3146,10 +3137,14 @@ export function TailorWorkspace() {
                       }
                       evidenceTitles={evidenceTitlesMap}
                     />
-                  </div>
-                )}
+                  )}
+                </TabsContent>
 
-                <div className={effectiveSecondaryTab === "ats" ? "transition-opacity duration-150 motion-reduce:transition-none" : "hidden"}>
+                <TabsContent
+                  value="ats"
+                  forceMount
+                  className="transition-opacity duration-150 motion-reduce:transition-none"
+                >
                   {extractedRequirements && (activeVariantContent || masterTypstSource) ? (
                     <div className="overflow-y-auto max-h-[720px] pr-1">
                       <AtsScorePanel
@@ -3182,10 +3177,12 @@ export function TailorWorkspace() {
                       Extract job requirements to calculate deterministic ATS match score.
                     </div>
                   )}
-                </div>
+                </TabsContent>
 
-                {effectiveSecondaryTab === "job" && (
-                  <div className="space-y-4 transition-opacity duration-150 motion-reduce:transition-none">
+                <TabsContent
+                  value="job"
+                  className="space-y-4 transition-opacity duration-150 motion-reduce:transition-none"
+                >
                     {extractedRequirements && extractedRequirements.requiredSkills.length > 0 && (
                       <div className="space-y-1.5 pb-3 border-b border-hairline">
                         <span className="text-xs text-muted-foreground font-medium block">
@@ -3210,8 +3207,8 @@ export function TailorWorkspace() {
                         {highlightedJdView}
                       </div>
                     </div>
-                  </div>
-                )}
+                </TabsContent>
+                </Tabs>
               </aside>
             </div>
           </div>

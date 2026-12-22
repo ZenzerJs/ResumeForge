@@ -19,6 +19,7 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -628,8 +629,6 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
 
   const fetchJobsAbortRef = useRef<AbortController | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
-  const splitTabRef = useRef<HTMLButtonElement | null>(null);
-  const kanbanTabRef = useRef<HTMLButtonElement | null>(null);
 
   const scheduleNoticeClear = useCallback(() => {
     if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
@@ -1488,6 +1487,11 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         </div>
       )}
 
+      <Tabs
+        value={viewMode}
+        onValueChange={(next) => setViewMode(next as "split" | "kanban")}
+        className="flex min-h-0 flex-1 flex-col"
+      >
       {!isPersonalEmptyDefault && (
       <div className="jobsToolbar relative z-10 flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline">
         <div className="flex w-full items-center gap-2 sm:w-auto sm:min-w-[180px] sm:flex-1 sm:max-w-sm">
@@ -1713,56 +1717,27 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
         </div>
 
         <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:ml-auto sm:w-auto sm:justify-end sm:gap-3 text-xs text-muted-foreground">
-          <div
+          <TabsList
             className="flex items-center rounded-md border border-hairline bg-inset p-0.5"
-            role="tablist"
             aria-label="Tracker display mode"
-            onKeyDown={(e) => {
-              const order: Array<"split" | "kanban"> = ["split", "kanban"];
-              const idx = order.indexOf(viewMode);
-              let next: "split" | "kanban" | null = null;
-              if (e.key === "ArrowRight") {
-                next = order[(idx + 1) % order.length]!;
-              } else if (e.key === "ArrowLeft") {
-                next = order[(idx - 1 + order.length) % order.length]!;
-              } else if (e.key === "Home") {
-                next = order[0]!;
-              } else if (e.key === "End") {
-                next = order[order.length - 1]!;
-              }
-              if (!next) return;
-              e.preventDefault();
-              setViewMode(next);
-              (next === "split" ? splitTabRef : kanbanTabRef).current?.focus();
-            }}
           >
-            <button
-              ref={splitTabRef}
-              type="button"
-              role="tab"
-              aria-selected={viewMode === "split"}
-              tabIndex={viewMode === "split" ? 0 : -1}
-              onClick={() => setViewMode("split")}
+            <TabsTrigger
+              value="split"
               data-testid="tracker-view-split"
               className="inline-flex items-center gap-1.5 px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition-colors"
             >
               <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Split View</span>
-            </button>
-            <button
-              ref={kanbanTabRef}
-              type="button"
-              role="tab"
-              aria-selected={viewMode === "kanban"}
-              tabIndex={viewMode === "kanban" ? 0 : -1}
-              onClick={() => setViewMode("kanban")}
+            </TabsTrigger>
+            <TabsTrigger
+              value="kanban"
               data-testid="tracker-view-kanban"
               className="inline-flex items-center gap-1.5 px-2 py-1 sm:px-2.5 text-xs font-mono font-semibold transition-colors"
             >
               <Columns3 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Kanban Board</span>
-            </button>
-          </div>
+            </TabsTrigger>
+          </TabsList>
 
           <span className="sr-only">{totalJobs} jobs</span>
           {!filterStatuses?.length && (
@@ -1812,7 +1787,9 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             </Link>
           </div>
         </div>
-      ) : viewMode === "kanban" ? (
+      ) : (
+        <>
+        <TabsContent value="kanban" className="flex min-h-0 flex-1 flex-col">
         <div
           data-testid="tracker-kanban-board"
           tabIndex={0}
@@ -1933,7 +1910,8 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
             }
           )}
         </div>
-      ) : (
+        </TabsContent>
+        <TabsContent value="split" className="flex min-h-0 flex-1 flex-col">
       <div className="jobsSplit flex min-h-0 flex-1 overflow-hidden scroll-pt-28">
         {/* List pane — independent scroll */}
         <div className="flex min-h-0 w-full flex-col lg:border-r border-hairline lg:w-[400px] lg:shrink-0">
@@ -2050,7 +2028,10 @@ export function TrackerFeed({ filterStatuses }: TrackerFeedProps) {
           )}
         </div>
       </div>
+        </TabsContent>
+        </>
       )}
+      </Tabs>
 
       </div>
 
