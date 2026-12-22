@@ -42,7 +42,7 @@ import { cn } from "@/lib/utils";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import { readApiResponse } from "@/lib/api-error";
 import { CompanyIntelDossierPanel } from "./company-intel-dossier-panel";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 export interface ApplyPrepSheetModalProps {
   isOpen: boolean;
@@ -77,7 +77,6 @@ export interface ApplyPrepSheetModalProps {
 }
 
 export type PrepTab = "oa-mock" | "star" | "intel" | "form" | "cover";
-const PREP_TABS: ReadonlyArray<PrepTab> = ["oa-mock", "star", "intel", "form", "cover"];
 
 export function shouldFetchInterviewPrep(jobId: string | undefined, demoMode: boolean): boolean {
   if (demoMode) return false;
@@ -118,9 +117,6 @@ export function ApplyPrepSheetModal({
   prepResult,
 }: ApplyPrepSheetModalProps) {
   const [activeTab, setActiveTab] = useState<PrepTab>(initialTab);
-  const { tablistRef: prepTablistRef, getTabProps: getPrepTabProps } = useRovingTablist(
-    Math.max(0, PREP_TABS.indexOf(activeTab))
-  );
   const [problemSearch, setProblemSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -386,20 +382,17 @@ export function ApplyPrepSheetModal({
         </DialogHeader>
 
         {/* Segmented Navigation Tabs */}
-        <div
-          ref={prepTablistRef}
-          role="tablist"
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as PrepTab)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+        <TabsList
           aria-label="Prep sheet sections"
           className="flex flex-wrap items-center gap-1 border-b border-hairline px-6 pt-3 pb-2 bg-inset/70"
         >
-          <button
-            type="button"
-            role="tab"
-            id="prep-tab-oa-mock"
-            aria-controls="prep-panel-oa-mock"
-            aria-selected={activeTab === "oa-mock"}
-            {...getPrepTabProps(0)}
-            onClick={() => setActiveTab("oa-mock")}
+          <TabsTrigger
+            value="oa-mock"
             data-testid="tab-oa-mock"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 shrink-0",
@@ -415,15 +408,9 @@ export function ApplyPrepSheetModal({
                 {oaProblems.length}
               </span>
             )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="prep-tab-star"
-            aria-controls="prep-panel-star"
-            aria-selected={activeTab === "star"}
-            {...getPrepTabProps(1)}
-            onClick={() => setActiveTab("star")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="star"
             data-testid="tab-star-stories"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 shrink-0",
@@ -439,15 +426,9 @@ export function ApplyPrepSheetModal({
                 {starPrep.stories.length}
               </span>
             )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="prep-tab-intel"
-            aria-controls="prep-panel-intel"
-            aria-selected={activeTab === "intel"}
-            {...getPrepTabProps(2)}
-            onClick={() => setActiveTab("intel")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="intel"
             data-testid="tab-intel-culture"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 shrink-0",
@@ -458,15 +439,9 @@ export function ApplyPrepSheetModal({
           >
             <Building2 className="size-3.5" aria-hidden="true" />
             <span>Intel &amp; Culture</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="prep-tab-form"
-            aria-controls="prep-panel-form"
-            aria-selected={activeTab === "form"}
-            {...getPrepTabProps(3)}
-            onClick={() => setActiveTab("form")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="form"
             data-testid="tab-form-highlights"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 shrink-0",
@@ -477,15 +452,9 @@ export function ApplyPrepSheetModal({
           >
             <User className="size-3.5" aria-hidden="true" />
             <span>Form &amp; Contact</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="prep-tab-cover"
-            aria-controls="prep-panel-cover"
-            aria-selected={activeTab === "cover"}
-            {...getPrepTabProps(4)}
-            onClick={() => setActiveTab("cover")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="cover"
             data-testid="tab-cover-letter"
             className={cn(
               "px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 shrink-0",
@@ -496,16 +465,11 @@ export function ApplyPrepSheetModal({
           >
             <FileText className="size-3.5" aria-hidden="true" />
             <span>Cover Letter</span>
-          </button>
-        </div>
+          </TabsTrigger>
+        </TabsList>
 
         {/* Scrollable Content Body */}
-        <div
-          role="tabpanel"
-          id={`prep-panel-${activeTab}`}
-          aria-labelledby={`prep-tab-${activeTab}`}
-          className="flex-1 overflow-y-auto p-6 text-xs space-y-6"
-        >
+        <div className="flex-1 overflow-y-auto p-6 text-xs space-y-6">
           {/* Clipboard Fallback Textarea */}
           {fallbackText && (
             <div
@@ -538,8 +502,7 @@ export function ApplyPrepSheetModal({
           )}
 
           {/* TAB: Technical Interview & Practice Problems */}
-          {activeTab === "oa-mock" && (
-            <div className="space-y-6" data-testid="oa-mock-panel">
+          <TabsContent value="oa-mock" className="space-y-6" data-testid="oa-mock-panel">
               {/* Status Header Banner */}
               <div
                 className={cn(
@@ -795,12 +758,10 @@ export function ApplyPrepSheetModal({
                   {mockInterviewerPrompt}
                 </div>
               </div>
-            </div>
-          )}
+          </TabsContent>
 
           {/* TAB: STAR Stories & Talking Points */}
-          {activeTab === "star" && (
-            <div className="space-y-6">
+          <TabsContent value="star" className="space-y-6">
               {/* Section 1: STAR Stories */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -990,19 +951,15 @@ export function ApplyPrepSheetModal({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </TabsContent>
 
           {/* TAB: Intel & Culture Dossier */}
-          {activeTab === "intel" && (
-            <div className="space-y-4" data-testid="intel-culture-panel">
+          <TabsContent value="intel" className="space-y-4" data-testid="intel-culture-panel">
               <CompanyIntelDossierPanel company={job.company} jobTitle={job.title} />
-            </div>
-          )}
+          </TabsContent>
 
           {/* TAB 2: Form Highlights & Contact */}
-          {activeTab === "form" && (
-            <div className="space-y-5">
+          <TabsContent value="form" className="space-y-5">
               {/* Contact Info */}
               <div className="space-y-2">
                 <span className="font-semibold uppercase tracking-wider text-primary flex items-center gap-1.5">
@@ -1084,12 +1041,10 @@ export function ApplyPrepSheetModal({
                   </div>
                 </div>
               )}
-            </div>
-          )}
+          </TabsContent>
 
           {/* TAB 3: Cover Letter Draft */}
-          {activeTab === "cover" && (
-            <div className="space-y-3">
+          <TabsContent value="cover" className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-semibold uppercase tracking-wider text-primary flex items-center gap-1.5">
                   <FileText className="h-3.5 w-3.5" /> Tailored Cover Letter Draft
@@ -1115,9 +1070,9 @@ export function ApplyPrepSheetModal({
                   <p className="text-sm">No cover letter draft generated for this job application yet.</p>
                 </div>
               )}
-            </div>
-          )}
+          </TabsContent>
         </div>
+        </Tabs>
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-hairline px-6 py-3 bg-inset/70">

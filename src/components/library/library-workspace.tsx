@@ -39,7 +39,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { PdfEvidenceSaveItem } from "@/components/evidence/bulk-pdf-dropzone";
 import { initializeDemoSamples } from "@/lib/demo-client";
 import { parseApiError, readApiResponse } from "@/lib/api-error";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -385,9 +385,7 @@ export function LibraryWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addEvidenceBtnRef = useRef<HTMLButtonElement | null>(null);
   const modalOpenerRef = useRef<HTMLElement | null>(null);
-  const { tablistRef: tabListRef, getTabProps: getLibraryTabProps } = useRovingTablist(
-    activeTab === "library" ? 0 : 1
-  );
+  const tabListRef = useRef<HTMLDivElement>(null);
   const bulkSubmittingRef = useRef<boolean>(false);
   const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number } | null>(null);
 
@@ -1936,11 +1934,13 @@ export function LibraryWorkspace() {
         )}
 
         {!empty && (
-          <>
+          <Tabs
+            value={activeTab}
+            onValueChange={(next) => handleTabChange(next as "library" | "review")}
+          >
             {/* Tabs */}
-            <div
+            <TabsList
               ref={tabListRef}
-              role="tablist"
               aria-label="Evidence views"
               className="relative flex gap-1 border-b border-hairline"
             >
@@ -1954,22 +1954,14 @@ export function LibraryWorkspace() {
                     : { opacity: 0 }
                 }
               />
-              <button
-                type="button"
-                role="tab"
-                {...getLibraryTabProps(0)}
-                aria-selected={activeTab === "library"}
-                onClick={() => handleTabChange("library")}
+              <TabsTrigger
+                value="library"
                 className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors"
               >
                 Library
-              </button>
-              <button
-                type="button"
-                role="tab"
-                {...getLibraryTabProps(1)}
-                aria-selected={activeTab === "review"}
-                onClick={() => handleTabChange("review")}
+              </TabsTrigger>
+              <TabsTrigger
+                value="review"
                 className="min-h-11 px-4 py-2 text-sm font-semibold transition-colors flex items-center gap-2"
               >
                 Review Queue
@@ -1978,10 +1970,9 @@ export function LibraryWorkspace() {
                     {reviewItems.length}
                   </span>
                 )}
-              </button>
-            </div>
-            {activeTab === "library" ? (
-              <>
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="library">
                 <div className={styles.board}>
                   <div className={styles.catalog}>
                     <div className="space-y-3">
@@ -2262,8 +2253,8 @@ export function LibraryWorkspace() {
                     ) : null}
                   </div>
                 </div>
-              </>
-            ) : (
+            </TabsContent>
+            <TabsContent value="review">
               <div className="grid gap-4" data-testid="duplicate-review-queue">
                 {reviewItems.length === 0 ? (
                   <div className="rounded-xl border-dashed surface-raised text-center p-10 text-muted-foreground text-xs font-mono">
@@ -2516,9 +2507,9 @@ export function LibraryWorkspace() {
                   })
                 )}
               </div>
-            )}
+            </TabsContent>
 
-          </>
+          </Tabs>
         )}
         {activeTab === "library" && isSelectMode && selectedIds.length > 0 && (
           <div
