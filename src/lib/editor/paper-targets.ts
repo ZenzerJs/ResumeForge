@@ -11,6 +11,15 @@ export interface PaperTarget {
   field: string;
   label: string;
 }
+export interface PaperTargetBand extends PaperTarget {
+  page: number;
+  top: number;
+  bottom: number;
+  height: number;
+}
+export const DEFAULT_FIT_PAGE_WIDTH_PX = 461;
+export const DEFAULT_FIT_PAGE_HEIGHT_PX =
+  (DEFAULT_FIT_PAGE_WIDTH_PX * 11) / 8.5;
 interface Entry extends PaperTarget {
   text: string;
 }
@@ -204,6 +213,173 @@ export function paperTargets(source: string, items: PreviewTextItem[]) {
         0.8,
         after?.page === span.page ? (after.top - span.bottom) / 2 : 0.8,
       );
-    return { ...span, top, height: bottom - top };
+    return { ...span, top, bottom, height: bottom - top };
   });
+}
+
+const EPSILON = 1e-6;
+
+function sectionLabel(label: string) {
+  const separatorIndex = label.indexOf(" · ");
+  return separatorIndex === -1 ? label : label.slice(0, separatorIndex);
+}
+
+function expandIntoFreeSpace(bands: PaperTargetBand[], minHeightPct: number) {
+  for (let i = 0; i < bands.length; i++) {
+    const band = bands[i];
+    const currentHeight = band.bottom - band.top;
+    if (currentHeight >= minHeightPct - EPSILON) continue;
+
+    const minBound = i > 0 ? bands[i - 1].bottom : 0;
+    const maxBound = i < bands.length - 1 ? bands[i + 1].top : 100;
+    const available = maxBound - minBound;
+    if (available <= currentHeight + EPSILON) continue;
+
+    const targetHeight = Math.min(minHeightPct, available);
+    const needed = targetHeight - currentHeight;
+    let nextTop = band.top - needed / 2;
+    let nextBottom = band.bottom + needed / 2;
+
+    if (nextTop < minBound) {
+      nextTop = minBound;
+      nextBottom = Math.min(maxBound, nextTop + targetHeight);
+    }
+    if (nextBottom > maxBound) {
+      nextBottom = maxBound;
+      nextTop = Math.max(minBound, nextBottom - targetHeight);
+    }
+
+    band.top = nextTop;
+    band.bottom = nextBottom;
+    band.height = nextBottom - nextTop;
+  }
+}
+
+function layoutPageTargets(
+  pageTargets: PaperTargetBand[],
+  minHeightPct: number,
+): PaperTargetBand[] {
+  const bands: PaperTargetBand[] = [...pageTargets]
+    .sort((a, b) => a.top - b.top || a.bottom - b.bottom)
+    .map((target) => {
+      const top = Math.max(0, Math.min(100, target.top));
+      const bottom = Math.max(top, Math.min(100, target.top + target.height));
+      return { ...target, top, bottom, height: bottom - top };
+    });
+
+  // 1. Expand targets shorter than 24px vertically into adjacent free space.
+  expandIntoFreeSpace(bands, minHeightPct);
+
+  // 2. Coalesce stacked same-section targets that still overlap at 24px.
+  let merged = true;
+  while (merged) {
+    merged = false;
+    for (let i = 0; i < bands.length; i++) {
+      if (bands[i].bottom - bands[i].top >= minHeightPct - EPSILON) continue;
+
+      const canMergeNext =
+        i < bands.length - 1 && bands[i + 1].section === bands[i].section;
+      const canMergePrev = i > 0 && bands[i - 1].section === bands[i].section;
+
+      if (!canMergeNext && !canMergePrev) continue;
+
+      const firstIndex = canMergeNext ? i : i - 1;
+      const first = bands[firstIndex];
+      const second = bands[firstIndex + 1];
+      const top = Math.min(first.top, second.top);
+      const bottom = Math.max(first.bottom, second.bottom);
+
+      bands.splice(firstIndex, 2, {
+        ...first,
+        label: sectionLabel(first.label),
+        top,
+        bottom,
+        height: bottom - top,
+      });
+
+      expandIntoFreeSpace(bands, minHeightPct);
+      merged = true;
+      break;
+    }
+  }
+
+  // 3. Fallback for isolated undersized targets with no same-section neighbors:
+  // borrow only the deficit from adjacent taller bands with slack above 24px.
+  for (let i = 0; i < bands.length; i++) {
+    const band = bands[i];
+    const deficit = minHeightPct - (band.bottom - band.top);
+    if (deficit <= EPSILON) continue;
+
+    let remaining = deficit;
+    const prev = i > 0 ? bands[i - 1] : null;
+    const next = i < bands.length - 1 ? bands[i + 1] : null;
+    const prevSlack = prev
+      ? Math.max(0, prev.bottom - prev.top - minHeightPct)
+      : 0;
+    const nextSlack = next
+      ? Math.max(0, next.bottom - next.top - minHeightPct)
+      : 0;
+
+    if (prev && prevSlack > EPSILON) {
+      const take = Math.min(
+        prevSlack,
+        remaining / (nextSlack > EPSILON ? 2 : 1),
+      );
+      prev.bottom -= take;
+      prev.height = prev.bottom - prev.top;
+      band.top -= take;
+      remaining -= take;
+    }
+    if (next && nextSlack > EPSILON && remaining > EPSILON) {
+      const take = Math.min(nextSlack, remaining);
+      next.top += take;
+      next.height = next.bottom - next.top;
+      band.bottom += take;
+      remaining -= take;
+    }
+    if (prev && remaining > EPSILON) {
+      const extraPrevSlack = Math.max(
+        0,
+        prev.bottom - prev.top - minHeightPct,
+      );
+      const take = Math.min(extraPrevSlack, remaining);
+      if (take > EPSILON) {
+        prev.bottom -= take;
+        prev.height = prev.bottom - prev.top;
+        band.top -= take;
+      }
+    }
+
+    band.top = Math.max(0, band.top);
+    band.bottom = Math.min(100, band.bottom);
+    band.height = band.bottom - band.top;
+  }
+
+  return bands;
+}
+
+export function layoutPaperTargets(
+  targets: PaperTargetBand[],
+  pageHeightPx: number,
+  minTargetPx = 24,
+): PaperTargetBand[] {
+  if (!targets.length) return [];
+  const resolvedPageHeight =
+    Number.isFinite(pageHeightPx) && pageHeightPx > 0
+      ? pageHeightPx
+      : DEFAULT_FIT_PAGE_HEIGHT_PX;
+  const minHeightPct = Math.min(100, (minTargetPx / resolvedPageHeight) * 100);
+
+  const byPage = new Map<number, PaperTargetBand[]>();
+  for (const target of targets) {
+    const list = byPage.get(target.page);
+    if (list) list.push(target);
+    else byPage.set(target.page, [target]);
+  }
+
+  const laidOut: PaperTargetBand[] = [];
+  for (const page of [...byPage.keys()].sort((a, b) => a - b)) {
+    laidOut.push(...layoutPageTargets(byPage.get(page)!, minHeightPct));
+  }
+  return laidOut;
 }

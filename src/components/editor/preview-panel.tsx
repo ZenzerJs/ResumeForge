@@ -3,7 +3,12 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
 import styles from "./studio.module.css";
-import { paperTargets, type PaperTarget } from "@/lib/editor/paper-targets";
+import {
+  DEFAULT_FIT_PAGE_WIDTH_PX,
+  layoutPaperTargets,
+  paperTargets,
+  type PaperTarget,
+} from "@/lib/editor/paper-targets";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Plus, Minus, Maximize, Minimize, Download, RefreshCw, AlertCircle, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -653,13 +658,22 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     }
   }, [focused]);
 
+  const paperWidth = manualWidth ?? (previewView === "actual" ? 816 : undefined);
+  const sheetStyle = {width: paperWidth ?? "min(100%,clamp(320px,calc(77cqh - 2px),816px))"};
+
   function editOverlay(page?: number) {
     if (!onEditTarget || !measurement || navigation?.source !== source || isCompiling || error) return null;
     const pages = page === undefined ? measurement.pages : 1;
-    return navigation.targets.map((target,index)=>{
-      if(page !== undefined && page !== target.page) return null;
-      const offset = page === undefined ? target.page*100 : 0;
-      return <button key={index} type="button" aria-label={"Edit "+target.label}
+    const effectiveWidth = sheetWidth > 0 ? sheetWidth : (paperWidth ?? DEFAULT_FIT_PAGE_WIDTH_PX);
+    const pageHeightPx = (effectiveWidth * 11) / 8.5;
+    const rawTargets =
+      page === undefined
+        ? navigation.targets
+        : navigation.targets.filter((target) => target.page === page);
+    const laidOutTargets = layoutPaperTargets(rawTargets, pageHeightPx);
+    return laidOutTargets.map((target, index) => {
+      const offset = page === undefined ? target.page * 100 : 0;
+      return <button key={`${target.page}-${target.field}-${index}`} type="button" aria-label={"Edit "+target.label}
         className={styles.paperEdit} style={{top:(offset+target.top)/pages+"%", height:target.height/pages+"%"}}
         onClick={()=>{
           if (getLiveSource() !== source) return;
@@ -671,8 +685,6 @@ export const PreviewPanel = React.memo(function PreviewPanel({
         }}/>;
     });
   }
-  const paperWidth = manualWidth ?? (previewView === "actual" ? 816 : undefined);
-  const sheetStyle = {width: paperWidth ?? "min(100%,clamp(320px,calc(77cqh - 2px),816px))"};
   useEffect(() => {
     const sheet = scrollContainerRef.current?.querySelector<HTMLElement>("[data-paper]");
     if (!sheet) return;
