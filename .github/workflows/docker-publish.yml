@@ -17,13 +17,93 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  release-e2e:
+    name: Release E2E Gate
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Cache node_modules
+        id: node-modules-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
+
+      - name: Install
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Generate Prisma Client & PDF worker
+        run: |
+          npx prisma generate
+          npx tsx scripts/copy-pdf-worker.ts
+
+      - name: Cache Next.js build
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('src/**', 'next.config.*') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Install Chromium for release E2E
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Run release E2E suite
+        run: npm run test:e2e:release
+        env:
+          RELEASE_E2E_ARTIFACT_DIR: test-results/release-walkthrough
+
+      - name: Upload release E2E traces and render artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-e2e-artifacts
+          path: |
+            test-results/release-persistent
+            test-results/release-demo
+            test-results/release-walkthrough
+          if-no-files-found: ignore
+
   build:
+    needs: [release-e2e]
     # A workflow_run uses the default branch SHA. Build only if that is the tested push.
+    # For v* tags and workflow_dispatch, require release-e2e to pass before publishing.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_sha == github.sha)
+      !cancelled() && (
+        (github.event_name != 'workflow_run' && needs.release-e2e.result == 'success') ||
+        (github.event_name == 'workflow_run' &&
+         needs.release-e2e.result == 'skipped' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_sha == github.sha)
+      )
     name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
