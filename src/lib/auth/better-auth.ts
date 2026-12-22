@@ -10,6 +10,20 @@ import {
   ensureLegacyUserForAuthUser,
   syncPasswordChangeToLegacyUser,
 } from "@/lib/auth/user-sync";
+import {
+  getConfiguredAllowedOrigins,
+  getConfiguredCanonicalOrigin,
+  getExplicitAllowedOrigins,
+  isTrustedForwardingProxy,
+} from "@/lib/security/session";
+
+export type BetterAuthBaseUrlConfig =
+  | string
+  | {
+      allowedHosts: string[];
+      fallback?: string;
+      protocol?: "http" | "https" | "auto";
+    };
 
 export function hasConfiguredBetterAuthSecret(): boolean {
   const explicit = process.env.BETTER_AUTH_SECRET?.trim();
@@ -30,26 +44,42 @@ function resolveBetterAuthSecret(): string {
   return crypto.randomBytes(32).toString("hex");
 }
 
-function resolveBetterAuthBaseUrl(): string | undefined {
-  const explicit = process.env.BETTER_AUTH_URL?.trim();
-  if (explicit) return explicit;
-  if (process.env.NODE_ENV !== "production") {
-    return process.env.NEXT_PUBLIC_APP_URL?.trim() || "http://localhost:3000";
+export function resolveBetterAuthBaseUrl(): BetterAuthBaseUrlConfig {
+  const canonicalOrigin = getConfiguredCanonicalOrigin("auth");
+
+  if (getExplicitAllowedOrigins().length > 0) {
+    const allowedHosts = getConfiguredAllowedOrigins()
+      .map((origin) => new URL(origin))
+      .filter((origin) => origin.protocol === "https:")
+      .map((origin) => origin.host);
+    const fallback = canonicalOrigin ??
+      (process.env.NODE_ENV !== "production" ? "http://localhost:3000" : undefined);
+    return {
+      allowedHosts: [...new Set(allowedHosts)],
+      ...(fallback ? { fallback } : {}),
+      protocol: "https",
+    };
   }
-  return undefined;
+
+  if (canonicalOrigin) {
+    return canonicalOrigin;
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    return "http://localhost:3000";
+  }
+
+  // Never leave production baseURL unrestricted (undefined). A non-routable RFC 2606 allowlist
+  // lets Next.js build cleanly while rejecting arbitrary Host headers at runtime (paired with
+  // HTTP 503 guards in auth route handlers).
+  return {
+    allowedHosts: ["unconfigured.invalid"],
+    protocol: "https",
+  };
 }
 
 function buildTrustedOrigins(): string[] {
-  const origins = new Set<string>();
-  for (const raw of [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_APP_URL]) {
-    const trimmed = raw?.trim();
-    if (!trimmed) continue;
-    try {
-      origins.add(new URL(trimmed).origin);
-    } catch {
-      // Ignore malformed env origin
-    }
-  }
+  const origins = new Set(getConfiguredAllowedOrigins());
   if (process.env.NODE_ENV !== "production") {
     origins.add("http://localhost:3000");
     origins.add("http://127.0.0.1:3000");
@@ -87,6 +117,9 @@ export const auth = betterAuth({
   secret: resolveBetterAuthSecret(),
   baseURL: resolveBetterAuthBaseUrl(),
   trustedOrigins: buildTrustedOrigins(),
+  advanced: {
+    trustedProxyHeaders: isTrustedForwardingProxy(),
+  },
   user: {
     // Matches Prisma model AuthUser (`prisma.authUser` delegate & `authuser` relation field)
     modelName: "authUser",
