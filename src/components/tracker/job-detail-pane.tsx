@@ -1,6 +1,8 @@
 "use client";
 
 import { CompanyAvatar } from "@/components/tracker/company-avatar";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import { fetchEvidenceCached, fetchResumesCached } from "@/lib/client-cache";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -596,12 +598,12 @@ export function JobDetailPane({
                     {isUpdatingStatus ? (
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     ) : (
-                      <select
+                      <Select
                         id={`job-detail-status-${job.id}`}
                         name="jobStatus"
                         value={job.status}
                         onChange={(e) => onStatusChange(job.id, e.target.value as JobStatus)}
-                        className="min-h-11 sm:min-h-0 max-w-full bg-input border border-outline-variant rounded-[6px] px-3 py-1.5 text-xs font-mono-data text-on-surface-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors cursor-pointer"
+                        className="min-h-11 sm:min-h-0 max-w-full bg-input py-1.5 text-xs font-mono-data text-on-surface-variant cursor-pointer"
                         aria-label="Job status"
                       >
                         {ALL_STATUSES.map((s) => (
@@ -609,15 +611,15 @@ export function JobDetailPane({
                             {STATUS_LABELS[s]}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     )}
                     {onVariantChange && (job.variants?.length ?? 0) > 0 && job.status !== "SAVED" && (
-                      <select
+                      <Select
                         id={`job-detail-variant-${job.id}`}
                         name="sentVariantId"
                         value={job.appliedVariantId ?? ""}
                         onChange={(e) => onVariantChange(job.id, e.target.value || null)}
-                        className="min-h-11 sm:min-h-0 max-w-full block bg-input border border-outline-variant rounded-[6px] px-3 py-1.5 text-xs font-mono-data text-on-surface-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                        className="min-h-11 sm:min-h-0 max-w-full block bg-input py-1.5 text-xs font-mono-data text-on-surface-variant"
                         aria-label="Sent variant"
                         data-testid="sent-variant-select"
                       >
@@ -627,7 +629,7 @@ export function JobDetailPane({
                             {variant.variantTitle}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     )}
                   </div>
                 </div>
@@ -858,7 +860,7 @@ export function JobDetailPane({
                   <label htmlFor={`notes-${job.id}`} className="sr-only">
                     Job notes
                   </label>
-                  <textarea
+                  <Textarea
                     id={`notes-${job.id}`}
                     name="jobNotes"
                     data-testid={`notes-textarea-${job.id}`}
@@ -873,7 +875,7 @@ export function JobDetailPane({
                       }
                       onNotesChange?.(job.id, next);
                     }}
-                    className="w-full bg-input border border-outline-variant rounded-[6px] p-3 text-sm font-mono-data text-on-surface outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background transition-colors resize-y min-h-[120px] mb-3"
+                    className="bg-input p-3 font-mono-data text-on-surface resize-y min-h-[120px] mb-3"
                     placeholder="Add custom notes here…"
                   />
                   <button
