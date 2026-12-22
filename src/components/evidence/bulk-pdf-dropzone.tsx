@@ -344,7 +344,7 @@ export function BulkPdfDropzone({ onComplete, welcome }: Props) {
                                     disabled={file.status === "Saved" || file.status === "Saving" || Boolean(file.retryItems)}
                                     onChange={() => toggleBulletSelection(bulletKey)}
                                     data-testid={`pdf-bullet-checkbox-${sIdx}-${bIdx}`}
-                                    className="mt-0.5 rounded border-hairline bg-panel text-primary focus:ring-primary"
+                                    className="mt-0.5 rounded border-control bg-panel text-primary focus:ring-primary"
                                   />
                                   <span className={isChecked ? "text-foreground" : "text-muted-foreground line-through"}>
                                     {b}

@@ -13,6 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 
 const CATEGORY_TO_TYPE: Record<string, "experience" | "project" | "skill" | "education"> = {
   PROJECT: "project",
@@ -236,7 +239,7 @@ export function QuickAddEvidenceModal({
             <label htmlFor="evidence-title" className="block text-on-surface-variant mb-1 font-medium">
               Experience / Project Title *
             </label>
-            <input
+            <Input
               id="evidence-title"
               name="evidenceTitle"
               type="text"
@@ -244,7 +247,7 @@ export function QuickAddEvidenceModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Distributed Task Queue in Go"
-              className="h-10 w-full rounded-[6px] border border-control/70 bg-inset px-3 text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+              className="focus-visible:ring-offset-panel"
               data-testid="quick-evidence-title-input"
             />
           </div>
@@ -254,14 +257,14 @@ export function QuickAddEvidenceModal({
               <label htmlFor="evidence-org" className="block text-on-surface-variant mb-1 font-medium">
                 Organization / Context (Optional)
               </label>
-              <input
+              <Input
                 id="evidence-org"
                 name="evidenceOrganization"
                 type="text"
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
                 placeholder="e.g. Personal Project, Acme Corp"
-                className="h-10 w-full rounded-[6px] border border-control/70 bg-inset px-3 text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                className="focus-visible:ring-offset-panel"
               />
             </div>
 
@@ -269,18 +272,18 @@ export function QuickAddEvidenceModal({
               <label htmlFor="evidence-category" className="block text-on-surface-variant mb-1 font-medium">
                 Category
               </label>
-              <select
+              <Select
                 id="evidence-category"
                 name="evidenceCategory"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="h-10 w-full rounded-[6px] border border-control/70 bg-inset px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel cursor-pointer"
+                className="h-10 w-full focus-visible:ring-offset-panel cursor-pointer"
               >
                 <option value="PROJECT">Project</option>
                 <option value="WORK">Work Experience</option>
                 <option value="SKILL">Technical Skill</option>
                 <option value="EDUCATION">Education / Cert</option>
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -288,14 +291,14 @@ export function QuickAddEvidenceModal({
             <label htmlFor="evidence-bullet" className="block text-on-surface-variant mb-1 font-medium">
               Verified Achievement Bullet Point
             </label>
-            <textarea
+            <Textarea
               id="evidence-bullet"
               name="evidenceBullet"
               rows={3}
               value={bulletPoint}
               onChange={(e) => setBulletPoint(e.target.value)}
               placeholder={`e.g. Architected high-throughput services using ${initialSkill}, reducing latency by 45%.`}
-              className="w-full rounded-[6px] border border-control/70 bg-inset p-3 text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+              className="p-3 focus-visible:ring-offset-panel"
               data-testid="quick-evidence-bullet-input"
             />
           </div>

@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Loader2, Mail } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
+import { Input } from "@/components/ui/input";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import { readApiResponse } from "@/lib/api-error";
 
@@ -118,7 +119,7 @@ export function ForgotPasswordForm() {
               Email address
             </label>
             <div className="relative">
-              <input
+              <Input
                 ref={emailRef}
                 id="forgot-email"
                 name="email"
@@ -131,7 +132,7 @@ export function ForgotPasswordForm() {
                   if (error) setError(null);
                 }}
                 placeholder="name@example.com"
-                className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="h-11 bg-input pl-10 focus-visible:border-ring"
               />
               <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             </div>

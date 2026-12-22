@@ -3,7 +3,12 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { assertLayoutExportReady, isResumeLayoutV2Enabled, parseManagedResume } from "@/lib/typst/resume-document";
 import styles from "./studio.module.css";
-import { paperTargets, type PaperTarget } from "@/lib/editor/paper-targets";
+import {
+  DEFAULT_FIT_PAGE_WIDTH_PX,
+  paperEditControls,
+  paperTargets,
+  type PaperTarget,
+} from "@/lib/editor/paper-targets";
 import { sanitizeTypstSvg } from "@/lib/typst/svg-sanitize";
 import { Plus, Minus, Maximize, Minimize, Download, RefreshCw, AlertCircle, Loader2, BarChart3, Sparkles, FileText, ChevronDown, Package, MoreHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
@@ -653,26 +658,63 @@ export const PreviewPanel = React.memo(function PreviewPanel({
     }
   }, [focused]);
 
-  function editOverlay(page?: number) {
-    if (!onEditTarget || !measurement || navigation?.source !== source || isCompiling || error) return null;
-    const pages = page === undefined ? measurement.pages : 1;
-    return navigation.targets.map((target,index)=>{
-      if(page !== undefined && page !== target.page) return null;
-      const offset = page === undefined ? target.page*100 : 0;
-      return <button key={index} type="button" aria-label={"Edit "+target.label}
-        className={styles.paperEdit} style={{top:(offset+target.top)/pages+"%", height:target.height/pages+"%"}}
-        onClick={()=>{
-          if (getLiveSource() !== source) return;
-          if (focused) {
-            closingForEditTargetRef.current = true;
-            handleFocusedChange(false);
-          }
-          onEditTarget(target);
-        }}/>;
-    });
-  }
   const paperWidth = manualWidth ?? (previewView === "actual" ? 816 : undefined);
   const sheetStyle = {width: paperWidth ?? "min(100%,clamp(320px,calc(77cqh - 2px),816px))"};
+
+  function paperEdits(page?: number) {
+    if (!onEditTarget || !measurement || navigation?.source !== source || isCompiling || error) {
+      return { overlay: null, fallback: null };
+    }
+
+    const pages = page === undefined ? measurement.pages : 1;
+    const effectiveWidth = sheetWidth > 0 ? sheetWidth : (paperWidth ?? DEFAULT_FIT_PAGE_WIDTH_PX);
+    const pageHeightPx = (effectiveWidth * 11) / 8.5;
+    const targets = page === undefined
+      ? navigation.targets
+      : navigation.targets.filter((target) => target.page === page);
+    const { overlays, fallback } = paperEditControls(targets, pageHeightPx);
+    const choose = (target: PaperTarget) => {
+      if (getLiveSource() !== source) return;
+      if (focused) {
+        closingForEditTargetRef.current = true;
+        handleFocusedChange(false);
+      }
+      onEditTarget(target);
+    };
+    return {
+      overlay: overlays.map((target, index) => (
+        <button
+          key={`${target.page}-${target.field}-${index}`}
+          type="button"
+          aria-label={`Edit ${target.label}`}
+          className={styles.paperEdit}
+          style={{
+            top: ((page === undefined ? target.page * 100 : 0) + target.top) / pages + "%",
+            height: target.height / pages + "%",
+          }}
+          onClick={() => choose(target)}
+        />
+      )),
+      fallback: fallback.length ? (
+        <div
+          role="group"
+          aria-label={page === undefined ? "Preview editing shortcuts" : `Page ${page + 1} editing shortcuts`}
+          className={styles.paperEditList}
+        >
+          {fallback.map((target, index) => (
+            <button
+              key={`${target.page}-${target.field}-${index}`}
+              type="button"
+              onClick={() => choose(target)}
+            >
+              Edit {target.label}
+            </button>
+          ))}
+        </div>
+      ) : null,
+    };
+  }
+  const legacyPaperEdits = v2 ? null : paperEdits();
   useEffect(() => {
     const sheet = scrollContainerRef.current?.querySelector<HTMLElement>("[data-paper]");
     if (!sheet) return;
@@ -1309,29 +1351,32 @@ export const PreviewPanel = React.memo(function PreviewPanel({
               const pageNumber = index + 1;
               const renderedImage =
                 pageImages?.source === measurement.source ? pageImages.pages[pageNumber] : undefined;
+              const edits = renderedImage ? paperEdits(index) : null;
               return (
-                <div
-                  key={pageNumber}
-                  data-page-slot={pageNumber}
-                  ref={(el) => {
-                    if (el) pageSlotRefs.current.set(pageNumber, el);
-                    else pageSlotRefs.current.delete(pageNumber);
-                  }}
-                  className="relative overflow-hidden border border-hairline bg-paper text-paper-ink shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
-                >
-                  {renderedImage && editOverlay(index)}
-                  {/* Browser-rendered pages reflect the same PDF bytes used for export. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={renderedImage || BLANK_PAGE_PLACEHOLDER}
-                    alt={`Resume page ${pageNumber}`}
-                    width={816}
-                    height={1056}
-                    data-page-number={pageNumber}
-                    data-page-rendered={renderedImage ? "true" : "false"}
-                    className={renderedImage ? "block h-auto w-full" : "block h-auto w-full aspect-[8.5/11]"}
-                  />
-                </div>
+                <React.Fragment key={pageNumber}>
+                  <div
+                    data-page-slot={pageNumber}
+                    ref={(el) => {
+                      if (el) pageSlotRefs.current.set(pageNumber, el);
+                      else pageSlotRefs.current.delete(pageNumber);
+                    }}
+                    className="relative overflow-hidden border border-hairline bg-paper text-paper-ink shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
+                  >
+                    {edits?.overlay}
+                    {/* Browser-rendered pages reflect the same PDF bytes used for export. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={renderedImage || BLANK_PAGE_PLACEHOLDER}
+                      alt={`Resume page ${pageNumber}`}
+                      width={816}
+                      height={1056}
+                      data-page-number={pageNumber}
+                      data-page-rendered={renderedImage ? "true" : "false"}
+                      className={renderedImage ? "block h-auto w-full" : "block h-auto w-full aspect-[8.5/11]"}
+                    />
+                  </div>
+                  {edits?.fallback}
+                </React.Fragment>
               );
             })}
           </div>
@@ -1346,17 +1391,20 @@ export const PreviewPanel = React.memo(function PreviewPanel({
               <p className="mt-1 text-text-secondary">{sanitizedSvg.error}</p>
             </div>
           ) : sanitizedSvg?.raw === svg && sanitizedSvg.clean ? (
-            <div
-              data-testid="typst-paper-sheet"
-              data-paper="" style={sheetStyle} className={`shrink-0 relative rounded-[2px] bg-paper text-paper-ink border border-hairline shadow-[0_4px_16px_rgba(0,0,0,0.45)]`}
-            >
-              {clip}
-              {editOverlay()}
+            <div data-paper="" style={sheetStyle} className="shrink-0">
               <div
-                data-testid="typst-preview-svg"
-                className="typst-preview-svg w-full overflow-hidden [&_svg]:w-full [&_svg]:h-auto [&_svg]:max-w-full"
-                dangerouslySetInnerHTML={{ __html: sanitizedSvg.clean }}
-              />
+                data-testid="typst-paper-sheet"
+                className="relative rounded-[2px] bg-paper text-paper-ink border border-hairline shadow-[0_4px_16px_rgba(0,0,0,0.45)]"
+              >
+                {clip}
+                {legacyPaperEdits?.overlay}
+                <div
+                  data-testid="typst-preview-svg"
+                  className="typst-preview-svg w-full overflow-hidden [&_svg]:w-full [&_svg]:h-auto [&_svg]:max-w-full"
+                  dangerouslySetInnerHTML={{ __html: sanitizedSvg.clean }}
+                />
+              </div>
+              {legacyPaperEdits?.fallback}
             </div>
           ) : (
             <div data-testid="paper-placeholder" className={`${previewView === "actual" ? "w-[816px] shrink-0" : "w-full max-w-[clamp(350px,calc(77cqh_-_32px),816px)]"} aspect-[17/22] flex flex-col items-center justify-center rounded-[2px] border border-hairline bg-panel text-text-muted`}>
