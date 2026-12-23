@@ -53,6 +53,10 @@ const emberInkEditorTheme = EditorView.theme(
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       lineHeight: "1.75",
     },
+    "&.cm-editor .cm-scroller:focus-visible": {
+      outline: "2px solid rgb(var(--focus-ring))",
+      outlineOffset: "-2px",
+    },
     ".cm-content": {
       caretColor: "#f7bd3f",
       padding: "14px 0",
@@ -165,11 +169,22 @@ const typstHighlightPlugin = ViewPlugin.fromClass(
   }
 );
 
+const scrollableViewportPlugin = ViewPlugin.fromClass(
+  class {
+    constructor(view: EditorView) {
+      view.scrollDOM.tabIndex = 0;
+      view.scrollDOM.setAttribute("role", "region");
+      view.scrollDOM.setAttribute("aria-label", "Typst source code viewport");
+    }
+  }
+);
+
 const EDITOR_EXTENSIONS = [
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "Typst source code editor" }),
   emberInkEditorTheme,
   typstHighlightPlugin,
+  scrollableViewportPlugin,
 ];
 
 export const REVIEW_MARKER_HELP_TEXT =
