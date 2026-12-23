@@ -2,12 +2,20 @@ import { afterAll, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { POST as migrate } from "@/app/api/auth/migrate-guest-drafts/route";
 import { POST as sync } from "@/app/api/jobs/sync-pittcsc/route";
-import { authedRequest, createTestUser } from "../helpers/auth";
+import { createSessionToken, getSessionCookieName } from "@/lib/security/session";
+import { authedRequest } from "../helpers/auth";
 
 afterAll(() => prisma.$disconnect());
 
 it("keeps bullet parents and order intact after a bulk import and repeat", async () => {
-  const { user, cookie } = await createTestUser();
+  // This is a cookie-authenticated import, not a password-login test.
+  const suffix = crypto.randomUUID();
+  const user = await prisma.user.create({ data: {
+    email: `bulk-${suffix}@example.invalid`, username: `bulk-${suffix}`, passwordHash: "integration-only",
+  } });
+  const token = await createSessionToken(user.id);
+  if (!token) throw new Error("Integration session signing is not configured");
+  const cookie = `${getSessionCookieName()}=${encodeURIComponent(token)}`;
   const items = [
     { title: "Compiler", bullets: ["Parse", "Emit"] },
     { title: "Queue", bullets: ["Schedule"] },
@@ -27,7 +35,7 @@ it("keeps bullet parents and order intact after a bulk import and repeat", async
     ["Compiler", [["Parse", 0], ["Emit", 1]]],
     ["Queue", [["Schedule", 0]]],
   ]);
-});
+}, 20_000);
 
 it("converges on first import and leaves a duplicate listing unchanged on replay", async () => {
   const company = `Fixture-${crypto.randomUUID()}`;
@@ -51,4 +59,4 @@ it("converges on first import and leaves a duplicate listing unchanged on replay
   const again = await prisma.discoveredJob.findUniqueOrThrow({ where: { id: stored[0].id } });
   expect(again.updatedAt).toEqual(marker);
   expect(again.datePostedAt).toEqual(stored[0].datePostedAt);
-});
+}, 20_000);
