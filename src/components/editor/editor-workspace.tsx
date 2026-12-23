@@ -165,7 +165,17 @@ interface EditorPaneHosts {
   ai: HTMLDivElement;
 }
 
-function PortalSlot({ host, className }: { host: HTMLDivElement | null; className?: string }) {
+function PortalSlot({
+  host,
+  className,
+  inert,
+  "aria-hidden": ariaHidden,
+}: {
+  host: HTMLDivElement | null;
+  className?: string;
+  inert?: boolean;
+  "aria-hidden"?: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -177,7 +187,14 @@ function PortalSlot({ host, className }: { host: HTMLDivElement | null; classNam
       }
     };
   }, [host]);
-  return <div ref={containerRef} className={className} />;
+  return (
+    <div
+      ref={containerRef}
+      className={className}
+      inert={inert || undefined}
+      aria-hidden={ariaHidden || undefined}
+    />
+  );
 }
 
 export function EditorWorkspace() {
@@ -1796,11 +1813,17 @@ export function EditorWorkspace() {
                     defaultSize={`${DEFAULT_EDITOR_LAYOUT.sizes["panel-ai"]}%`}
                     minSize={`${MIN_PANEL_SIZES["panel-ai"]}%`}
                     collapsible
+                    collapsed={isAiCollapsed || isAiPoppedOut}
                     className="h-full overflow-hidden"
                     data-testid="panel-ai"
                   >
                     {!isAiPoppedOut ? (
-                      <PortalSlot host={hosts.ai} className={cn("h-full min-h-0", isAiCollapsed && "invisible")} />
+                      <PortalSlot
+                        host={hosts.ai}
+                        className={cn("h-full min-h-0", isAiCollapsed && "invisible")}
+                        inert={isAiCollapsed}
+                        aria-hidden={isAiCollapsed}
+                      />
                     ) : (
                       <div className="h-full min-h-0" />
                     )}

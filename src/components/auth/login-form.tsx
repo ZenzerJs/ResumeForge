@@ -14,10 +14,15 @@ import {
   LinkedInIcon,
 } from "@/components/auth/sso-provider-icons";
 import { authClient } from "@/lib/auth/auth-client";
+import {
+  type AuthMode,
+  getAuthDocumentTitle,
+  resolveEffectiveAuthMode,
+} from "@/lib/auth/auth-mode";
 import type { PublicAuthCapabilities, SocialProviderId } from "@/lib/auth/providers-config";
 import { readApiResponse, readJsonSafe } from "@/lib/api-error";
 
-export type AuthMode = "signin" | "signup";
+export { resolveEffectiveAuthMode, type AuthMode };
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: "Sign-in was canceled.",
@@ -37,11 +42,6 @@ export function mapAuthErrorCode(code: string | null): string | null {
   return OAUTH_ERROR_MESSAGES[normalized] ?? "Authentication failed. Please try again.";
 }
 
-export function resolveEffectiveAuthMode(requestedMode: string | null | undefined, signupEnabled: boolean): AuthMode {
-  if (!signupEnabled) return "signin";
-  return requestedMode === "signup" ? "signup" : "signin";
-}
-
 export function validateSignupPasswords(password: string, confirmPassword: string): string | null {
   if (password.length < 8) {
     return "Password must be at least 8 characters.";
@@ -54,6 +54,7 @@ export function validateSignupPasswords(password: string, confirmPassword: strin
 
 export interface LoginFormProps {
   initialMode?: AuthMode;
+  initialSignupEnabled?: boolean;
   redirectTo?: string;
   className?: string;
 }
@@ -110,7 +111,7 @@ export function resolvePostLoginRedirect(
   return decoded;
 }
 
-export function LoginForm({ initialMode, redirectTo, className = "" }: LoginFormProps) {
+export function LoginForm({ initialMode, initialSignupEnabled = true, redirectTo, className = "" }: LoginFormProps) {
   const searchParams = useSearchParams();
   const defaultMode: AuthMode =
     initialMode ?? (searchParams.get("mode") === "signup" ? "signup" : "signin");
@@ -124,7 +125,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [signupEnabled, setSignupEnabled] = useState(true);
+  const [signupEnabled, setSignupEnabled] = useState(initialSignupEnabled);
   const [capabilities, setCapabilities] = useState<PublicAuthCapabilities | null>(null);
   const [ssoPending, setSsoPending] = useState<SocialProviderId | null>(null);
   const [magicLinkMode, setMagicLinkMode] = useState(false);
@@ -187,6 +188,12 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   }, [searchParams, signupEnabled]);
 
   const effectiveMode: AuthMode = resolveEffectiveAuthMode(mode, signupEnabled);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = getAuthDocumentTitle(effectiveMode);
+    }
+  }, [effectiveMode]);
   const demoModeActive = !signupEnabled || capabilities?.demoMode === true;
   const activeSsoProviders = (
     [

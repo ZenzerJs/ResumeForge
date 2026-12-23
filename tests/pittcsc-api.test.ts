@@ -279,6 +279,7 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
     await prisma.discoveredJob.deleteMany({ where: { company } });
 
     const updateSpy = vi.spyOn(prisma.discoveredJob, "update");
+    const originalDescriptor = Object.getOwnPropertyDescriptor(prisma, "$transaction");
     const originalTransaction = prisma.$transaction;
     const txSpy = vi.fn(originalTransaction);
     Object.defineProperty(prisma, "$transaction", {
@@ -339,6 +340,15 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
       expect(updateSpy).toHaveBeenCalledTimes(1);
       expect(txSpy).toHaveBeenCalledTimes(1);
 
+      // Conflicting duplicates in the same feed settle on the last mutable state.
+      // The final state already matches the database; replay must not toggle it twice.
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const netZero = await makeSyncReq([closedRow, reopenedRow]);
+      expect(await netZero.json()).toEqual({ success: true, processed: 2 });
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(txSpy).not.toHaveBeenCalled();
+
       // Legacy row with datePostedAt: null is backfilled with 1 update, then skipped on repeat
       await prisma.discoveredJob.update({
         where: { id: afterClose!.id },
@@ -376,7 +386,8 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
       expect(txSpy).toHaveBeenCalledTimes(0);
     } finally {
       updateSpy.mockRestore();
-      delete (prisma as unknown as Record<string, unknown>).$transaction;
+      if (originalDescriptor) Object.defineProperty(prisma, "$transaction", originalDescriptor);
+      else delete (prisma as unknown as Record<string, unknown>).$transaction;
       await prisma.discoveredJob.deleteMany({ where: { company } });
     }
   });
