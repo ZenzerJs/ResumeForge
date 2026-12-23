@@ -42,6 +42,12 @@ describe("local hosting & packaging configuration", () => {
     expect(compose).toContain("healthcheck:");
   });
 
+  it("configures render.yaml to probe /api/health instead of /login", () => {
+    const renderBlueprint = readRepoFile("render.yaml");
+    expect(renderBlueprint).toMatch(/^\s*healthCheckPath:\s*\/api\/health\s*$/m);
+    expect(renderBlueprint).not.toContain("healthCheckPath: /login");
+  });
+
   it("implements BOM-free, idempotent, zero-node PowerShell 1-line installer", () => {
     const ps1 = readRepoFile("install.ps1");
     expect(ps1).toContain("function Invoke-ResumeForgeInstaller");
