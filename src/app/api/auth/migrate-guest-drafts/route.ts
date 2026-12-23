@@ -203,6 +203,9 @@ export async function POST(request: Request) {
           existingEvidence.map((e) => evidenceKey(e.title, e.organization, e.dates))
         );
 
+        const evidenceRows: Prisma.EvidenceItemCreateManyInput[] = [];
+        const bulletRows: Prisma.BulletCreateManyInput[] = [];
+
         for (const item of evidenceItems) {
           const itemKey = evidenceKey(item.title, item.organization, item.dates);
           if (existingKeys.has(itemKey)) {
@@ -217,33 +220,39 @@ export async function POST(request: Request) {
           const summaryBullet = item.status === "verified"
             ? bullets.find((bullet) => bullet.verified)
             : bullets[0];
-          const createdItem = await tx.evidenceItem.create({
-            data: {
-              userId,
-              type: (item.category || "project").toLowerCase(),
-              title: item.title,
-              organization: item.organization || null,
-              dates: item.dates ?? null,
-              verifiedSummary: item.verifiedSummary ?? (summaryBullet?.text || item.title),
-              tags: JSON.stringify(item.tags || []),
-              status: item.status ?? "draft",
-            },
+          const evidenceId = crypto.randomUUID();
+
+          evidenceRows.push({
+            id: evidenceId,
+            userId,
+            type: (item.category || "project").toLowerCase(),
+            title: item.title,
+            organization: item.organization || null,
+            dates: item.dates ?? null,
+            verifiedSummary: item.verifiedSummary ?? (summaryBullet?.text || item.title),
+            tags: JSON.stringify(item.tags || []),
+            status: item.status ?? "draft",
           });
 
-          if (bullets.length > 0) {
-            await tx.bullet.createMany({
-              data: bullets.map((bullet, index) => ({
-                evidenceId: createdItem.id,
-                text: bullet.text,
-                technologies: JSON.stringify(bullet.technologies ?? []),
-                roleAffinity: JSON.stringify(bullet.roleAffinity ?? []),
-                verified: bullet.verified ?? false,
-                orderIndex: bullet.orderIndex ?? index,
-              })),
+          for (let index = 0; index < bullets.length; index++) {
+            const bullet = bullets[index];
+            bulletRows.push({
+              evidenceId,
+              text: bullet.text,
+              technologies: JSON.stringify(bullet.technologies ?? []),
+              roleAffinity: JSON.stringify(bullet.roleAffinity ?? []),
+              verified: bullet.verified ?? false,
+              orderIndex: bullet.orderIndex ?? index,
             });
           }
+        }
 
-          evidenceCount++;
+        if (evidenceRows.length > 0) {
+          await tx.evidenceItem.createMany({ data: evidenceRows });
+          if (bulletRows.length > 0) {
+            await tx.bullet.createMany({ data: bulletRows });
+          }
+          evidenceCount = evidenceRows.length;
         }
       }
 
