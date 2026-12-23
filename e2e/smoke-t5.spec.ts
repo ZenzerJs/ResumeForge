@@ -1,13 +1,13 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type ConsoleMessage } from "@playwright/test";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { PDFParse } = require("pdf-parse");
 
 test.describe("T5 Browser Smoke Check", () => {
   const consoleLogs: Record<string, string[]> = {};
 
-  function setupConsoleListener(page: any, surface: string) {
+  function setupConsoleListener(page: Page, surface: string) {
     consoleLogs[surface] = [];
-    page.on("console", (msg: any) => {
+    page.on("console", (msg: ConsoleMessage) => {
       const type = msg.type();
       const text = msg.text();
       if (type === "error" || type === "warning") {
@@ -85,7 +85,9 @@ test.describe("T5 Browser Smoke Check", () => {
     const getCodeMirrorDoc = async () => {
       return await page.evaluate(() => {
         const cmEl = document.querySelector(".cm-editor");
-        const cmView = (cmEl as any)?.cmView?.view;
+        const cmView = (
+          cmEl as (Element & { cmView?: { view?: { state: { doc: { toString(): string } } } } }) | null
+        )?.cmView?.view;
         if (cmView) return cmView.state.doc.toString();
         return localStorage.getItem("resumeforge_typst_source") || "";
       });

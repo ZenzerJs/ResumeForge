@@ -20,6 +20,7 @@ jobs:
   changes:
     name: Detect Changed Paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -28,14 +29,14 @@ jobs:
       render: ${{ steps.filter.outputs.render }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             .github/
           sparse-checkout-cone-mode: false
       - name: Filter paths
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             workflows:
@@ -57,9 +58,10 @@ jobs:
     needs: [changes]
     if: github.event_name == 'push' || needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             .github/
@@ -70,9 +72,10 @@ jobs:
   static-checks:
     name: Lint, Typecheck & Env
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             /*
@@ -90,13 +93,13 @@ jobs:
 
       - name: Cache node_modules
         id: node-modules-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
@@ -111,7 +114,7 @@ jobs:
           npx tsx scripts/copy-pdf-worker.ts
 
       - name: Cache TypeScript & ESLint incremental state
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             tsconfig.tsbuildinfo
@@ -132,6 +135,7 @@ jobs:
   tests:
     name: Unit & PostgreSQL Integration
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -150,7 +154,7 @@ jobs:
       DATABASE_URL: postgresql://resumeforge:resumeforge@localhost:5432/resumeforge
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             /*
@@ -160,13 +164,13 @@ jobs:
 
       - name: Cache node_modules
         id: node-modules-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
@@ -193,6 +197,7 @@ jobs:
     name: Build & Resume Render Gate
     needs: [changes]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -211,7 +216,7 @@ jobs:
       DATABASE_URL: postgresql://resumeforge:resumeforge@localhost:5432/resumeforge
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             /*
@@ -220,13 +225,13 @@ jobs:
 
       - name: Cache node_modules
         id: node-modules-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: node_modules
           key: ${{ runner.os }}-node22-modules-${{ hashFiles('package-lock.json') }}
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
@@ -241,7 +246,7 @@ jobs:
           npx tsx scripts/copy-pdf-worker.ts
 
       - name: Cache Next.js build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .next/cache
           key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('src/**', 'next.config.*') }}
@@ -251,7 +256,7 @@ jobs:
       - name: Cache Playwright browsers
         if: github.event_name == 'push' || needs.changes.outputs.render == 'true'
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
@@ -278,7 +283,7 @@ jobs:
 
       - name: Preserve resume render evidence
         if: always() && (github.event_name == 'push' || needs.changes.outputs.render == 'true')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: resume-layout-v2-renders
           path: test-results/resume-layout-v2
@@ -288,6 +293,7 @@ jobs:
     name: verify
     permissions: {}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [actionlint, static-checks, tests, build-and-render]
     if: always()
     steps:

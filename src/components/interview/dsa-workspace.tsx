@@ -92,7 +92,6 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
   const [, startTransition] = useTransition();
   const gutterRef = useRef<HTMLDivElement>(null);
   const runAbortRef = useRef<AbortController | null>(null);
-  const problemLoadSeqRef = useRef(0);
   const lastAppliedQueryProblemRef = useRef<string | null>(queryProblem);
   const [tabIndentMode, setTabIndentMode] = useState<boolean>(true);
 
@@ -104,12 +103,12 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
 
   // Load full problem payload on demand whenever selectedSlug changes
   useEffect(() => {
-    const seq = ++problemLoadSeqRef.current;
+    let cancelled = false;
     setProblemLoadError(null);
 
     void loadSandboxProblemBySlug(selectedSlug)
       .then((loaded) => {
-        if (problemLoadSeqRef.current !== seq) return;
+        if (cancelled) return;
         if (!loaded) {
           setProblemLoadError(`Problem "${selectedSlug}" could not be loaded.`);
           return;
@@ -118,17 +117,22 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
         setCode(loaded.starterCode[selectedLanguageRef.current]);
       })
       .catch(() => {
-        if (problemLoadSeqRef.current !== seq) return;
+        if (cancelled) return;
         setProblemLoadError("Unable to load problem catalog. Please refresh and try again.");
       });
+    return () => { cancelled = true; };
   }, [selectedSlug]);
 
   // If query parameters arrive or change after initial mount
   useEffect(() => {
+    if (!queryProblem) lastAppliedQueryProblemRef.current = null;
     if (queryProblem && queryProblem !== lastAppliedQueryProblemRef.current) {
       lastAppliedQueryProblemRef.current = queryProblem;
       const match = findSandboxProblemMeta(queryProblem);
       if (match) {
+        runAbortRef.current?.abort();
+        runAbortRef.current = null;
+        setIsRunning(false);
         setMissingProblemSlug(null);
         setSelectedSlug(match.slug);
         setRevealedHints({});
@@ -343,7 +347,7 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  if (!selectedProblem) {
+  if (!selectedProblem || selectedProblem.slug !== selectedSlug) {
     return (
       <div
         className={cn(

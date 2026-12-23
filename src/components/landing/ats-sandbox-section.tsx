@@ -21,6 +21,7 @@ import {
 } from "@/lib/matchScore";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
+import { Textarea } from "@/components/ui/textarea";
 
 import { SAMPLE_CANDIDATE } from "./sample-candidate";
 interface PresetRole {
@@ -327,7 +328,7 @@ export function AtsSandboxSection() {
               </button>
             </div>
 
-            <textarea
+            <Textarea
               id="sandbox-jd-input"
               name="sandboxJobDescription"
               value={customDescription}
@@ -335,7 +336,7 @@ export function AtsSandboxSection() {
               rows={8}
               aria-label="Target Job Description"
               data-testid="sandbox-jd-input"
-              className="w-full bg-inset border border-outline/70 rounded-[8px] p-3.5 font-mono text-xs md:text-sm text-foreground leading-relaxed resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:border-ring"
+              className="rounded-[8px] p-3.5 font-mono text-xs md:text-sm leading-relaxed resize-none focus-visible:border-ring"
             />
             <div className="mt-2.5 flex items-center justify-between flex-wrap gap-2 text-xs font-mono text-muted-foreground tabular-nums">
               <span>{customDescription.length} characters</span>
@@ -639,7 +640,7 @@ export function AtsSandboxSection() {
                     </div>
                   </div>
                   {isEditingSnippet ? (
-                    <textarea
+                    <Textarea
                       id="sandbox-typst-textarea"
                       name="sandboxTypstSource"
                       data-testid="sandbox-typst-textarea"
@@ -647,7 +648,7 @@ export function AtsSandboxSection() {
                       value={customSnippet}
                       onChange={(e) => setCustomSnippet(e.target.value)}
                       rows={14}
-                      className="w-full flex-1 p-4 bg-inset border border-outline/70 rounded-[8px] font-mono text-xs md:text-sm text-foreground leading-relaxed resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:border-ring"
+                      className="flex-1 p-4 rounded-[8px] font-mono text-xs md:text-sm leading-relaxed resize-none focus-visible:border-ring"
                       spellCheck={false}
                     />
                   ) : (

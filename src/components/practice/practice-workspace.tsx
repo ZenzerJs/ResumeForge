@@ -9,12 +9,14 @@ import { AppShell } from "@/components/design-system/app-shell";
 import { WorkspaceArt } from "@/components/design-system/workspace-art";
 import { BrandIcon, hasBrandIcon } from "@/components/design-system/brand-icon";
 import { InterviewHub } from "@/components/interview/interview-hub";
+import { Select } from "@/components/ui/select";
 import { extractLocationFromNotes } from "@/lib/ingestion/helpers";
 import {
   buildTrackerDisambiguators,
   collapseDuplicateTrackerJobs,
 } from "@/lib/jobs/posting-identity";
 import { cn } from "@/lib/utils";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 const DsaWorkspace = dynamic(
   () => import("@/components/interview/dsa-workspace").then((m) => m.DsaWorkspace),
@@ -306,13 +308,13 @@ export function PracticeWorkspace() {
                   </p>
                 </div>
               </div>
-              <select
+              <Select
                 id="practice-job-context-select"
                 name="practiceJobContext"
                 data-testid="practice-job-context-select"
                 value={selectedJobId}
                 onChange={(e) => handleSelectJobChange(e.target.value)}
-                className="min-h-11 sm:min-h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full rounded-[6px] border border-control/70 bg-inset px-3 py-[11px] sm:py-[9px] text-base sm:text-xs leading-5 sm:leading-4 text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="min-h-11 sm:min-h-9 w-full sm:w-80 sm:max-w-[48%] max-w-full py-[11px] sm:py-[9px] text-base sm:text-xs leading-5 sm:leading-4 focus-visible:border-ring"
               >
                 <option value="">General Prep (All Roles)</option>
                 {trackedJobs.map((job) => (
@@ -320,7 +322,7 @@ export function PracticeWorkspace() {
                     {formatPracticeJobOptionLabel(job, disambiguators.get(job.id))}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {selectedJob && (
@@ -364,39 +366,24 @@ export function PracticeWorkspace() {
           </div>
         ) : null}
 
+        <Tabs
+          value={mainTab}
+          onValueChange={(next) => openTab(next as "questions" | "runner")}
+        >
         <div className="border-b border-hairline mt-2">
         <div
-          role="tablist"
-          aria-label="Practice workspace views"
-          onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-            const tabs = Array.from(
-              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-            );
-            const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
-            if (current < 0 || tabs.length === 0) return;
-            const next =
-              event.key === "Home"
-                ? 0
-                : event.key === "End"
-                ? tabs.length - 1
-                : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-            event.preventDefault();
-            tabs[next]?.focus();
-            tabs[next]?.click();
-          }}
           className={cn(
             "flex items-center gap-5 px-4 md:px-8 overflow-x-auto scrollbar-none",
             mainTab === "questions" && "mx-auto w-full max-w-6xl"
           )}
+        >
+        <TabsList
+          aria-label="Practice workspace views"
+          className="flex items-center gap-5"
           data-testid="practice-main-tabs"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mainTab === "questions"}
-            tabIndex={mainTab === "questions" ? 0 : -1}
-            onClick={() => openTab("questions")}
+          <TabsTrigger
+            value="questions"
             data-testid="tab-technical-questions"
             className={cn(
               "relative min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none !border-0 text-sm font-medium transition-colors",
@@ -413,13 +400,9 @@ export function PracticeWorkspace() {
                 className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#eab58b]"
               />
             )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mainTab === "runner"}
-            tabIndex={mainTab === "runner" ? 0 : -1}
-            onClick={() => openTab("runner")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="runner"
             data-testid="tab-code-runner"
             className={cn(
               "relative min-h-11 shrink-0 whitespace-nowrap !rounded-none !bg-transparent !shadow-none !border-0 text-sm font-medium transition-colors",
@@ -436,7 +419,8 @@ export function PracticeWorkspace() {
                 className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[#eab58b]"
               />
             )}
-          </button>
+          </TabsTrigger>
+        </TabsList>
           {mainTab === "runner" && selectedJob && (
             <span
               data-testid="practice-runner-job-pill"
@@ -452,7 +436,7 @@ export function PracticeWorkspace() {
         </div>
         </div>
 
-        {mainTab === "questions" ? (
+        <TabsContent value="questions">
           <div className="mx-auto w-full max-w-6xl px-4 py-4 md:px-8">
             <InterviewHub
               targetCompany={selectedJob?.company}
@@ -466,9 +450,11 @@ export function PracticeWorkspace() {
               }}
             />
           </div>
-        ) : (
+        </TabsContent>
+        <TabsContent value="runner">
           <DsaWorkspace embedded />
-        )}
+        </TabsContent>
+        </Tabs>
       </div>
     </AppShell>
   );

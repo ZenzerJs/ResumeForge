@@ -67,14 +67,15 @@ describe("runtime Prisma direct Postgres connection (PERF-04)", () => {
 
     // Transaction semantics preserved
     await expect(
-      prisma.$transaction(async (tx: any) => tx.systemInfo.count())
+      prisma.$transaction(async (tx) => tx.systemInfo.count())
     ).resolves.toBe(7);
   });
 
   it("mock client used in unit setup preserves $transaction function form", async () => {
     const mock = createPrismaMockClient();
-    const result = await mock.$transaction(async (tx: any) => {
-      return tx.systemInfo.count();
+    const result = await mock.$transaction(async (tx) => {
+      const systemInfo = tx.systemInfo as { count: () => Promise<number> };
+      return systemInfo.count();
     });
     expect(result).toBe(0);
   });

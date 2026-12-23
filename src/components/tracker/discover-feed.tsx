@@ -22,6 +22,7 @@ import {
   Eye,
 } from "lucide-react";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
+import { Input } from "@/components/ui/input";
 import { JobsMast } from "./jobs-mast";
 import { AppShell } from "@/components/design-system/app-shell";
 import { CommandButton } from "@/components/design-system/command-button";
@@ -817,14 +818,14 @@ export function DiscoverFeed() {
                 Search company, role, or keywords
               </label>
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <input
+              <Input
                 id="discover-search-input"
                 name="discoverSearch"
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search company, title, keywords…"
-                className="h-11 w-full rounded-md border border-hairline bg-inset pl-9 pr-3 text-sm text-rf-cloud placeholder:text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-11 rounded-md pl-9 pr-3 text-rf-cloud"
                 data-testid="discover-search-input"
               />
             </div>
