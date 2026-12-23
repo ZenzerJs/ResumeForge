@@ -58,8 +58,13 @@ describe("ResizablePanel collapsed adapter", () => {
         ),
         React.createElement(
           ResizablePanel,
-          { id: "panel-ai", defaultSize: "20%", collapsible: true, collapsed: true,
-            style: { overflow: "auto", opacity: 0.9 } },
+          {
+            id: "panel-ai",
+            defaultSize: "20%",
+            collapsible: true,
+            collapsed: true,
+            style: { overflow: "auto", opacity: 0.9 },
+          },
           "AI"
         )
       )
