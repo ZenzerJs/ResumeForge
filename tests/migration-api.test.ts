@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { POST } from "@/app/api/auth/migrate-guest-drafts/route";
 import { authedRequest, createTestUser } from "./helpers/auth";
 import { prisma } from "@/lib/prisma";
@@ -602,5 +602,215 @@ describe("Migrate Guest Drafts API Endpoint (POST /api/auth/migrate-guest-drafts
       )
     );
     expect(response.status).toBe(400);
+  });
+
+  it("batches 50 evidence items and bullets into two bulk createMany inserts while preserving integrity, deduplication, and factSnapshot", async () => {
+    const { user, cookie } = await createTestUser();
+
+    // Seed one pre-existing evidence item to verify cross-request deduplication alongside in-batch deduplication
+    const preexisting = await prisma.evidenceItem.create({
+      data: {
+        userId: user.id,
+        type: "project",
+        title: "Bulk Item 1",
+        organization: "Org 1",
+        dates: "2024",
+        verifiedSummary: "Existing summary",
+        tags: "[]",
+        status: "draft",
+      },
+    });
+
+    // Build a full 50-item batch:
+    // - Item 0 duplicates `preexisting`
+    // - Item 1 duplicates Item 2 (in-batch duplicate, skipped on second occurrence)
+    // - Remaining 48 items are unique (24 verified with 2 bullets each, 24 draft with 1 bullet each)
+    const evidenceItems = [
+      {
+        title: "Bulk Item 1",
+        organization: "Org 1",
+        dates: "2024",
+        category: "PROJECT",
+        status: "draft" as const,
+        bullets: ["Duplicate of pre-existing"],
+      },
+      ...Array.from({ length: 48 }, (_, i) => {
+        const idx = i + 2;
+        const isVerified = i < 24;
+        return {
+          title: `Bulk Item ${idx}`,
+          organization: `Org ${idx}`,
+          dates: "2024 – 2025",
+          category: isVerified ? "EXPERIENCE" : "PROJECT",
+          status: (isVerified ? "verified" : "draft") as "verified" | "draft",
+          tags: isVerified ? ["TypeScript", "PostgreSQL"] : ["React"],
+          bullets: isVerified
+            ? [
+                { text: `Verified bullet A for ${idx}`, verified: true, technologies: ["TypeScript"], orderIndex: 0 },
+                { text: `Draft bullet B for ${idx}`, verified: false, orderIndex: 1 },
+              ]
+            : [`Draft bullet for ${idx}`],
+        };
+      }),
+      {
+        title: "Bulk Item 2",
+        organization: "Org 2",
+        dates: "2024 – 2025",
+        category: "EXPERIENCE",
+        status: "verified" as const,
+        bullets: [{ text: "In-batch duplicate", verified: true }],
+      },
+    ];
+    expect(evidenceItems).toHaveLength(50);
+
+    const evidenceCreateSpy = vi.spyOn(prisma.evidenceItem, "create");
+    const evidenceCreateManySpy = vi.spyOn(prisma.evidenceItem, "createMany");
+    const bulletCreateManySpy = vi.spyOn(prisma.bullet, "createMany");
+
+    try {
+      const response = await POST(
+        authedRequest(
+          "http://localhost:3000/api/auth/migrate-guest-drafts",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              typstSource: "= Bulk User\n== EXPERIENCE\n*Org 2* -- Engineer\n- Shipped batched migration.",
+              title: "Bulk Migration Master",
+              evidenceItems,
+            }),
+          },
+          cookie
+        )
+      );
+
+      expect(response.status).toBe(200);
+      const json = await response.json();
+      expect(json.success).toBe(true);
+      expect(json.data.isMaster).toBe(true);
+      expect(json.data.evidenceCount).toBe(48);
+      expect(json.data.skippedDuplicateCount).toBe(2);
+
+      // Confirm bulk inserts ran once each in parent-before-child order, with zero per-item creates
+      expect(evidenceCreateSpy).not.toHaveBeenCalled();
+      expect(evidenceCreateManySpy).toHaveBeenCalledTimes(1);
+      expect(bulletCreateManySpy).toHaveBeenCalledTimes(1);
+      expect(evidenceCreateManySpy.mock.invocationCallOrder[0]).toBeLessThan(
+        bulletCreateManySpy.mock.invocationCallOrder[0]
+      );
+
+      // Verify all persisted evidence items and bullets link properly
+      const persisted = await prisma.evidenceItem.findMany({
+        where: { userId: user.id },
+        include: { bullets: true },
+      });
+      expect(persisted).toHaveLength(49); // 1 pre-existing + 48 newly migrated
+
+      const verifiedPersisted = persisted.filter((item) => item.status === "verified");
+      expect(verifiedPersisted).toHaveLength(24);
+      for (const item of verifiedPersisted) {
+        expect(item.bullets).toHaveLength(2);
+        expect(item.bullets.every((b) => b.evidenceId === item.id)).toBe(true);
+      }
+
+      const draftPersisted = persisted.filter(
+        (item) => item.status === "draft" && item.id !== preexisting.id
+      );
+      expect(draftPersisted).toHaveLength(24);
+      for (const item of draftPersisted) {
+        expect(item.bullets).toHaveLength(1);
+        expect(item.bullets[0].evidenceId).toBe(item.id);
+      }
+
+      // Verify factSnapshot.evidenceIds contains all 24 verified migrated IDs and excludes drafts
+      const savedResume = await prisma.resume.findUnique({
+        where: { id: json.data.resumeId },
+      });
+      const snapshot = savedResume?.factSnapshot as { evidenceIds?: string[] } | null;
+      expect(snapshot).not.toBeNull();
+      const snapshotIds = new Set(snapshot!.evidenceIds ?? []);
+      for (const item of verifiedPersisted) {
+        expect(snapshotIds.has(item.id)).toBe(true);
+      }
+      for (const item of draftPersisted) {
+        expect(snapshotIds.has(item.id)).toBe(false);
+      }
+      expect(snapshotIds.has(preexisting.id)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("skips bulk inserts when all items are duplicates and skips bullet.createMany when no migrated item has bullets", async () => {
+    const { user, cookie } = await createTestUser();
+
+    await prisma.evidenceItem.create({
+      data: {
+        userId: user.id,
+        type: "project",
+        title: "Already Migrated",
+        organization: "Acme",
+        dates: "2024",
+        verifiedSummary: "Already migrated",
+        tags: "[]",
+        status: "draft",
+      },
+    });
+
+    const evidenceCreateManySpy = vi.spyOn(prisma.evidenceItem, "createMany");
+    const bulletCreateManySpy = vi.spyOn(prisma.bullet, "createMany");
+
+    try {
+      // Case 1: All items are duplicates -> skip both createMany calls
+      const dupRes = await POST(
+        authedRequest(
+          "http://localhost:3000/api/auth/migrate-guest-drafts",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              evidenceOnly: true,
+              evidenceItems: [
+                { title: "Already Migrated", organization: "Acme", dates: "2024", bullets: ["Ignored"] },
+              ],
+            }),
+          },
+          cookie
+        )
+      );
+      expect(dupRes.status).toBe(200);
+      const dupJson = await dupRes.json();
+      expect(dupJson.data.evidenceCount).toBe(0);
+      expect(dupJson.data.skippedDuplicateCount).toBe(1);
+      expect(evidenceCreateManySpy).not.toHaveBeenCalled();
+      expect(bulletCreateManySpy).not.toHaveBeenCalled();
+
+      // Case 2: New items without bullets -> call evidenceItem.createMany once, skip bullet.createMany
+      const noBulletRes = await POST(
+        authedRequest(
+          "http://localhost:3000/api/auth/migrate-guest-drafts",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              evidenceOnly: true,
+              evidenceItems: [
+                { title: "Bulletless Item 1", organization: "Acme", category: "SKILL" },
+                { title: "Bulletless Item 2", organization: "Acme", category: "AWARD", bullets: [] },
+              ],
+            }),
+          },
+          cookie
+        )
+      );
+      expect(noBulletRes.status).toBe(200);
+      const noBulletJson = await noBulletRes.json();
+      expect(noBulletJson.data.evidenceCount).toBe(2);
+      expect(noBulletJson.data.skippedDuplicateCount).toBe(0);
+      expect(evidenceCreateManySpy).toHaveBeenCalledTimes(1);
+      expect(bulletCreateManySpy).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

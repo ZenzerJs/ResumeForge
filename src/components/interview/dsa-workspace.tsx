@@ -38,6 +38,7 @@ import {
   Award,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ScrollableRegion } from "@/components/ui/scrollable-region";
 
 const DEFAULT_PROBLEM_SLUG = SANDBOX_PROBLEM_INDEX[0].slug;
 
@@ -987,7 +988,11 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
               })}
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-3 font-mono text-xs text-text-secondary">
+            <ScrollableRegion
+              aria-label="Test case output"
+              data-testid="dsa-test-output-region"
+              className="flex-1 space-y-3 p-3 font-mono text-xs text-text-secondary"
+            >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <span className="block font-sans text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1034,14 +1039,16 @@ export function DsaWorkspace({ embedded = false }: { embedded?: boolean }) {
                   <Terminal className="h-3 w-3 text-text-secondary" aria-hidden />
                   <span>Console output</span>
                 </span>
-                <pre
+                <ScrollableRegion
+                  as="pre"
+                  aria-label="Console output"
                   data-testid="dsa-stdout-output"
-                  className="max-h-24 overflow-y-auto whitespace-pre-wrap rounded-md border border-hairline bg-inset p-2 text-xs leading-relaxed text-text-secondary"
+                  className="max-h-24 whitespace-pre-wrap rounded-md border border-hairline bg-inset p-2 text-xs leading-relaxed text-text-secondary"
                 >
                   {activeResult?.stdout || "(no stdout captured)"}
-                </pre>
+                </ScrollableRegion>
               </div>
-            </div>
+            </ScrollableRegion>
           </div>
         </section>
       </div>
