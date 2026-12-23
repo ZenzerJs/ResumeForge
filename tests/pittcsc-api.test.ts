@@ -254,6 +254,133 @@ describe("Pitt CSC / Simplify Ingestion & Promotion API", () => {
     expect(activeJob?.status).toBe("SAVED");
   });
 
+  it("skips updates for unchanged rows and only updates on mutable field changes or legacy datePostedAt backfill", async () => {
+    const company = "DiffSyncCo";
+    const makeSyncReq = (rows: string[]) =>
+      syncHandler(
+        new Request("http://localhost/api/jobs/sync-pittcsc", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${process.env.JOB_SYNC_SECRET}`,
+          },
+          body: JSON.stringify({
+            rawMarkdown: [
+              "| Company | Role | Location | Application Link | Date Posted |",
+              "| :--- | :--- | :--- | :--- | :--- |",
+              ...rows,
+            ].join("\n"),
+          }),
+        }),
+      );
+
+    const initialRow = `| **[${company}](https://example.com)** | Software Intern | Toronto, ON | [Apply](https://example.com/diff-sync-1) | 2 days ago |`;
+
+    await prisma.discoveredJob.deleteMany({ where: { company } });
+
+    const updateSpy = vi.spyOn(prisma.discoveredJob, "update");
+    const originalTransaction = prisma.$transaction;
+    const txSpy = vi.fn(originalTransaction);
+    Object.defineProperty(prisma, "$transaction", {
+      value: txSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      // Initial sync creates the row without issuing updates
+      const initialRes = await makeSyncReq([initialRow]);
+      expect(initialRes.status).toBe(200);
+      expect(await initialRes.json()).toEqual({ success: true, processed: 1 });
+      expect(updateSpy).toHaveBeenCalledTimes(0);
+      expect(txSpy).toHaveBeenCalledTimes(0);
+
+      // Repeated identical sync (including relative date) issues 0 updates and 0 transactions
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const repeatRes = await makeSyncReq([initialRow]);
+      expect(repeatRes.status).toBe(200);
+      expect(await repeatRes.json()).toEqual({ success: true, processed: 1 });
+      expect(updateSpy).toHaveBeenCalledTimes(0);
+      expect(txSpy).toHaveBeenCalledTimes(0);
+
+      // Mutable field change (location) issues 1 update and 1 transaction
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const movedRow = `| **[${company}](https://example.com)** | Software Intern | Vancouver, BC | [Apply](https://example.com/diff-sync-1) | 2 days ago |`;
+      const movedRes = await makeSyncReq([movedRow]);
+      expect(movedRes.status).toBe(200);
+      expect(await movedRes.json()).toEqual({ success: true, processed: 1 });
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      const afterMove = await prisma.discoveredJob.findFirst({ where: { company } });
+      expect(afterMove?.location).toBe("Vancouver, BC");
+
+      // Closing the listing (isClosed change) issues 1 update and 1 transaction
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const closedRow = `| ~~${company}~~ | Software Intern | Vancouver, BC | [Apply](https://example.com/diff-sync-1) | 2 days ago |`;
+      const closedRes = await makeSyncReq([closedRow]);
+      expect(closedRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      const afterClose = await prisma.discoveredJob.findFirst({ where: { company } });
+      expect(afterClose?.isClosed).toBe(true);
+
+      // Duplicate externalId rows in a single payload compare against latest queued state
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const reopenedRow = `| ${company} | Software Intern | Waterloo, ON | [Apply](https://example.com/diff-sync-1) | 2 days ago |`;
+      const dupRes = await makeSyncReq([reopenedRow, reopenedRow]);
+      expect(dupRes.status).toBe(200);
+      expect(await dupRes.json()).toEqual({ success: true, processed: 2 });
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      // Legacy row with datePostedAt: null is backfilled with 1 update, then skipped on repeat
+      await prisma.discoveredJob.update({
+        where: { id: afterClose!.id },
+        data: { datePostedAt: null },
+      });
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const backfillRes = await makeSyncReq([reopenedRow]);
+      expect(backfillRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      const afterBackfill = await prisma.discoveredJob.findUnique({ where: { id: afterClose!.id } });
+      expect(afterBackfill?.datePostedAt).not.toBeNull();
+
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const postBackfillRepeatRes = await makeSyncReq([reopenedRow]);
+      expect(postBackfillRepeatRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledTimes(0);
+      expect(txSpy).toHaveBeenCalledTimes(0);
+
+      // Unsafe applyUrl normalizes to "" and does not cause repeated updates
+      const unsafeRow = `| ${company} | Security Intern | Remote | [Apply](javascript:alert(1)) | 1 day ago |`;
+      updateSpy.mockClear();
+      txSpy.mockClear();
+      const unsafeFirstRes = await makeSyncReq([unsafeRow]);
+      expect(unsafeFirstRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledTimes(0);
+      expect(txSpy).toHaveBeenCalledTimes(0);
+
+      const unsafeSecondRes = await makeSyncReq([unsafeRow]);
+      expect(unsafeSecondRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledTimes(0);
+      expect(txSpy).toHaveBeenCalledTimes(0);
+    } finally {
+      updateSpy.mockRestore();
+      delete (prisma as unknown as Record<string, unknown>).$transaction;
+      await prisma.discoveredJob.deleteMany({ where: { company } });
+    }
+  });
+
   it("returns 401 when JOB_SYNC_SECRET is missing", async () => {
     const previous = process.env.JOB_SYNC_SECRET;
     delete process.env.JOB_SYNC_SECRET;

@@ -41,12 +41,22 @@ export async function POST(req: Request) {
     }
 
     const parsedJobs = parsePittCSCMarkdown(rawMarkdown);
-    const externalIds = parsedJobs.map((j) => j.externalId);
+    const externalIds = Array.from(new Set(parsedJobs.map((j) => j.externalId)));
     const existingRows =
       externalIds.length > 0
         ? await prisma.discoveredJob.findMany({
             where: { externalId: { in: externalIds } },
-            select: { externalId: true, datePosted: true, createdAt: true },
+            select: {
+              externalId: true,
+              company: true,
+              roleTitle: true,
+              location: true,
+              applyUrl: true,
+              datePosted: true,
+              datePostedAt: true,
+              isClosed: true,
+              createdAt: true,
+            },
           })
         : [];
     const existingByExternalId = new Map(existingRows.map((row) => [row.externalId, row]));
@@ -62,6 +72,7 @@ export async function POST(req: Request) {
       datePostedAt: Date | null;
       jobType: string;
       isClosed: boolean;
+      createdAt: Date;
     }> = [];
     const toUpdate: Array<ReturnType<typeof prisma.discoveredJob.update>> = [];
 
@@ -76,6 +87,24 @@ export async function POST(req: Request) {
           capturedAt,
         );
         const postedAt = postingTime(nextDatePosted, existing.createdAt, capturedAt);
+        const nextDatePostedAt = Number.isFinite(postedAt.getTime()) ? postedAt : null;
+        const datePostedAtChanged =
+          (nextDatePostedAt ? nextDatePostedAt.getTime() : null) !==
+          (existing.datePostedAt ? new Date(existing.datePostedAt).getTime() : null);
+
+        const hasChanged =
+          existing.company !== job.company ||
+          existing.roleTitle !== job.roleTitle ||
+          existing.location !== job.location ||
+          existing.applyUrl !== applyUrl ||
+          existing.datePosted !== nextDatePosted ||
+          datePostedAtChanged ||
+          existing.isClosed !== job.isClosed;
+
+        if (!hasChanged) {
+          continue;
+        }
+
         toUpdate.push(
           prisma.discoveredJob.update({
             where: { externalId: job.externalId },
@@ -85,12 +114,22 @@ export async function POST(req: Request) {
               location: job.location,
               applyUrl,
               datePosted: nextDatePosted,
-              datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
+              datePostedAt: nextDatePostedAt,
               isClosed: job.isClosed,
               updatedAt: capturedAt,
             },
           }),
         );
+        existingByExternalId.set(job.externalId, {
+          ...existing,
+          company: job.company,
+          roleTitle: job.roleTitle,
+          location: job.location,
+          applyUrl,
+          datePosted: nextDatePosted,
+          datePostedAt: nextDatePostedAt,
+          isClosed: job.isClosed,
+        });
       } else {
         const nextDatePosted = initialPostingDate(job.datePosted, capturedAt);
         const postedAt = postingTime(nextDatePosted, capturedAt, capturedAt);
@@ -104,6 +143,7 @@ export async function POST(req: Request) {
           datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
           jobType,
           isClosed: job.isClosed,
+          createdAt: capturedAt,
         });
       }
     }
