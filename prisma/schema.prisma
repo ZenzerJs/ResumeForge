@@ -245,6 +245,7 @@ model JobApplication {
   @@unique([userId, jobId])
   @@index([userId, status])
   @@index([jobId])
+  @@index([variantId])
 }
 
 model ApplicationEvent {
@@ -317,6 +318,7 @@ model PatchProposalBatch {
 
   @@index([userId, status, expiresAt])
   @@index([jobId])
+  @@index([masterResumeId])
 }
 
 // Phase 5: Evidence-grounded tailored cover letter

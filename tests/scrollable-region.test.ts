@@ -58,7 +58,13 @@ describe("ResizablePanel collapsed adapter", () => {
         ),
         React.createElement(
           ResizablePanel,
-          { id: "panel-ai", defaultSize: "20%", collapsible: true, collapsed: true },
+          {
+            id: "panel-ai",
+            defaultSize: "20%",
+            collapsible: true,
+            collapsed: true,
+            style: { overflow: "auto", opacity: 0.9 },
+          },
           "AI"
         )
       )
@@ -66,5 +72,6 @@ describe("ResizablePanel collapsed adapter", () => {
 
     expect(html).toContain('id="panel-ai"');
     expect(html).toContain("overflow:hidden");
+    expect(html).toContain("opacity:0.9");
   });
 });

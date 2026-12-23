@@ -28,7 +28,7 @@ const ResizablePanel = ({
   ...props
 }: ResizablePanelProps) => (
   <Panel
-    style={collapsed ? { overflow: "hidden", ...style } : style}
+    style={collapsed ? { ...style, overflow: "hidden" } : style}
     {...props}
   />
 );

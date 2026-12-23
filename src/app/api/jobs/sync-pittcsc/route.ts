@@ -41,70 +41,71 @@ export async function POST(req: Request) {
     }
 
     const parsedJobs = parsePittCSCMarkdown(rawMarkdown);
-    const externalIds = parsedJobs.map((j) => j.externalId);
+    const externalIds = Array.from(new Set(parsedJobs.map((j) => j.externalId)));
     const existingRows =
       externalIds.length > 0
         ? await prisma.discoveredJob.findMany({
             where: { externalId: { in: externalIds } },
-            select: { externalId: true, datePosted: true, createdAt: true },
+            select: {
+              externalId: true,
+              company: true,
+              roleTitle: true,
+              location: true,
+              applyUrl: true,
+              datePosted: true,
+              datePostedAt: true,
+              isClosed: true,
+              createdAt: true,
+            },
           })
         : [];
     const existingByExternalId = new Map(existingRows.map((row) => [row.externalId, row]));
 
     const capturedAt = new Date();
-    const toCreate: Array<{
-      externalId: string;
-      company: string;
-      roleTitle: string;
-      location: string;
-      applyUrl: string;
-      datePosted: string | null;
-      datePostedAt: Date | null;
-      jobType: string;
-      isClosed: boolean;
-    }> = [];
-    const toUpdate: Array<ReturnType<typeof prisma.discoveredJob.update>> = [];
-
+    // Fold by external ID before doing any writes: repeated rows in one feed can
+    // describe the same listing with different locations or open/closed states.
+    type Snapshot = (typeof existingRows)[number];
+    const desiredById = new Map<string, Snapshot>();
     for (const job of parsedJobs) {
-      const applyUrl = isSafeHref(job.applyUrl) ? job.applyUrl : "";
-      const existing = existingByExternalId.get(job.externalId);
-      if (existing) {
-        const nextDatePosted = stablePostingDate(
-          existing.datePosted,
-          job.datePosted,
-          existing.createdAt,
-          capturedAt,
-        );
-        const postedAt = postingTime(nextDatePosted, existing.createdAt, capturedAt);
-        toUpdate.push(
-          prisma.discoveredJob.update({
-            where: { externalId: job.externalId },
-            data: {
-              company: job.company,
-              roleTitle: job.roleTitle,
-              location: job.location,
-              applyUrl,
-              datePosted: nextDatePosted,
-              datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
-              isClosed: job.isClosed,
-              updatedAt: capturedAt,
-            },
-          }),
-        );
-      } else {
-        const nextDatePosted = initialPostingDate(job.datePosted, capturedAt);
-        const postedAt = postingTime(nextDatePosted, capturedAt, capturedAt);
-        toCreate.push({
-          externalId: job.externalId,
-          company: job.company,
-          roleTitle: job.roleTitle,
-          location: job.location,
-          applyUrl,
-          datePosted: nextDatePosted,
-          datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
-          jobType,
-          isClosed: job.isClosed,
-        });
+      const prior = desiredById.get(job.externalId) ?? existingByExternalId.get(job.externalId);
+      const createdAt = prior?.createdAt ?? capturedAt;
+      const datePosted = prior
+        ? stablePostingDate(prior.datePosted, job.datePosted, createdAt, capturedAt)
+        : initialPostingDate(job.datePosted, capturedAt);
+      const postedAt = postingTime(datePosted, createdAt, capturedAt);
+      desiredById.set(job.externalId, {
+        externalId: job.externalId,
+        company: job.company,
+        roleTitle: job.roleTitle,
+        location: job.location,
+        applyUrl: isSafeHref(job.applyUrl) ? job.applyUrl : "",
+        datePosted,
+        datePostedAt: Number.isFinite(postedAt.getTime()) ? postedAt : null,
+        isClosed: job.isClosed,
+        createdAt,
+      });
+    }
+
+    const toCreate = [];
+    const toUpdate: Array<ReturnType<typeof prisma.discoveredJob.update>> = [];
+    for (const { externalId, createdAt, ...fields } of desiredById.values()) {
+      const existing = existingByExternalId.get(externalId);
+      if (!existing) {
+        toCreate.push({ externalId, createdAt, ...fields, jobType });
+      } else if (
+        existing.company !== fields.company ||
+        existing.roleTitle !== fields.roleTitle ||
+        existing.location !== fields.location ||
+        existing.applyUrl !== fields.applyUrl ||
+        existing.datePosted !== fields.datePosted ||
+        (existing.datePostedAt ? new Date(existing.datePostedAt).getTime() : null) !==
+          (fields.datePostedAt?.getTime() ?? null) ||
+        existing.isClosed !== fields.isClosed
+      ) {
+        toUpdate.push(prisma.discoveredJob.update({
+          where: { externalId },
+          data: { ...fields, updatedAt: capturedAt },
+        }));
       }
     }
 
@@ -116,12 +117,9 @@ export async function POST(req: Request) {
       await prisma.$transaction(toUpdate.slice(i, i + BATCH_SIZE));
     }
 
-    const upsertCount = parsedJobs.length;
-
-
     return NextResponse.json({
       success: true,
-      processed: upsertCount,
+      processed: parsedJobs.length,
     });
   } catch (err) {
     console.error("Pitt CSC Sync error:", sanitizeError(err));
