@@ -175,6 +175,8 @@ What happens automatically:
 * Re-run the exact same command anytime to update while preserving your PostgreSQL data (`resumeforge_pgdata`).
 
 > **Manage your local instance:** Stop with `docker compose -f ~/resumeforge/docker-compose.yml down` (or `.\install.ps1 -Down` / `./install.sh --down`) and view logs with `docker compose -f ~/resumeforge/docker-compose.yml logs -f app`.
+>
+> **Verify image provenance:** Confirm the prebuilt GHCR image came from official CI with `gh attestation verify oci://ghcr.io/zenzerjs/resumeforge:latest --owner ZenzerJs` (see [`docs/self-hosting.md`](docs/self-hosting.md#verify-the-prebuilt-ghcr-image)).
 
 ### Option B: Local Development (Node.js 22 + PostgreSQL 16)
 

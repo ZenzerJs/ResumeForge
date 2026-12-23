@@ -112,6 +112,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Download digest artifacts
@@ -179,9 +181,24 @@ jobs:
           docker buildx imagetools create "${tag_args[@]}" "${digest_args[@]}"
 
       - name: Inspect published manifest
+        id: inspect
         if: steps.freshness.outputs.stale != 'true'
         env:
           TAGS_LIST: ${{ steps.meta.outputs.tags }}
         run: |
           first_tag="$(printf '%s\n' "$TAGS_LIST" | head -n 1)"
           docker buildx imagetools inspect "$first_tag"
+          digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$first_tag")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Failed to capture valid manifest digest: '$digest'" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        if: steps.freshness.outputs.stale != 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ steps.prep.outputs.image }}
+          subject-digest: ${{ steps.inspect.outputs.digest }}
+          push-to-registry: true
