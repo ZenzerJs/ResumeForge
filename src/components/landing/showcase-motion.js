@@ -86,44 +86,68 @@ export function mountShowcase(container, demoMode, X, Y) {
       r = (distance - a.length) / (b.length - a.length);
     stations.push({ x: a.x + r * (b.x - a.x), y: a.y + r * (b.y - a.y) });
   }
+  const stationX = new Float64Array(N);
+  const stationY = new Float64Array(N);
+  const stationNx = new Float64Array(N);
+  const stationNy = new Float64Array(N);
+  const waveCenter = new Float64Array(N);
+  const waveSpread = new Float64Array(N);
+  const ptX = new Float64Array(N);
+  const ptY = new Float64Array(N);
+  const pathParts = new Array(N + 1);
   stations.forEach((s, i) => {
     const a = stations[(i + N - 1) % N],
       b = stations[(i + 1) % N],
       l = Math.hypot(b.y - a.y, b.x - a.x);
     s.nx = (b.y - a.y) / l;
     s.ny = (a.x - b.x) / l;
+    stationX[i] = s.x;
+    stationY[i] = s.y;
+    stationNx[i] = s.nx;
+    stationNy[i] = s.ny;
   });
+  function round2(v) {
+    return Math.round(v * 100) / 100;
+  }
   function draw(phase) {
     phase -= Math.floor(phase);
-    const wave = stations.map((s, i) => {
+    for (let i = 0; i < N; i++) {
       const a = TAU * (i / N - phase);
-      return [
-        29 * Math.sin(2 * a + 0.8) + 10 * Math.sin(3 * a - 0.45),
-        65 + 21 * Math.cos(3 * a + 0.15) + 5 * Math.sin(a),
-      ];
-    });
-    paths.forEach((path, k) => {
-      const points = stations.map((s, i) => {
-        const offset = wave[i][0] + ((k - 6) * wave[i][1]) / 6;
-        return [s.x + s.nx * offset, s.y + s.ny * offset];
-      });
-      const xy = (x, y) => x.toFixed(2) + " " + y.toFixed(2);
-      let d = "M" + xy(...points[0]);
+      waveCenter[i] = 29 * Math.sin(2 * a + 0.8) + 10 * Math.sin(3 * a - 0.45);
+      waveSpread[i] = 65 + 21 * Math.cos(3 * a + 0.15) + 5 * Math.sin(a);
+    }
+    for (let k = 0; k < paths.length; k++) {
+      const spreadFactor = (k - 6) / 6;
       for (let i = 0; i < N; i++) {
-        const a = points[(i + N - 1) % N],
-          b = points[i],
-          c = points[(i + 1) % N],
-          e = points[(i + 2) % N];
-        d +=
-          "C" +
-          xy(b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6) +
-          " " +
-          xy(c[0] - (e[0] - b[0]) / 6, c[1] - (e[1] - b[1]) / 6) +
-          " " +
-          xy(...c);
+        const offset = waveCenter[i] + spreadFactor * waveSpread[i];
+        ptX[i] = stationX[i] + stationNx[i] * offset;
+        ptY[i] = stationY[i] + stationNy[i] * offset;
       }
-      path.setAttribute("d", d + "Z");
-    });
+      pathParts[0] = "M" + round2(ptX[0]) + " " + round2(ptY[0]);
+      for (let i = 0; i < N; i++) {
+        const ia = i === 0 ? N - 1 : i - 1;
+        const ic = i === N - 1 ? 0 : i + 1;
+        const ie = ic === N - 1 ? 0 : ic + 1;
+        const bx = ptX[i],
+          by = ptY[i],
+          cx = ptX[ic],
+          cy = ptY[ic];
+        pathParts[i + 1] =
+          "C" +
+          round2(bx + (cx - ptX[ia]) / 6) +
+          " " +
+          round2(by + (cy - ptY[ia]) / 6) +
+          " " +
+          round2(cx - (ptX[ie] - bx) / 6) +
+          " " +
+          round2(cy - (ptY[ie] - by) / 6) +
+          " " +
+          round2(cx) +
+          " " +
+          round2(cy);
+      }
+      paths[k].setAttribute("d", pathParts.join("") + "Z");
+    }
     light.setAttribute(
       "gradientTransform",
       "rotate(" + (phase * 360 + 48) + " 1024 1024)",
@@ -154,21 +178,26 @@ export function mountShowcase(container, demoMode, X, Y) {
         " 1170 1050)",
     );
   }
+  const HERO_FRAME_MS = 33;
   let stopped = false,
     frame,
     previous,
+    lastHeroDraw = -Infinity,
     elapsed = 0,
     visible = true;
   function tick(t) {
+    frame = requestAnimationFrame(tick);
     if (previous != null) elapsed += Math.min(t - previous, 65);
     previous = t;
+    if (t - lastHeroDraw < HERO_FRAME_MS) return;
+    lastHeroDraw = t;
     draw(elapsed / 21000);
     drift(elapsed / 10500);
-    frame = requestAnimationFrame(tick);
   }
   function sync() {
     cancelAnimationFrame(frame);
     previous = null;
+    lastHeroDraw = -Infinity;
     if (reduce.matches) drift(0);
     pause.hidden = reduce.matches;
     pause.textContent = stopped ? "Play motion" : "Pause motion";
@@ -539,7 +568,8 @@ export function mountShowcase(container, demoMode, X, Y) {
   function initBook() {
     const root = container.querySelector("#built"),
       book = root.querySelector(".book"),
-      ctx = book.querySelector("canvas").getContext("2d"),
+      canvas = book.querySelector("canvas"),
+      ctx = canvas.getContext("2d"),
       buttons = [...root.querySelectorAll("#chapters button")],
       tabs = [...book.querySelectorAll(".tabHit")],
       toggle = root.querySelector("#bookPause");
@@ -562,11 +592,11 @@ export function mountShowcase(container, demoMode, X, Y) {
         };
     });
     let marked,
-      lastPaint = -Infinity,
-      spine,
-      stack,
+      backdrop,
       left,
       pics,
+      font = "",
+      scale = 0.5,
       shown = 0,
       want = 0,
       turn = null,
@@ -574,10 +604,8 @@ export function mountShowcase(container, demoMode, X, Y) {
       revealed = false,
       open = 0,
       last = 0,
-      idle = 0,
-      raf,
+      raf = 0,
       ink = 0,
-      base,
       leaves,
       verso,
       overlay,
@@ -585,6 +613,15 @@ export function mountShowcase(container, demoMode, X, Y) {
     const quiet = () => stopped || reduce.matches,
       clamp = (x) => Math.max(0, Math.min(1, x)),
       ease = (x) => x * x * (3 - 2 * x);
+    function needsAnimation() {
+      return (
+        open < 1 ||
+        ink < 1 ||
+        turn !== null ||
+        shown !== want ||
+        slide.some((v, k) => v !== (want === k ? 1 : 0))
+      );
+    }
     function select(i) {
       want = i;
       buttons.forEach((b, k) => {
@@ -607,8 +644,8 @@ export function mountShowcase(container, demoMode, X, Y) {
           stopped ? "M7 4L20 12L7 20Z" : "M6 5h4v14H6zM14 5h4v14h-4z",
         );
       cancelAnimationFrame(raf);
+      raf = 0;
       last = 0;
-      lastPaint = -Infinity;
       if (!pics) return;
       if (quiet()) {
         open = ink = 1;
@@ -616,10 +653,10 @@ export function mountShowcase(container, demoMode, X, Y) {
         turn = null;
         slide = slide.map((_, k) => +(k === want));
         paint();
-      } else if (visible) {
+      } else if (visible && !document.hidden) {
         revealed = true;
         paint();
-        raf = requestAnimationFrame(frame);
+        if (needsAnimation()) raf = requestAnimationFrame(frame);
       } else if (revealed) {
         paint();
       }
@@ -627,6 +664,7 @@ export function mountShowcase(container, demoMode, X, Y) {
     toggle.onclick = () => pause.click();
     pause.addEventListener("click", sync, { signal });
     reduce.addEventListener("change", sync, { signal });
+    document.addEventListener("visibilitychange", sync, { signal });
     select(0);
     observe(
       (es) => {
@@ -638,32 +676,22 @@ export function mountShowcase(container, demoMode, X, Y) {
     ).observe(book);
     function surface(w = 2048, h = 2048) {
       let c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      return c.getContext("2d");
+      c.width = Math.max(1, Math.round(w * scale));
+      c.height = Math.max(1, Math.round(h * scale));
+      let context = c.getContext("2d");
+      context.scale(scale, scale);
+      return context;
     }
     function layer(c, i, x = 0, y = 0, w = 2048, h = w) {
       c.drawImage(pics[i], x, y, w, h);
     }
     function shade(c, blur, y, a) {
-      c.shadowBlur = blur;
-      c.shadowOffsetY = y;
+      c.shadowBlur = blur * scale;
+      c.shadowOffsetY = y * scale;
       c.shadowColor = "rgba(48,21,6," + a + ")";
     }
-    function prep() {
-      const font = getComputedStyle(root).fontFamily;
-      base = surface();
-      layer(base, 4);
-      spine = surface();
-      shade(spine, 18, 13, 0.62);
-      layer(spine, 2);
-      stack = surface();
-      shade(stack, 22, 19, 0.57);
-      layer(stack, 1);
-      left = surface(750, 1360);
-      overlay = surface();
-      shade(overlay, 11, 12, 0.55);
-      layer(overlay, 8);
+    function ensureVerso() {
+      if (verso) return verso;
       verso = surface(750, 1080);
       verso.drawImage(pics[5], 540, 435, 420, 665, 0, 0, 750, 1080);
       const holes = [121, 238, 357, 708, 830, 954];
@@ -675,186 +703,229 @@ export function mountShowcase(container, demoMode, X, Y) {
         verso.fillStyle = g;
         verso.fillRect(23, y - 22, 44, 44);
       }
+      return verso;
+    }
+    function ensureLeaf(i) {
+      if (leaves[i]) return leaves[i];
+      let c = surface(750, 1080);
+      c.save();
+      let inv = new DOMMatrix([
+        0.978, -0.194, 0.224, 0.98, 784, 537,
+      ]).inverse();
+      c.transform(inv.a, inv.b, inv.c, inv.d, inv.e, inv.f);
+      layer(c, 5, 559, 295, 1427, 1413);
+      c.restore();
+      c.save();
+      c.strokeStyle = "#a77253";
+      c.lineWidth = 3;
+      function line(...points) {
+        c.beginPath();
+        for (let j = 0; j < points.length; j += 2)
+          c.lineTo(points[j], points[j + 1]);
+        c.stroke();
+      }
+      function circle(x, y, r) {
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.stroke();
+      }
+      const notes = [
+        [
+          "Evidence",
+          "Source",
+          "Project notes",
+          "Suggested edit",
+          "Linked to your experience",
+          "Missing requirement",
+          "Flagged for review",
+        ],
+        [
+          "Cost",
+          "Included",
+          "Match checks",
+          "PDF export",
+          "Free",
+          "AI edits",
+          "Your provider’s rates",
+        ],
+        [
+          "Quality",
+          "Typesetting",
+          "Typst",
+          "Live preview",
+          "In your browser",
+          "PDF export",
+          "Sharp at any scale",
+        ],
+        [
+          "Scoring",
+          "Core skills",
+          "50%",
+          "Experience",
+          "20%",
+          "Tools and evidence",
+          "15% each",
+        ],
+        [
+          "Privacy",
+          "Guest drafts",
+          "This browser",
+          demoMode ? "Demo drafts" : "Saved resumes",
+          demoMode ? "This browser" : "Your account",
+          "AI requests",
+          "Your chosen provider",
+        ],
+      ];
+      const [title, ...rows] = notes[i];
+      line(115, 86, 115, 990);
+      for (let y of [86, 190, 397, 617, 840, 990]) line(103, y, 127, y);
+      c.fillStyle = "#925333";
+      c.font = "italic 56px Georgia";
+      c.fillText(title, 148, 137, 230);
+      for (let j = 0; j < 3; j++) {
+        let y = [225, 435, 670][j];
+        c.fillStyle = "#846b59";
+        c.font = "bold 30px " + font;
+        c.fillText(rows[2 * j], 152, y, j ? 515 : 230);
+        c.fillStyle = "#523828";
+        c.font = i === 3 ? "italic 53px Georgia" : "37px " + font;
+        c.fillText(rows[2 * j + 1], 152, y + 60, j ? 520 : 230);
+        c.fillStyle = "#b8a896";
+        for (let k = 0; k < (j ? 3 : 2); k++)
+          c.fillRect(
+            152,
+            y + 90 + k * 23,
+            (j ? 485 : 199) - ((i * 53 + k * 37 + j * 15) % 91),
+            7,
+          );
+      }
+      c.fillStyle = "#b8a896";
+      for (let k = 0; k < 4; k++)
+        c.fillRect(150, 884 + k * 24, [161, 255, 225, 184][k], k ? 7 : 16);
+      c.save();
+      c.translate(535, 220);
+      if (i) {
+        c.setLineDash([10, 8]);
+        line(-146, 0, 146, 0);
+        line(0, -150, 0, 150);
+        circle(0, 0, 120);
+        c.setLineDash([]);
+        c.lineWidth = 5;
+      }
+      if (i === 0) {
+        c.save();
+        c.setTransform(scale, 0, 0, scale, 0, 0);
+        c.transform(inv.a, inv.b, inv.c, inv.d, inv.e, inv.f);
+        c.beginPath();
+        c.rect(1200, 442, 345, 380);
+        c.clip();
+        layer(c, 7);
+        c.restore();
+      }
+      if (i === 1) {
+        for (let y of [-45, 0, 45]) {
+          c.beginPath();
+          c.ellipse(0, y, 83, 30, 0, 0, 7);
+          c.stroke();
+        }
+        line(-83, -45, -83, 45);
+        line(83, -45, 83, 45);
+      }
+      if (i === 2) {
+        c.strokeRect(-97, -97, 194, 194);
+        c.font = "202px Georgia";
+        c.fillStyle = "#a77253";
+        c.fillText("A", -73, 70);
+        line(-125, 70, 125, 70);
+      }
+      if (i === 3) {
+        circle(0, 0, 98);
+        for (let a of [0, 0.5, 0.7, 0.85])
+          line(0, 0, 98 * Math.sin(a * 6.283), -98 * Math.cos(a * 6.283));
+        circle(0, 0, 21);
+      }
+      if (i === 4) {
+        c.strokeRect(-74, -19, 148, 108);
+        c.beginPath();
+        c.arc(0, -30, 48, Math.PI, 2 * Math.PI);
+        c.stroke();
+        line(-48, -30, -48, -19);
+        line(48, -30, 48, -19);
+        circle(0, 25, 12);
+        line(0, 37, 0, 63);
+      }
+      c.restore();
+      if (i === 0) {
+        c.save();
+        c.setTransform(scale, 0, 0, scale, 0, 0);
+        c.transform(inv.a, inv.b, inv.c, inv.d, inv.e, inv.f);
+        c.beginPath();
+        c.rect(1430, 1160, 260, 260);
+        c.clip();
+        layer(c, 7);
+        c.restore();
+      } else if (i === 3) {
+        for (let [j, n] of [50, 20, 15, 15].entries()) {
+          c.fillStyle = ["#a25932", "#be7e50", "#d4976a", "#e2b477"][j];
+          c.fillRect(455 + j * 53, 982 - n * 3, 37, n * 3);
+        }
+        line(430, 985, 675, 985);
+      } else {
+        circle(546, 920, 78);
+        line(446, 920, 646, 920);
+        line(546, 825, 546, 1010);
+        line(483, 977, 617, 853);
+        circle(546, 920, 13);
+      }
+      c.restore();
+      leaves[i] = c.canvas;
+      return leaves[i];
+    }
+    function ensureMarked(i) {
+      if (marked[i]) return marked[i];
+      let c = surface(750, 1080);
+      leaf(i, 1, c);
+      marked[i] = c.canvas;
+      return marked[i];
+    }
+    function ensureLeft() {
+      if (left) return left;
+      left = surface(750, 1360);
       left.translate(650, 190);
       flip(1, 0, left);
-      leaves = buttons.map((_, i) => {
-        let c = surface(750, 1080);
-        c.save();
-        let inv = new DOMMatrix([
-          0.978, -0.194, 0.224, 0.98, 784, 537,
-        ]).inverse();
-        c.setTransform(inv);
-        layer(c, 5, 559, 295, 1427, 1413);
-        c.restore();
-        c.save();
-        c.strokeStyle = "#a77253";
-        c.lineWidth = 3;
-        function line(...points) {
-          c.beginPath();
-          for (let j = 0; j < points.length; j += 2)
-            c.lineTo(points[j], points[j + 1]);
-          c.stroke();
-        }
-        function circle(x, y, r) {
-          c.beginPath();
-          c.arc(x, y, r, 0, Math.PI * 2);
-          c.stroke();
-        }
-        const notes = [
-          [
-            "Evidence",
-            "Source",
-            "Project notes",
-            "Suggested edit",
-            "Linked to your experience",
-            "Missing requirement",
-            "Flagged for review",
-          ],
-          [
-            "Cost",
-            "Included",
-            "Match checks",
-            "PDF export",
-            "Free",
-            "AI edits",
-            "Your provider’s rates",
-          ],
-          [
-            "Quality",
-            "Typesetting",
-            "Typst",
-            "Live preview",
-            "In your browser",
-            "PDF export",
-            "Sharp at any scale",
-          ],
-          [
-            "Scoring",
-            "Core skills",
-            "50%",
-            "Experience",
-            "20%",
-            "Tools and evidence",
-            "15% each",
-          ],
-          [
-            "Privacy",
-            "Guest drafts",
-            "This browser",
-            demoMode ? "Demo drafts" : "Saved resumes",
-            demoMode ? "This browser" : "Your account",
-            "AI requests",
-            "Your chosen provider",
-          ],
-        ];
-        const [title, ...rows] = notes[i];
-        line(115, 86, 115, 990);
-        for (let y of [86, 190, 397, 617, 840, 990]) line(103, y, 127, y);
-        c.fillStyle = "#925333";
-        c.font = "italic 56px Georgia";
-        c.fillText(title, 148, 137, 230);
-        for (let j = 0; j < 3; j++) {
-          let y = [225, 435, 670][j];
-          c.fillStyle = "#846b59";
-          c.font = "bold 30px " + font;
-          c.fillText(rows[2 * j], 152, y, j ? 515 : 230);
-          c.fillStyle = "#523828";
-          c.font = i === 3 ? "italic 53px Georgia" : "37px " + font;
-          c.fillText(rows[2 * j + 1], 152, y + 60, j ? 520 : 230);
-          c.fillStyle = "#b8a896";
-          for (let k = 0; k < (j ? 3 : 2); k++)
-            c.fillRect(
-              152,
-              y + 90 + k * 23,
-              (j ? 485 : 199) - ((i * 53 + k * 37 + j * 15) % 91),
-              7,
-            );
-        }
-        c.fillStyle = "#b8a896";
-        for (let k = 0; k < 4; k++)
-          c.fillRect(150, 884 + k * 24, [161, 255, 225, 184][k], k ? 7 : 16);
-        c.save();
-        c.translate(535, 220);
-        if (i) {
-          c.setLineDash([10, 8]);
-          line(-146, 0, 146, 0);
-          line(0, -150, 0, 150);
-          circle(0, 0, 120);
-          c.setLineDash([]);
-          c.lineWidth = 5;
-        }
-        if (i === 0) {
-          c.save();
-          c.translate(-535, -220);
-          c.setTransform(inv);
-          c.beginPath();
-          c.rect(1200, 442, 345, 380);
-          c.clip();
-          layer(c, 7);
-          c.restore();
-        }
-        if (i === 1) {
-          for (let y of [-45, 0, 45]) {
-            c.beginPath();
-            c.ellipse(0, y, 83, 30, 0, 0, 7);
-            c.stroke();
-          }
-          line(-83, -45, -83, 45);
-          line(83, -45, 83, 45);
-        }
-        if (i === 2) {
-          c.strokeRect(-97, -97, 194, 194);
-          c.font = "202px Georgia";
-          c.fillStyle = "#a77253";
-          c.fillText("A", -73, 70);
-          line(-125, 70, 125, 70);
-        }
-        if (i === 3) {
-          circle(0, 0, 98);
-          for (let a of [0, 0.5, 0.7, 0.85])
-            line(0, 0, 98 * Math.sin(a * 6.283), -98 * Math.cos(a * 6.283));
-          circle(0, 0, 21);
-        }
-        if (i === 4) {
-          c.strokeRect(-74, -19, 148, 108);
-          c.beginPath();
-          c.arc(0, -30, 48, Math.PI, 2 * Math.PI);
-          c.stroke();
-          line(-48, -30, -48, -19);
-          line(48, -30, 48, -19);
-          circle(0, 25, 12);
-          line(0, 37, 0, 63);
-        }
-        c.restore();
-        if (i === 0) {
-          c.save();
-          c.setTransform(inv);
-          c.beginPath();
-          c.rect(1430, 1160, 260, 260);
-          c.clip();
-          layer(c, 7);
-          c.restore();
-        } else if (i === 3) {
-          for (let [j, n] of [50, 20, 15, 15].entries()) {
-            c.fillStyle = ["#a25932", "#be7e50", "#d4976a", "#e2b477"][j];
-            c.fillRect(455 + j * 53, 982 - n * 3, 37, n * 3);
-          }
-          line(430, 985, 675, 985);
-        } else {
-          circle(546, 920, 78);
-          line(446, 920, 646, 920);
-          line(546, 825, 546, 1010);
-          line(483, 977, 617, 853);
-          circle(546, 920, 13);
-        }
-        c.restore();
-        return c.canvas;
-      });
-      marked = leaves.map((sheet, i) => {
-        let c = surface(750, 1080);
-        leaf(i, 1, c);
-        return c.canvas;
-      });
+      return left;
+    }
+    function prep() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const renderedWidth = book.getBoundingClientRect().width || 512;
+      const canvasWidth = Math.max(
+        320,
+        Math.min(1024, Math.round(renderedWidth * dpr)),
+      );
+      scale = canvasWidth / 2048;
+      canvas.width = canvasWidth;
+      canvas.height = Math.round(1664 * scale);
+
+      font = getComputedStyle(root).fontFamily;
+      backdrop = surface();
+      layer(backdrop, 4);
+      backdrop.save();
+      shade(backdrop, 18, 13, 0.62);
+      layer(backdrop, 2);
+      backdrop.restore();
+      backdrop.save();
+      shade(backdrop, 22, 19, 0.57);
+      layer(backdrop, 1);
+      backdrop.restore();
+
+      overlay = surface();
+      shade(overlay, 11, 12, 0.55);
+      layer(overlay, 8);
+
+      leaves = new Array(buttons.length).fill(null);
+      marked = new Array(buttons.length).fill(null);
+      verso = null;
+      left = null;
     }
     whenNear(book, () =>
       Promise.all(
@@ -887,9 +958,10 @@ export function mountShowcase(container, demoMode, X, Y) {
       ),
     );
     function frame(time) {
+      raf = 0;
+      if (!visible || document.hidden || quiet()) return;
       let dt = last ? Math.min(48, time - last) : 0;
       last = time;
-      idle += dt;
       open = clamp(open + dt / 1400);
       if (open === 1 && shown !== want && !turn) turn = { to: want, p: 0 };
       if (turn) {
@@ -903,20 +975,11 @@ export function mountShowcase(container, demoMode, X, Y) {
       slide.forEach(
         (v, k) => (slide[k] = clamp(v + ((want === k ? 1 : -1) * dt) / 480)),
       );
-      if (
-        turn ||
-        open < 1 ||
-        ink < 1 ||
-        slide.some((v) => v > 0 && v < 1) ||
-        time - lastPaint > 40
-      ) {
-        paint();
-        lastPaint = time;
-      }
-      raf = requestAnimationFrame(frame);
+      paint();
+      if (needsAnimation()) raf = requestAnimationFrame(frame);
     }
     function leaf(i, progress, c = ctx) {
-      c.drawImage(leaves[i], 0, 0);
+      c.drawImage(ensureLeaf(i), 0, 0, 750, 1080);
       c.save();
       c.globalAlpha = 0.68;
       c.globalCompositeOperation = "multiply";
@@ -939,6 +1002,8 @@ export function mountShowcase(container, demoMode, X, Y) {
     // The punched margin rides along the copper arc. Only the sheet beyond
     // the punch line can occlude the near half of a ring.
     function flip(p, i, c = ctx) {
+      const versoCanvas = ensureVerso().canvas;
+      const markedCanvas = ensureMarked(i);
       let s = Math.sin(Math.PI * p),
         angle = p * Math.PI;
       let x = -22.5 + 67.5 * Math.cos(angle),
@@ -951,6 +1016,9 @@ export function mountShowcase(container, demoMode, X, Y) {
         // Match the cover's perspective as the outer edge settles.
         const t = ease(p),
           mid = start + w / 2;
+        const src = dx < 0 ? versoCanvas : markedCanvas;
+        const sx = start * scale;
+        const sw = Math.max(1, Math.min((w + 1) * scale, src.width - sx));
         c.save();
         c.transform(
           dx - 0.021 * t,
@@ -960,17 +1028,7 @@ export function mountShowcase(container, demoMode, X, Y) {
           x + (0.021 * w * t) / 2,
           y - (0.035 * w * t) / 2,
         );
-        c.drawImage(
-          dx < 0 ? verso.canvas : marked[i],
-          start,
-          0,
-          w + 1,
-          1080,
-          0,
-          0,
-          w + 1,
-          1080,
-        );
+        c.drawImage(src, sx, 0, sw, src.height, 0, 0, w + 1, 1080);
         c.fillStyle = "rgba(85,42,12," + 0.22 * Math.sin(a) ** 2 + ")";
         c.fillRect(0, 0, w + 0.5, 1080);
         c.restore();
@@ -991,15 +1049,14 @@ export function mountShowcase(container, demoMode, X, Y) {
     }
     function rings() {
       ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, -192);
-      ctx.drawImage(overlay.canvas, 0, 0);
+      ctx.setTransform(scale, 0, 0, scale, 0, -192 * scale);
+      ctx.drawImage(overlay.canvas, 0, 0, 2048, 2048);
       ctx.restore();
     }
     function paint() {
       let c = ctx;
-      c.setTransform(1, 0, 0, 1, 0, -192);
+      c.setTransform(scale, 0, 0, scale, 0, -192 * scale);
       c.clearRect(0, 0, 2048, 2048);
-      c.drawImage(base.canvas, 0, 0);
       let h = ease(open);
       function cover() {
         c.save();
@@ -1026,7 +1083,7 @@ export function mountShowcase(container, demoMode, X, Y) {
         c.restore();
       }
       if (h >= 0.5) cover();
-      c.drawImage(spine.canvas, 0, 0);
+      c.drawImage(backdrop.canvas, 0, 0, 2048, 2048);
       for (let i = 0; i < 5; i++) {
         let d = 44 * ease(slide[i]);
         c.save();
@@ -1058,14 +1115,13 @@ export function mountShowcase(container, demoMode, X, Y) {
         layer(c, 0);
         c.restore();
       }
-      c.drawImage(stack.canvas, 0, 0);
       c.save();
       c.transform(0.978, -0.194, 0.224, 0.98, 784, 537);
       let backward = turn && turn.to < shown,
         under = turn && !backward ? turn.to : shown;
       if (backward ? turn.to : shown) {
         c.save();
-        c.drawImage(left.canvas, -650, -190);
+        c.drawImage(ensureLeft().canvas, -650, -190, 750, 1360);
         c.restore();
       }
       leaf(under, turn ? (backward ? ink : 0) : ink);
@@ -1079,19 +1135,6 @@ export function mountShowcase(container, demoMode, X, Y) {
         c.fillRect(0, 0, 750, 1080);
         c.globalAlpha = 1;
         flip(p, backward ? turn.to : shown);
-      } else if (!quiet()) {
-        let a = 52 * Math.max(0, Math.sin(idle / 1650 - 1.7)) ** 4;
-        if (a > 1) {
-          c.save();
-          c.beginPath();
-          c.moveTo(750 - a, 0);
-          c.quadraticCurveTo(750 - a * 0.87, a * 0.88, 750, a);
-          c.lineTo(750 - a, 0);
-          shade(c, 9, 6, 0.34);
-          c.fillStyle = "#fffcf6";
-          c.fill();
-          c.restore();
-        }
       }
       if (!turn) rings();
       c.restore();
