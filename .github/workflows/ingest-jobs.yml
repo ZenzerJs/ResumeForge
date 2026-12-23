@@ -16,6 +16,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Validate sync secrets
+        env:
+          APP_SYNC_URL: ${{ secrets.APP_SYNC_URL }}
+          JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
+            echo "Ingest sync failed: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
       - name: Fetch SimplifyJobs README
         run: |
           set -euo pipefail
@@ -37,19 +49,30 @@ jobs:
           JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
         run: |
           set -euo pipefail
-          trap 'rm -f raw_feed.md payload.json' EXIT
-
-          if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
-            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          response=$(mktemp)
+          trap 'rm -f raw_feed.md payload.json "$response"' EXIT
 
           jq -Rs '{rawMarkdown: ., jobType: "Internship"}' raw_feed.md > payload.json
 
-          curl --fail-with-body --silent --show-error \
+          if ! curl --fail-with-body --silent --show-error \
             --retry 3 --retry-delay 5 --retry-all-errors \
             --connect-timeout 15 --max-time 120 \
+            -o "$response" \
             -X POST "${APP_SYNC_URL%/}/api/jobs/sync-pittcsc" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $JOB_SYNC_SECRET" \
-            --data-binary @payload.json
+            --data-binary @payload.json; then
+            echo "Ingest sync failed. Check the application logs and retry." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          if ! jq -e '.success == true and (.processed | type == "number")' "$response" >/dev/null; then
+            echo "Ingest sync returned an invalid response." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          processed=$(jq -r '.processed' "$response")
+          {
+            echo "### Pitt CSC Job Feed Ingestion"
+            echo "Completed at $(date -u +'%Y-%m-%d %H:%M:%S UTC'). Processed ${processed} jobs."
+          } >> "$GITHUB_STEP_SUMMARY"
