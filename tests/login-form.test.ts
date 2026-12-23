@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -15,9 +15,16 @@ vi.mock("next/navigation", () => ({
 
 import {
   LoginForm,
+  resolveEffectiveAuthMode,
   resolvePostLoginRedirect,
   validateSignupPasswords,
 } from "@/components/auth/login-form";
+import {
+  getAuthDocumentTitle,
+  getAuthPageTitle,
+  normalizeAuthModeParam,
+} from "@/lib/auth/auth-mode";
+import { generateMetadata } from "@/app/login/page";
 import { CompetitiveMatrixSection } from "@/components/landing/competitive-matrix-section";
 import { AtsSandboxSection } from "@/components/landing/ats-sandbox-section";
 import { LandingFooter } from "@/components/landing/landing-footer";
@@ -126,6 +133,206 @@ describe("Sign In & Landing Page Polish Unit Tests", () => {
         "Passwords do not match."
       );
       expect(validateSignupPasswords("Password123!", "Password123!")).toBeNull();
+    });
+  });
+
+  describe("Auth Mode & Login Page Metadata Synchronization", () => {
+    const originalDemoMode = process.env.DEMO_MODE;
+
+    afterEach(() => {
+      if (originalDemoMode === undefined) {
+        delete process.env.DEMO_MODE;
+      } else {
+        process.env.DEMO_MODE = originalDemoMode;
+      }
+    });
+
+    it("maps auth modes to shared page and document titles and normalizes array params", () => {
+      expect(getAuthPageTitle("signin")).toBe("Sign In");
+      expect(getAuthPageTitle("signup")).toBe("Create Account");
+      expect(getAuthDocumentTitle("signin")).toBe("Sign In | ResumeForge");
+      expect(getAuthDocumentTitle("signup")).toBe("Create Account | ResumeForge");
+
+      expect(normalizeAuthModeParam(["signup", "signin"])).toBe("signup");
+      expect(normalizeAuthModeParam(["signin", "signup"])).toBe("signin");
+      expect(normalizeAuthModeParam([])).toBeNull();
+      expect(resolveEffectiveAuthMode(["signup", "signin"], true)).toBe("signup");
+      expect(resolveEffectiveAuthMode(["signup", "signin"], false)).toBe("signin");
+    });
+
+    it("returns Sign In metadata for /login by default", async () => {
+      delete process.env.DEMO_MODE;
+      const meta = await generateMetadata({ searchParams: Promise.resolve({}) });
+      expect(meta.title).toBe("Sign In");
+      expect(meta.openGraph?.title).toBe("Sign In | ResumeForge");
+      expect(meta.robots).toEqual({ index: false, follow: false });
+    });
+
+    it("returns Create Account metadata for /login?mode=signup when signup is enabled", async () => {
+      delete process.env.DEMO_MODE;
+      const meta = await generateMetadata({
+        searchParams: Promise.resolve({ mode: "signup" }),
+      });
+      expect(meta.title).toBe("Create Account");
+      expect(meta.openGraph?.title).toBe("Create Account | ResumeForge");
+      expect(meta.robots).toEqual({ index: false, follow: false });
+    });
+
+    it("normalizes duplicate mode query values to the first entry", async () => {
+      delete process.env.DEMO_MODE;
+      const signupFirst = await generateMetadata({
+        searchParams: Promise.resolve({ mode: ["signup", "signin"] }),
+      });
+      expect(signupFirst.title).toBe("Create Account");
+      expect(signupFirst.openGraph?.title).toBe("Create Account | ResumeForge");
+
+      const signinFirst = await generateMetadata({
+        searchParams: Promise.resolve({ mode: ["signin", "signup"] }),
+      });
+      expect(signinFirst.title).toBe("Sign In");
+      expect(signinFirst.openGraph?.title).toBe("Sign In | ResumeForge");
+    });
+
+    it("keeps Sign In metadata for /login?mode=signup when DEMO_MODE=true", async () => {
+      process.env.DEMO_MODE = "true";
+      const meta = await generateMetadata({
+        searchParams: Promise.resolve({ mode: "signup" }),
+      });
+      expect(meta.title).toBe("Sign In");
+      expect(meta.openGraph?.title).toBe("Sign In | ResumeForge");
+      expect(meta.robots).toEqual({ index: false, follow: false });
+    });
+
+    it("updates document.title in LoginForm on initial render and mode toggle clicks", async () => {
+      const states: unknown[] = [];
+      const refs: Array<{ current: unknown }> = [];
+      let stateCursor = 0;
+      let refCursor = 0;
+      let effectCursor = 0;
+      const prevEffectDeps: Array<readonly unknown[] | undefined> = [];
+      const pendingEffects: Array<() => void | (() => void)> = [];
+
+      const findByTestId = (
+        node: unknown,
+        testId: string
+      ): React.ReactElement<Record<string, unknown>> | null => {
+        if (!node || typeof node !== "object") return null;
+        if (Array.isArray(node)) {
+          for (const child of node) {
+            const found = findByTestId(child, testId);
+            if (found) return found;
+          }
+          return null;
+        }
+        if (React.isValidElement<Record<string, unknown>>(node)) {
+          if (node.props["data-testid"] === testId) {
+            return node;
+          }
+          return findByTestId(node.props.children, testId);
+        }
+        return null;
+      };
+
+      const fakeDocument = { title: "" };
+      const originalDocument = globalThis.document;
+      const originalFetch = globalThis.fetch;
+
+      Object.defineProperty(globalThis, "document", {
+        value: fakeDocument,
+        configurable: true,
+        writable: true,
+      });
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        json: async () => ({}),
+      }) as unknown as typeof fetch;
+
+      vi.resetModules();
+      vi.doMock("react", async () => {
+        const actual = await vi.importActual<typeof import("react")>("react");
+        return {
+          ...actual,
+          useState: <T,>(initial: T | (() => T)) => {
+            const idx = stateCursor++;
+            if (!(idx in states)) {
+              states[idx] = typeof initial === "function" ? (initial as () => T)() : initial;
+            }
+            const setState = (next: T | ((prev: T) => T)) => {
+              states[idx] =
+                typeof next === "function"
+                  ? (next as (prev: T) => T)(states[idx] as T)
+                  : next;
+            };
+            return [states[idx] as T, setState] as const;
+          },
+          useRef: <T,>(initial: T) => {
+            const idx = refCursor++;
+            if (!(idx in refs)) {
+              refs[idx] = { current: initial };
+            }
+            return refs[idx] as { current: T };
+          },
+          useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
+            const idx = effectCursor++;
+            const prev = prevEffectDeps[idx];
+            const changed =
+              prev === undefined ||
+              deps === undefined ||
+              deps.length !== prev.length ||
+              deps.some((item, i) => !Object.is(item, prev[i]));
+            if (changed) {
+              prevEffectDeps[idx] = deps;
+              pendingEffects.push(effect);
+            }
+          },
+        };
+      });
+
+      try {
+        const { LoginForm: HookedLoginForm } = await import("@/components/auth/login-form");
+
+        const renderAndFlush = (initialMode: "signin" | "signup") => {
+          stateCursor = 0;
+          refCursor = 0;
+          effectCursor = 0;
+          pendingEffects.length = 0;
+          const tree = HookedLoginForm({ initialMode });
+          for (const effect of pendingEffects) {
+            effect();
+          }
+          return tree;
+        };
+
+        const initialTree = renderAndFlush("signin");
+        expect(fakeDocument.title).toBe("Sign In | ResumeForge");
+
+        const toggleToSignup = findByTestId(initialTree, "login-mode-toggle-btn");
+        expect(toggleToSignup).not.toBeNull();
+        (toggleToSignup?.props.onClick as () => void)();
+
+        const signupTree = renderAndFlush("signin");
+        expect(fakeDocument.title).toBe("Create Account | ResumeForge");
+
+        const toggleToSignin = findByTestId(signupTree, "login-mode-toggle-btn");
+        expect(toggleToSignin).not.toBeNull();
+        (toggleToSignin?.props.onClick as () => void)();
+
+        renderAndFlush("signin");
+        expect(fakeDocument.title).toBe("Sign In | ResumeForge");
+      } finally {
+        vi.doUnmock("react");
+        vi.resetModules();
+        globalThis.fetch = originalFetch;
+        if (originalDocument === undefined) {
+          Reflect.deleteProperty(globalThis, "document");
+        } else {
+          Object.defineProperty(globalThis, "document", {
+            value: originalDocument,
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
     });
   });
 

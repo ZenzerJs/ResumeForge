@@ -1,14 +1,26 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { LoginForm } from "@/components/auth/login-form";
 import { WorkspaceAtmosphere } from "@/components/design-system/workspace-atmosphere";
+import { getAuthPageTitle, resolveEffectiveAuthMode } from "@/lib/auth/auth-mode";
+import { demoConfig } from "@/lib/demo-mode";
 import { buildPageMetadata } from "@/lib/seo/metadata";
 
-export const metadata = buildPageMetadata({
-  path: "/login",
-  title: "Sign In",
-  description: "Sign in or create a ResumeForge account to save resumes, evidence, and job applications.",
-  noIndex: true,
-});
+type LoginPageProps = {
+  searchParams?: Promise<{ mode?: string | string[] }>;
+};
+
+export async function generateMetadata({ searchParams }: LoginPageProps): Promise<Metadata> {
+  const resolvedParams = searchParams ? await searchParams : undefined;
+  const effectiveMode = resolveEffectiveAuthMode(resolvedParams?.mode, demoConfig().signupEnabled);
+
+  return buildPageMetadata({
+    path: "/login",
+    title: getAuthPageTitle(effectiveMode),
+    description: "Sign in or create a ResumeForge account to save resumes, evidence, and job applications.",
+    noIndex: true,
+  });
+}
 
 export default function LoginPage() {
   return (

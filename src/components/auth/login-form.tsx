@@ -14,10 +14,15 @@ import {
   LinkedInIcon,
 } from "@/components/auth/sso-provider-icons";
 import { authClient } from "@/lib/auth/auth-client";
+import {
+  type AuthMode,
+  getAuthDocumentTitle,
+  resolveEffectiveAuthMode,
+} from "@/lib/auth/auth-mode";
 import type { PublicAuthCapabilities, SocialProviderId } from "@/lib/auth/providers-config";
 import { readApiResponse, readJsonSafe } from "@/lib/api-error";
 
-export type AuthMode = "signin" | "signup";
+export { resolveEffectiveAuthMode, type AuthMode };
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: "Sign-in was canceled.",
@@ -35,11 +40,6 @@ export function mapAuthErrorCode(code: string | null): string | null {
   const normalized = code.trim().toLowerCase();
   if (!normalized) return null;
   return OAUTH_ERROR_MESSAGES[normalized] ?? "Authentication failed. Please try again.";
-}
-
-export function resolveEffectiveAuthMode(requestedMode: string | null | undefined, signupEnabled: boolean): AuthMode {
-  if (!signupEnabled) return "signin";
-  return requestedMode === "signup" ? "signup" : "signin";
 }
 
 export function validateSignupPasswords(password: string, confirmPassword: string): string | null {
@@ -187,6 +187,12 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   }, [searchParams, signupEnabled]);
 
   const effectiveMode: AuthMode = resolveEffectiveAuthMode(mode, signupEnabled);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = getAuthDocumentTitle(effectiveMode);
+    }
+  }, [effectiveMode]);
   const demoModeActive = !signupEnabled || capabilities?.demoMode === true;
   const activeSsoProviders = (
     [
