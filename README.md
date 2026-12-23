@@ -299,7 +299,7 @@ ResumeForge/
 ```
 
 **Deployment & CI Automation:**
-* **Render Blueprint (`render.yaml`):** Provisions a Node 22 web service (`npm ci && npx prisma generate && npx prisma migrate deploy && npm run build`) + PostgreSQL 16 database (`resumeforge-db`).
+* **Render Blueprint (`render.yaml`):** Provisions a Node 22 web service (`buildCommand: npm ci && npm run build`, `preDeployCommand: npx prisma migrate deploy`) + PostgreSQL 16 database (`resumeforge-db`).
 * **GitHub Actions (`.github/workflows/`):** Automated CI pipeline (`ci.yml` running `actionlint`, conflict-marker check, `check:env`, `prisma migrate deploy`, `typecheck`, `lint`, `test`, `test:integration`, `build` with `NEXT_PUBLIC_RESUME_LAYOUT_V2=true`, and Playwright V2 resume render verification), plus daily cron workflows for SimplifyJobs ingestion (`ingest-jobs.yml`) and dry-run expired job audits (`job-expiry.yml`).
 
 </details>
