@@ -40,36 +40,38 @@ describe("Guest-to-Account Draft Migration (Release Hardening)", () => {
     const starterTemplate = "// Starter Typst Resume\n#set page(paper: \"us-letter\")\n= My Resume\n";
     const customGuestDraft = "= Alex Smith\n== EXPERIENCE\n*Linear* | Software Engineer\n- Built sync engine.";
 
-    const isCustomDraft = (source: string | null) => {
-      return (
-        Boolean(source) &&
-        source!.trim().length > 30 &&
-        !source!.includes("// Starter Typst Resume")
-      );
-    };
-
-    expect(isCustomDraft(starterTemplate)).toBe(false);
-    expect(isCustomDraft("")).toBe(false);
-    expect(isCustomDraft(null)).toBe(false);
-    expect(isCustomDraft(customGuestDraft)).toBe(true);
+    expect(isCustomGuestDraftSource(starterTemplate)).toBe(false);
+    expect(isCustomGuestDraftSource("")).toBe(false);
+    expect(isCustomGuestDraftSource(null)).toBe(false);
+    expect(isCustomGuestDraftSource(customGuestDraft)).toBe(true);
   });
 
-  it("constructs proper payload with confirmReplaceMaster and migrationId", () => {
-    const draftSource = "= Jane Doe\n== EXPERIENCE\n*Stripe* -- Senior Engineer";
+  it.each([
+    ["REPLACE_MASTER", true, false],
+    ["REPLACE_MASTER", false, false],
+    ["REPLACE_MASTER", true, true],
+    ["IMPORT_AS_DRAFT", false, false],
+    ["IMPORT_AS_DRAFT", false, true],
+  ] as const)("sends the requested %s policy (confirmed: %s, with evidence: %s)", async (strategy, confirmReplaceMaster, withEvidence) => {
+    const draftSource = "= Guest draft";
     const migrationId = "123e4567-e89b-12d3-a456-426614174000";
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ success: true }));
 
-    const replacePayload = {
-      title: "Imported Guest Resume",
-      typstSource: draftSource,
-      conflictStrategy: "REPLACE_MASTER" as const,
-      confirmReplaceMaster: true,
-      migrationId,
-    };
+    const result = await executeGuestMigrationBatches({
+      storage: null, fetchFn, draftSource, hasCustomResumeDraft: true,
+      evidenceItems: withEvidence ? [{ title: "Project" }] : [],
+      strategy, confirmReplaceMaster, migrationId,
+    });
 
-    expect(replacePayload.title).toBe("Imported Guest Resume");
-    expect(replacePayload.conflictStrategy).toBe("REPLACE_MASTER");
-    expect(replacePayload.confirmReplaceMaster).toBe(true);
-    expect(replacePayload.migrationId).toBe(migrationId);
+    expect(result.ok).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0]!;
+    expect(url).toBe("/api/auth/migrate-guest-drafts");
+    expect(init?.method).toBe("POST");
+    const payload = JSON.parse(String(init?.body));
+    expect(payload).toMatchObject({ title: "Imported Guest Resume", typstSource: draftSource, conflictStrategy: strategy, migrationId });
+    if (strategy === "REPLACE_MASTER") expect(payload.confirmReplaceMaster).toBe(confirmReplaceMaster);
+    else expect(payload).not.toHaveProperty("confirmReplaceMaster");
   });
 
   it("enforces cross-tab migration lock correctly", () => {
@@ -90,39 +92,36 @@ describe("Guest-to-Account Draft Migration (Release Hardening)", () => {
     expect(isLocked(null)).toBe(false);
   });
 
-  it("preserves local storage content on migration failure and clears all keys only on success", () => {
-    const mockStorage: Record<string, string> = {
-      resumeforge_typst_source: "= Jane Doe\n== EXPERIENCE\n*Stripe*",
-      resumeforge_has_guest_draft: "true",
-      resumeforge_migration_id: "123e4567-e89b-12d3-a456-426614174000",
-      resumeforge_migration_lock: "1234567890",
+  it("keeps a resume-only guest draft after a rejected request and clears it after an acknowledged retry", async () => {
+    const draftSource = "= Guest draft";
+    const store = new Map([
+      ["resumeforge_typst_source", draftSource],
+      ["resumeforge_has_guest_draft", "true"],
+    ]);
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ success: false, message: "Rejected" }))
+      .mockResolvedValueOnce(Response.json({ success: true }));
+    const onResumeMigrated = vi.fn();
+    const params = {
+      storage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => { store.set(key, value); },
+        removeItem: (key: string) => { store.delete(key); },
+      },
+      fetchFn, draftSource, hasCustomResumeDraft: true, evidenceItems: [],
+      strategy: "IMPORT_AS_DRAFT" as const, confirmReplaceMaster: false,
+      migrationId: "123e4567-e89b-12d3-a456-426614174000", onResumeMigrated,
     };
 
-    // Simulate failed migration: storage must not be purged
-    const onMigrationFailed = () => {
-      // no cleanup
-    };
+    expect((await executeGuestMigrationBatches(params)).ok).toBe(false);
+    expect(store.get("resumeforge_typst_source")).toBe(draftSource);
+    expect(store.get("resumeforge_has_guest_draft")).toBe("true");
+    expect(onResumeMigrated).not.toHaveBeenCalled();
 
-    onMigrationFailed();
-    expect(mockStorage["resumeforge_typst_source"]).toBeDefined();
-    expect(mockStorage["resumeforge_has_guest_draft"]).toBe("true");
-    expect(mockStorage["resumeforge_migration_id"]).toBeDefined();
-
-    // Simulate successful 200 response: storage purged completely and migration marked complete
-    const onMigrationSuccess = () => {
-      delete mockStorage["resumeforge_typst_source"];
-      delete mockStorage["resumeforge_has_guest_draft"];
-      delete mockStorage["resumeforge_migration_id"];
-      delete mockStorage["resumeforge_migration_lock"];
-      mockStorage["resumeforge_draft_migrated"] = "true";
-    };
-
-    onMigrationSuccess();
-    expect(mockStorage["resumeforge_typst_source"]).toBeUndefined();
-    expect(mockStorage["resumeforge_has_guest_draft"]).toBeUndefined();
-    expect(mockStorage["resumeforge_migration_id"]).toBeUndefined();
-    expect(mockStorage["resumeforge_migration_lock"]).toBeUndefined();
-    expect(mockStorage["resumeforge_draft_migrated"]).toBe("true");
+    expect((await executeGuestMigrationBatches(params)).ok).toBe(true);
+    expect(store.has("resumeforge_typst_source")).toBe(false);
+    expect(store.has("resumeforge_has_guest_draft")).toBe(false);
+    expect(onResumeMigrated).toHaveBeenCalledTimes(1);
   });
 
   it("evaluates guest draft migration across routes without letting stale migrated flags or editor loads clobber pending drafts", () => {
