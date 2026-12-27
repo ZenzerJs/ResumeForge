@@ -188,7 +188,7 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: Test
-        run: npm run test
+        run: npm run test -- --fileParallelism --maxWorkers=2
 
       - name: PostgreSQL integration
         run: npm run test:integration
