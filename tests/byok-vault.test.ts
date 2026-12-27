@@ -12,14 +12,36 @@ import {
 import { callByokModel } from "@/lib/ai-provider";
 
 function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
-  const stores: Record<string, Map<string, any>> = {
+  const stores: Record<string, Map<string, unknown>> = {
     keys: new Map(),
     secrets: new Map(),
   };
   let keyPutCount = 0;
 
-  function makeReq<T>(getter: () => T) {
-    const req: any = {
+  interface MockIdbRequest<T> {
+    result: T | undefined;
+    error: unknown;
+    onsuccess: ((event: { target: MockIdbRequest<T> }) => void) | null;
+    onerror: ((event: { target: MockIdbRequest<T> }) => void) | null;
+    onupgradeneeded?: ((event: { target: MockIdbRequest<T> }) => void) | null;
+    onblocked?: ((event: { target: MockIdbRequest<T> }) => void) | null;
+  }
+
+  interface MockIdbTx {
+    error: unknown;
+    oncomplete: ((event: { target: MockIdbTx }) => void) | null;
+    onerror: ((event: { target: MockIdbTx }) => void) | null;
+    onabort: ((event: { target: MockIdbTx }) => void) | null;
+    objectStore: (storeName: string) => {
+      get: (key: string) => MockIdbRequest<unknown>;
+      getAllKeys: () => MockIdbRequest<string[]>;
+      put: (value: unknown, key?: string) => MockIdbRequest<string | undefined>;
+      delete: (key: string) => MockIdbRequest<undefined>;
+    };
+  }
+
+  function makeReq<T>(getter: () => T): MockIdbRequest<T> {
+    const req: MockIdbRequest<T> = {
       result: undefined,
       error: null,
       onsuccess: null,
@@ -37,14 +59,14 @@ function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
     return req;
   }
 
-  const fakeDb: any = {
+  const fakeDb = {
     objectStoreNames: {
       contains: (name: string) => name === "keys" || name === "secrets",
     },
     createObjectStore: vi.fn(),
     close: vi.fn(),
     transaction: (_storeNames: string[], mode: string) => {
-      const tx: any = {
+      const tx: MockIdbTx = {
         error: null,
         oncomplete: null,
         onerror: null,
@@ -52,11 +74,12 @@ function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
         objectStore: (storeName: string) => ({
           get: (key: string) => makeReq(() => stores[storeName].get(key)),
           getAllKeys: () => makeReq(() => Array.from(stores[storeName].keys())),
-          put: (value: any, key?: string) => {
+          put: (value: unknown, key?: string) => {
             if (mode === "readwrite" && options?.failWriteTx) {
               throw new Error("Simulated IDB write failure");
             }
-            const resolvedKey = key ?? value?.provider;
+            const resolvedKey =
+              key ?? (value as { provider?: string } | null | undefined)?.provider;
             if (storeName === "keys") keyPutCount += 1;
             stores[storeName].set(String(resolvedKey), value);
             return makeReq(() => resolvedKey);
@@ -76,7 +99,7 @@ function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
 
   const idb = {
     open: vi.fn(() => {
-      const req: any = {
+      const req: MockIdbRequest<typeof fakeDb> = {
         result: fakeDb,
         error: null,
         onupgradeneeded: null,
@@ -178,10 +201,10 @@ describe("BYOK Vault & Router (WS6)", () => {
       expect(masterKey.extractable).toBe(false);
       await expect(crypto.subtle.exportKey("jwk", masterKey)).rejects.toThrow();
 
-      const storedRecord = mockIdb.stores.secrets.get("openai");
+      const storedRecord = mockIdb.stores.secrets.get("openai") as { payload?: string } | undefined;
       expect(storedRecord?.payload).toBeDefined();
-      expect(storedRecord.payload).not.toContain(rawKey);
-      expect(storedRecord.payload).toContain(":");
+      expect(storedRecord?.payload).not.toContain(rawKey);
+      expect(storedRecord?.payload).toContain(":");
 
       const decrypted = await getKey("openai");
       expect(decrypted).toBe(rawKey);

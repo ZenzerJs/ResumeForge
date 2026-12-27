@@ -221,22 +221,147 @@ export function isTrustedForwardingProxy(): boolean {
   return raw === "true" || raw === "1";
 }
 
-export function getTrustedRequestOrigin(request: Request): string {
-  const trustedProxy = isTrustedForwardingProxy();
-  const forwardedHost = trustedProxy
-    ? (request.headers.get("x-forwarded-host") || "").split(",")[0].trim()
-    : "";
-  const host = forwardedHost || (request.headers.get("host") || "").split(",")[0].trim();
-  if (host) {
-    const forwardedProto = trustedProxy
-      ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase()
-      : "";
-    const fallbackProto = new URL(request.url).protocol.replace(":", "");
-    const proto =
-      forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : fallbackProto;
-    return `${proto}://${host}`;
+function isLoopbackHostname(hostname: string): boolean {
+  return ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].includes(hostname.toLowerCase());
+}
+
+function httpUrl(value: string): URL | null {
+  try {
+    const parsed = new URL(value);
+    return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password
+      ? parsed
+      : null;
+  } catch {
+    return null;
   }
-  return new URL(request.url).origin;
+}
+
+function parseConfiguredOrigin(raw: string | undefined): URL | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^https?:\/\/[^\s*/?#@\\]+\/?$/i.test(trimmed)) return null;
+  return httpUrl(trimmed);
+}
+
+function parseCandidateHost(rawHost: string, protocol: "http" | "https" = "http"): URL | null {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed || /[\s/?#@\\]/.test(trimmed)) return null;
+  const parsed = httpUrl(`${protocol}://${trimmed}`);
+  if (!parsed || parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
+  return parsed;
+}
+
+function getConfiguredOriginUrls(prefer: "app" | "auth" = "app"): URL[] {
+  const sources =
+    prefer === "auth"
+      ? [process.env.BETTER_AUTH_URL, process.env.NEXT_PUBLIC_APP_URL]
+      : [process.env.NEXT_PUBLIC_APP_URL, process.env.BETTER_AUTH_URL];
+  const urls: URL[] = [];
+  for (const raw of sources) {
+    const parsed = parseConfiguredOrigin(raw);
+    if (parsed) urls.push(parsed);
+  }
+  return urls;
+}
+
+export function getConfiguredCanonicalOrigin(prefer: "app" | "auth" = "app"): string | null {
+  const urls = getConfiguredOriginUrls(prefer);
+  return urls[0]?.origin ?? null;
+}
+
+export function getExplicitAllowedOrigins(): string[] {
+  const origins = new Set<string>();
+  for (const entry of (process.env.ALLOWED_HOSTS ?? "").split(",")) {
+    const value = entry.trim();
+    if (!value || value.includes("*")) continue;
+    const parsed = value.includes("://")
+      ? parseConfiguredOrigin(value)
+      : parseCandidateHost(value, "https");
+    if (parsed?.protocol === "https:") origins.add(parsed.origin);
+  }
+  return [...origins];
+}
+
+export function getConfiguredAllowedOrigins(): string[] {
+  return [...new Set([
+    ...getConfiguredOriginUrls("app").map((url) => url.origin),
+    ...getExplicitAllowedOrigins(),
+  ])];
+}
+
+export function hasConfiguredOriginAllowlist(): boolean {
+  return getConfiguredAllowedOrigins().length > 0;
+}
+
+function isOriginAllowed(candidate: URL): boolean {
+  return (
+    (process.env.NODE_ENV !== "production" && isLoopbackHostname(candidate.hostname)) ||
+    getConfiguredAllowedOrigins().includes(candidate.origin)
+  );
+}
+
+function resolveAllowedHostOrigin(
+  rawHost: string,
+  protocol: "http" | "https",
+  hasExplicitProto: boolean
+): string | null {
+  const parsed = parseCandidateHost(rawHost, protocol);
+  if (parsed && isOriginAllowed(parsed)) return parsed.origin;
+
+  // Without a trusted scheme, emit only the already configured origin for a
+  // matching host. Never create a new scheme/host/port combination.
+  if (!hasExplicitProto) {
+    for (const origin of getConfiguredAllowedOrigins()) {
+      const configured = new URL(origin);
+      const candidate = parseCandidateHost(rawHost, configured.protocol === "https:" ? "https" : "http");
+      if (candidate?.origin === origin) return origin;
+    }
+  }
+  return null;
+}
+
+export function getTrustedRequestOrigin(request: Request): string | null {
+  const trustedProxy = isTrustedForwardingProxy();
+  const forwardedProto = trustedProxy
+    ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase()
+    : "";
+  const requestUrl = httpUrl(request.url);
+  const fallbackProto: "http" | "https" =
+    requestUrl?.protocol === "https:" ? "https" : "http";
+  const hasExplicitProto = forwardedProto === "https" || forwardedProto === "http";
+  const proto: "http" | "https" = hasExplicitProto ? forwardedProto : fallbackProto;
+
+  if (trustedProxy) {
+    const forwardedHost = (request.headers.get("x-forwarded-host") || "").split(",")[0].trim();
+    if (forwardedHost) {
+      return (
+        resolveAllowedHostOrigin(forwardedHost, proto, hasExplicitProto) ??
+        getConfiguredCanonicalOrigin()
+      );
+    }
+  }
+
+  const host = (request.headers.get("host") || "").split(",")[0].trim();
+  if (host) {
+    return (
+      resolveAllowedHostOrigin(host, proto, hasExplicitProto) ??
+      getConfiguredCanonicalOrigin()
+    );
+  }
+
+  if (requestUrl) {
+    return (
+      resolveAllowedHostOrigin(requestUrl.host, proto, hasExplicitProto) ??
+      getConfiguredCanonicalOrigin()
+    );
+  }
+
+  return getConfiguredCanonicalOrigin();
+}
+
+export function resolveResetRedirectOrigin(request: Request): string | null {
+  const canonical = getConfiguredCanonicalOrigin("app");
+  if (canonical) return canonical;
+  return getTrustedRequestOrigin(request);
 }
 
 function headerHost(request: Request): string | null {
@@ -253,20 +378,24 @@ function headerHost(request: Request): string | null {
   }
 }
 
-function httpUrl(value: string): URL | null {
-  try {
-    const parsed = new URL(value);
-    return ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password
-      ? parsed
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 export function originAllowed(request: Request): boolean {
   const expectedHost = headerHost(request);
   if (!expectedHost) return false;
+
+  const forwardedProto = isTrustedForwardingProxy()
+    ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase()
+    : "";
+  const requestUrl = httpUrl(request.url);
+  const protocol =
+    forwardedProto === "http" || forwardedProto === "https"
+      ? `${forwardedProto}:`
+      : (requestUrl?.protocol ?? "http:");
+  const normalizedProto: "http" | "https" = protocol === "https:" ? "https" : "http";
+
+  const expected = parseCandidateHost(expectedHost, normalizedProto);
+  if (!expected || (hasConfiguredOriginAllowlist() && !isOriginAllowed(expected))) {
+    return false;
+  }
 
   const origin = request.headers.get("origin");
   const referer = request.headers.get("referer");
@@ -275,19 +404,11 @@ export function originAllowed(request: Request): boolean {
   const target = httpUrl(origin ?? referer ?? "");
   if (!target) return false;
 
-  const forwardedProto = isTrustedForwardingProxy()
-    ? (request.headers.get("x-forwarded-proto") || "").split(",")[0].trim()
-    : "";
-  const protocol = forwardedProto ? `${forwardedProto}:` : new URL(request.url).protocol;
-  const expected = httpUrl(`${protocol}//${expectedHost}`);
-  if (!expected || target.protocol !== expected.protocol) return false;
+  if (target.protocol !== expected.protocol) return false;
   if (target.host === expected.host) return true;
 
   // Localhost / Loopback aliases handling (localhost:3000 vs 127.0.0.1:3000 vs 0.0.0.0:3000)
-  const isLoopback = (hostname: string) =>
-    ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].includes(hostname);
-
-  if (isLoopback(expected.hostname) && isLoopback(target.hostname)) {
+  if (isLoopbackHostname(expected.hostname) && isLoopbackHostname(target.hostname)) {
     return expected.port === target.port;
   }
 

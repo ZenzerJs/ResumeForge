@@ -3,7 +3,6 @@ import {
   calculateMatchScore,
   CandidateEvidenceInput,
   JobRequirementInput,
-  resolveSkillMatch,
 } from "../calculateMatchScore";
 
 describe("Deterministic Match-Score Engine & Popover Derivation", () => {

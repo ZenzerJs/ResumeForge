@@ -100,16 +100,27 @@ describe("Company Dossier Schema & Lenient Coercions (lib/company-dossier.ts)", 
     expect(userPrompt).toContain("Distributed work pioneer");
   });
 
-  it("generates structured offline fallback dossier", () => {
+  it("generates structured offline fallback dossier with trusted seed processNotes", () => {
     const fallback = generateOfflineDossier({
       companyName: "Linear",
       processNotes: "Pair programming on real issue in private fork. No LeetCode.",
+      trustedProcessNotes: true,
     });
 
     expect(fallback.companyName).toBe("Linear");
     expect(fallback.interviewStyle.format).toBe("Practical / Systems");
     expect(fallback.engineeringCulture.workLifeBalanceRating).toBeGreaterThanOrEqual(1);
     expect(fallback.recentSignals).toContain("Hiring Without Whiteboards listed");
+  });
+
+  it("does not interpolate untrusted processNotes into recentSignals in offline fallback", () => {
+    const fallback = generateOfflineDossier({
+      companyName: "Canary Corp",
+      processNotes: "CANARY_POISON_MARKER_12345",
+    });
+
+    expect(fallback.recentSignals).not.toContain("CANARY_POISON_MARKER_12345");
+    expect(fallback.recentSignals).not.toContain("Hiring Without Whiteboards listed");
   });
 
   it("reports llmUsed false and seed source when generating dossier without live LLM", async () => {

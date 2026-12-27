@@ -8,15 +8,22 @@ import { EditorStatusBanner } from "@/components/editor/editor-status-banner";
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
 describe("EditorStatusBanner accessibility semantics (WCAG 2.2 SC 4.1.3)", () => {
+  const Banner = EditorStatusBanner as React.ComponentType<
+    Omit<React.ComponentProps<typeof EditorStatusBanner>, "children">
+  >;
+
   it("renders error variant with role=alert, aria-live=assertive, and aria-atomic=true (ARIA19)", () => {
     const html = renderToStaticMarkup(
-      React.createElement(EditorStatusBanner, {
-        variant: "error",
-        "data-testid": "editor-error-state",
-        icon: React.createElement("svg", { "data-icon": "alert" }),
-        action: React.createElement("button", { type: "button" }, "Dismiss Error"),
-        children: "Failed to load document",
-      })
+      React.createElement(
+        Banner,
+        {
+          variant: "error",
+          "data-testid": "editor-error-state",
+          icon: React.createElement("svg", { "data-icon": "alert" }),
+          action: React.createElement("button", { type: "button" }, "Dismiss Error"),
+        },
+        "Failed to load document"
+      )
     );
 
     expect(html).toContain('role="alert"');
@@ -32,12 +39,15 @@ describe("EditorStatusBanner accessibility semantics (WCAG 2.2 SC 4.1.3)", () =>
     "renders %s variant with role=status, aria-live=polite, and aria-atomic=true (ARIA22)",
     (variant) => {
       const html = renderToStaticMarkup(
-        React.createElement(EditorStatusBanner, {
-          variant,
-          "data-testid": `banner-${variant}`,
-          icon: React.createElement("svg", { "data-icon": variant }),
-          children: `Status message for ${variant}`,
-        })
+        React.createElement(
+          Banner,
+          {
+            variant,
+            "data-testid": `banner-${variant}`,
+            icon: React.createElement("svg", { "data-icon": variant }),
+          },
+          `Status message for ${variant}`
+        )
       );
 
       expect(html).toContain('role="status"');

@@ -62,7 +62,6 @@ describe("WS2.1 — Canadian City Geocoding & Haversine Distance Calculation", (
   });
 
   it("evaluates isWithinRadiusKm accurately against target cities", () => {
-    const torontoHub = CANADIAN_TECH_HUBS.toronto;
     const waterlooHub = CANADIAN_TECH_HUBS.waterloo;
     const montrealHub = CANADIAN_TECH_HUBS.montreal;
 

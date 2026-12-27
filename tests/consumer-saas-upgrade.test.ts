@@ -25,8 +25,10 @@ describe("Consumer SaaS Upgrade (P0–P3)", () => {
         Object.keys(store).forEach((k) => delete store[k]);
       },
     };
-    (globalThis as any).window = { localStorage: mockStorage };
-    (globalThis as any).localStorage = mockStorage;
+    (globalThis as unknown as { window: { localStorage: typeof mockStorage } }).window = {
+      localStorage: mockStorage,
+    };
+    (globalThis as unknown as { localStorage: typeof mockStorage }).localStorage = mockStorage;
   });
 
   it("preserves gemini-3.8-flash and normalizes retired gemini-1.5-pro in resolveClientProviderConfig", async () => {

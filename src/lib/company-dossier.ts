@@ -38,6 +38,11 @@ export interface GenerateDossierInput {
   jobTitle?: string;
   referenceNotes?: string;
   processNotes?: string;
+  /**
+   * True only when `processNotes` originates from a trusted database seed record
+   * (`existing.processNotes`), never from untrusted caller input.
+   */
+  trustedProcessNotes?: boolean;
   providerConfig?: ProviderConfig;
 }
 export type DossierGenerationInput = GenerateDossierInput;
@@ -86,6 +91,10 @@ Return valid JSON in this shape:
  */
 export function generateOfflineDossier(input: GenerateDossierInput): CompanyIntelligenceDossier {
   const isWbf = Boolean(input.processNotes);
+  const trustedSeedProcessNotes =
+    input.trustedProcessNotes && input.processNotes?.trim()
+      ? input.processNotes.trim()
+      : undefined;
   const name = input.companyName || "Target Company";
 
   return {
@@ -141,8 +150,8 @@ export function generateOfflineDossier(input: GenerateDossierInput): CompanyInte
         "Cross-team coordination overhead at scale",
       ],
     },
-    recentSignals: input.processNotes
-      ? `Hiring Without Whiteboards listed: ${input.processNotes}`
+    recentSignals: trustedSeedProcessNotes
+      ? `Hiring Without Whiteboards listed: ${trustedSeedProcessNotes}`
       : "No verified recent signals on file — check recent engineering blogs and filings before interviewing.",
   };
 }

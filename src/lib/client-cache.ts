@@ -144,6 +144,7 @@ export async function cachedFetchJson<T>(
 }
 
 export const RESUMES_CACHE_KEY = "/api/resumes";
+export const MASTER_RESUME_CACHE_KEY = "/api/resumes?fields=master";
 export const EVIDENCE_CACHE_KEY = "/api/evidence";
 export const CONNECTOR_STATUS_CACHE_KEY = "/api/connectors/status";
 
@@ -157,6 +158,23 @@ export function fetchResumesCached<T = unknown>(options?: {
       const res = await fetch(RESUMES_CACHE_KEY);
       if (!res.ok) {
         throw new Error(`Failed to fetch resumes (${res.status})`);
+      }
+      return (await res.json()) as T;
+    },
+    options
+  );
+}
+
+export function fetchMasterResumeCached<T = unknown>(options?: {
+  ttlMs?: number;
+  forceRefresh?: boolean;
+}): Promise<T> {
+  return cachedFetchJson<T>(
+    MASTER_RESUME_CACHE_KEY,
+    async () => {
+      const res = await fetch(MASTER_RESUME_CACHE_KEY);
+      if (!res.ok) {
+        throw new Error(`Failed to fetch master resume (${res.status})`);
       }
       return (await res.json()) as T;
     },

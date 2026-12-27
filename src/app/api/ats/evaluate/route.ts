@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
           })
         : Promise.resolve(null),
       shouldFetchMaster ? getMasterResume(userId!) : Promise.resolve(null),
-      shouldFetchEvidence ? getEvidenceItems("active", userId!) : Promise.resolve([]),
+      shouldFetchEvidence ? getEvidenceItems("verified", userId!) : Promise.resolve([]),
     ]);
 
     if (shouldFetchVariant) {

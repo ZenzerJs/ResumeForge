@@ -15,7 +15,7 @@ import { MessageSquarePlus, LayoutList, Code2, Plus, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { isResumeLayoutV2Enabled, parseManagedResume, renderResumeDocument } from "@/lib/typst/resume-document";
 import { resolveDefaultEditorMode } from "@/lib/editor/mode-utils";
-import { useRovingTablist } from "@/lib/hooks/use-roving-tablist";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 const ResumeFormBuilder = dynamic(
   () => import("./resume-form-builder").then((m) => m.ResumeFormBuilder),
@@ -52,6 +52,10 @@ const emberInkEditorTheme = EditorView.theme(
     ".cm-scroller": {
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       lineHeight: "1.75",
+    },
+    "&.cm-editor .cm-scroller:focus-visible": {
+      outline: "2px solid rgb(var(--focus-ring))",
+      outlineOffset: "-2px",
     },
     ".cm-content": {
       caretColor: "#f7bd3f",
@@ -165,11 +169,22 @@ const typstHighlightPlugin = ViewPlugin.fromClass(
   }
 );
 
+const scrollableViewportPlugin = ViewPlugin.fromClass(
+  class {
+    constructor(view: EditorView) {
+      view.scrollDOM.tabIndex = 0;
+      view.scrollDOM.setAttribute("role", "region");
+      view.scrollDOM.setAttribute("aria-label", "Typst source code viewport");
+    }
+  }
+);
+
 const EDITOR_EXTENSIONS = [
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "Typst source code editor" }),
   emberInkEditorTheme,
   typstHighlightPlugin,
+  scrollableViewportPlugin,
 ];
 
 export const REVIEW_MARKER_HELP_TEXT =
@@ -249,9 +264,6 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
     return resolveDefaultEditorMode(value, urlParam);
   });
   const editorMode = mode ?? internalMode;
-  const { tablistRef: modeTablistRef, getTabProps: getModeTabProps } = useRovingTablist(
-    editorMode === "visual" ? 0 : 1
-  );
   const pendingChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flushPendingChange = useCallback(() => {
@@ -453,7 +465,11 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
   }, [value, onChange]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-panel text-foreground">
+    <Tabs
+      value={editorMode}
+      onValueChange={(next) => setEditorMode(next as "visual" | "code")}
+      className="flex h-full flex-col overflow-hidden rounded-b-[6px] border-x border-b border-outline/70 bg-panel text-foreground"
+    >
       <div
         data-testid="code-editor-toolbar"
         className={`flex min-h-8 flex-wrap items-center justify-between border-b border-outline/70 bg-panel px-2.5 text-xs text-text-secondary ${
@@ -462,22 +478,16 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
             : "order-last gap-2 py-0.5 md:h-8 md:flex-nowrap"
         }`}
       >
-        <div
-          ref={modeTablistRef}
+        <TabsList
           className={`${
             mode !== undefined && editorMode === "code" ? "hidden lg:flex" : "flex"
           } shrink-0 items-center gap-0.5 rounded border border-outline/70 bg-inset p-0.5`}
-          role="tablist"
           aria-label="Editor input mode"
         >
-          <button
-            type="button"
-            role="tab"
-            {...getModeTabProps(0)}
-            aria-selected={editorMode === "visual"}
-            onClick={() => setEditorMode("visual")}
+          <TabsTrigger
+            value="visual"
             data-testid="editor-mode-visual"
-            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors ${
               editorMode === "visual"
                 ? "bg-elevated text-foreground shadow-xs"
                 : "text-text-secondary hover:text-foreground"
@@ -485,15 +495,11 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
           >
             <LayoutList className="h-3 w-3 text-primary" aria-hidden="true" />
             <span>Visual Form</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            {...getModeTabProps(1)}
-            aria-selected={editorMode === "code"}
-            onClick={() => setEditorMode("code")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="code"
             data-testid="editor-mode-code"
-            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex min-h-11 md:min-h-0 whitespace-nowrap items-center gap-1 rounded-[4px] px-2.5 py-0.5 text-xs font-mono font-semibold transition-colors ${
               editorMode === "code"
                 ? "bg-elevated text-foreground shadow-xs"
                 : "text-text-secondary hover:text-foreground"
@@ -501,8 +507,8 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
           >
             <Code2 className="h-3 w-3 text-ember" aria-hidden="true" />
             <span>Typst Source</span>
-          </button>
-        </div>
+          </TabsTrigger>
+        </TabsList>
 
         <div
           className={`flex flex-wrap items-center gap-1.5 ${
@@ -571,13 +577,14 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
       )}
 
       <div className="relative flex-1 overflow-auto bg-inset">
-        {editorMode === "visual" ? (
-          parsedManagedResume ? (
+        <TabsContent value="visual" className="h-full">
+          {parsedManagedResume ? (
             <ManagedResumeForm value={value} onChange={onChange} parsedManaged={parsedManagedResume} />
           ) : (
             <ResumeFormBuilder value={value} onChange={onChange} />
-          )
-        ) : (
+          )}
+        </TabsContent>
+        <TabsContent value="code" className="h-full">
           <CodeMirror
             ref={editorRef}
             value={codeMountSeed}
@@ -587,7 +594,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
             extensions={codeMirrorExtensions}
             className="h-full text-sm font-mono bg-inset"
           />
-        )}
+        </TabsContent>
       </div>
 
       <ConfirmDialog
@@ -612,7 +619,7 @@ export function CodeEditor({ value, onChange, mode, onModeChange }: CodeEditorPr
           setPendingReformat(null);
         }}
       />
-    </div>
+    </Tabs>
   );
 }
 

@@ -6,24 +6,11 @@ import { ensureAuthUserForLegacyUser } from "@/lib/auth/user-sync";
 import { isDemoMode } from "@/lib/demo-mode";
 import { isAuthEmailAvailable } from "@/lib/email/send-auth-email";
 import { normalizeEmail } from "@/lib/security/passwords";
-import { getTrustedRequestOrigin } from "@/lib/security/session";
+import { resolveResetRedirectOrigin } from "@/lib/security/session";
 
 const ForgotPasswordSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address.").max(200),
 });
-
-function resolveResetRedirectOrigin(request: Request): string {
-  const configured =
-    process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.BETTER_AUTH_URL?.trim();
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // Fall back to trusted request origin
-    }
-  }
-  return getTrustedRequestOrigin(request);
-}
 
 export async function POST(request: Request) {
   if (process.env.NODE_ENV === "production" && !hasConfiguredBetterAuthSecret()) {
@@ -53,6 +40,17 @@ export async function POST(request: Request) {
     );
   }
 
+  const origin = resolveResetRedirectOrigin(request);
+  if (!origin) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Server application origin is not configured.",
+      },
+      { status: 503 }
+    );
+  }
+
   const body = await request.json().catch(() => ({}));
   const parsed = ForgotPasswordSchema.safeParse(body);
   if (!parsed.success) {
@@ -66,15 +64,12 @@ export async function POST(request: Request) {
   }
 
   const email = normalizeEmail(parsed.data.email);
-  const origin = resolveResetRedirectOrigin(request);
-  const redirectTo = `${origin}/reset-password`;
+  const parsedOrigin = new URL(origin);
+  const redirectTo = `${parsedOrigin.origin}/reset-password`;
   const forwardedHeaders = new Headers(request.headers);
-  if (!forwardedHeaders.get("host")) {
-    forwardedHeaders.set("host", new URL(origin).host);
-  }
-  if (!forwardedHeaders.get("x-forwarded-proto")) {
-    forwardedHeaders.set("x-forwarded-proto", new URL(origin).protocol.replace(":", ""));
-  }
+  forwardedHeaders.set("host", parsedOrigin.host);
+  forwardedHeaders.set("x-forwarded-host", parsedOrigin.host);
+  forwardedHeaders.set("x-forwarded-proto", parsedOrigin.protocol.replace(":", ""));
 
   try {
     const legacyUser = await prisma.user.findUnique({

@@ -171,9 +171,14 @@
   color: #77502c;
 }
 .studioPaper
-  :is(.bg-panel, .bg-inset, .bg-elevated, button, select, input, textarea) {
+  :is(.bg-panel, .bg-inset, .bg-elevated, button):not(select, input, textarea) {
   background: #fffaf28a;
   border-color: #ae9881;
+  box-shadow: none;
+}
+.studioPaper :is(select, input, textarea) {
+  background: #fffaf28a;
+  border-color: rgb(var(--border-control));
   box-shadow: none;
 }
 .studioPaper :is(button:hover, button[aria-pressed="true"]) {
@@ -219,7 +224,7 @@
 .studioPaper details {
   border: 1px solid #b9a289;
 }
-.studioPaper .border-hairline {
+.studioPaper .border-hairline:not(select, input, textarea) {
   border-color: #cabba8;
 }
 .tailorStudio .studioSide {

@@ -3,20 +3,14 @@
 import { useCallback, useRef, useEffect } from "react";
 
 /**
+ * @deprecated Use the shared accessible `Tabs` primitive from `@/components/ui/tabs`
+ * instead. `Tabs` manages roving focus, disabled-tab skipping, deterministic
+ * `id`/`aria-controls`/`aria-labelledby` wiring, and `role="tabpanel"` hosts.
+ *
  * useRovingTablist — ArrowLeft / ArrowRight / Home / End roving focus
  * for `role="tablist"` containers. Each `role="tab"` inside the container
  * participates. The first (or currently active) tab gets `tabIndex={0}`;
  * the rest get `tabIndex={-1}`.
- *
- * Usage:
- *   const { tablistRef, getTabProps } = useRovingTablist(activeIndex);
- *   <div ref={tablistRef} role="tablist" aria-label="…">
- *     {tabs.map((t, i) => (
- *       <button {...getTabProps(i)} role="tab" aria-selected={i === activeIndex}>
- *         {t.label}
- *       </button>
- *     ))}
- *   </div>
  */
 export function useRovingTablist(activeIndex: number) {
   const tablistRef = useRef<HTMLDivElement>(null);

@@ -45,6 +45,9 @@ if (process.env.NODE_ENV === "production") {
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  eslint: {
+    dirs: ["src", "packages", "scripts", "tests", "e2e", "prisma"],
+  },
   env: {
     NEXT_PUBLIC_RESUME_LAYOUT_V2:
       process.env.NEXT_PUBLIC_RESUME_LAYOUT_V2 ?? "true",
