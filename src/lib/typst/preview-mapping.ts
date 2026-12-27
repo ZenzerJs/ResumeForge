@@ -31,17 +31,22 @@ export function locatePreviewText(
 ): PreviewLocation[] | null {
   const needle = literalPreviewText(anchor);
   if (!needle) return null;
-  const matches: Array<[number, number]> = [];
+  let match: [number, number] | null = null;
   for (let start = 0; start < items.length; start++) {
     let text = "";
     for (let end = start; end < items.length; end++) {
       text = normalize(`${text} ${items[end].text}`);
-      if (text === needle) matches.push([start, end]);
-      if (text.length >= needle.length) break;
+      if (text === needle) {
+        if (match) return null;
+        match = [start, end];
+        break;
+      }
+      // Adding normalized whole items can only extend this prefix.
+      if (!needle.startsWith(text)) break;
     }
   }
-  if (matches.length !== 1) return null;
-  const [start, end] = matches[0];
+  if (!match) return null;
+  const [start, end] = match;
   return items
     .slice(start, end + 1)
     .map(({ page, left, top, width, height }) => ({
