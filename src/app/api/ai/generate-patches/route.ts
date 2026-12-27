@@ -91,7 +91,7 @@ export async function POST(request: Request) {
     const [masterResume, contextOutcome, fallbackEvidence] = await Promise.all([
       getMasterResume(userId),
       contextPromise,
-      jobId ? Promise.resolve(null) : getEvidenceItems(undefined, userId),
+      jobId ? Promise.resolve(null) : getEvidenceItems("verified", userId),
     ]);
     if (!masterResume) {
       return NextResponse.json(
