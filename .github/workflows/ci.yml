@@ -42,6 +42,8 @@ jobs:
             workflows:
               - '.github/**'
             render:
+              # Changes to the gate itself must exercise its browser before merge.
+              - '.github/workflows/ci.yml'
               - 'src/lib/typst/**'
               - 'src/components/editor/**'
               - 'src/lib/export/**'
@@ -259,7 +261,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium system dependencies
         if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit == 'true'
@@ -267,7 +269,8 @@ jobs:
 
       - name: Install Chromium for resume render checks
         if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
+        # The demo project uses the default headless shell, not a headed or channel browser.
+        run: npx playwright install --with-deps --only-shell chromium
 
       - name: Migrate
         run: npx prisma migrate deploy
