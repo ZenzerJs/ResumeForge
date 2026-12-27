@@ -134,10 +134,8 @@ function buildCombinedRequirementMatcher(entries: RequirementEntry[]): CombinedR
     return { entries, combinedRegexes: [], overlapFallback: entries };
   }
 
-  let cacheKey = "";
-  for (let i = 0; i < entries.length; i++) {
-    cacheKey += entries[i]!.key + "\0";
-  }
+  // Compiled entries retain display labels, which must match this request's labels.
+  const cacheKey = JSON.stringify(entries.map((entry) => entry.label));
   const cached = COMBINED_MATCHER_CACHE.get(cacheKey);
   if (cached) return cached;
 
