@@ -253,3 +253,23 @@ describe("Rule-Based Evidence Matcher Unit Tests", () => {
     });
   });
 });
+
+it("uses the current request's labels and weights after a differently cased request", () => {
+  const item: EvidenceItemWithBullets = {
+    id: "project", type: "project", title: "Python and SQL", verifiedSummary: "",
+    tags: [], status: "verified", bullets: [{
+      id: "bullet", text: "Docker service", verified: true, technologies: [], roleAffinity: [],
+    }],
+  };
+  const first = matchEvidenceToRequirements([item], {
+    requiredSkills: ["Python", "SQL", "Docker", "Rust"], preferredSkills: [], domainTerms: [],
+  });
+  expect(first[0]?.score).toBe(9);
+  const next = matchEvidenceToRequirements([item], {
+    requiredSkills: ["python"], preferredSkills: ["sql"], domainTerms: ["docker", "rust"],
+  });
+  expect(next[0]).toMatchObject({
+    score: 6, matchedRequirements: ["python", "sql", "docker"],
+    matchedBullets: [{ id: "bullet", matchedRequirements: ["docker"] }],
+  });
+});
