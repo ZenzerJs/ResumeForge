@@ -122,7 +122,7 @@ interface CombinedRequirementMatcher {
   entries: RequirementEntry[];
   /** Combined global regexes (at most 3 boundary classes) for single-pass text scanning */
   combinedRegexes: Array<{ regex: RegExp; keyToEntry: Map<string, RequirementEntry> }>;
-  /** Rare requirements that are substrings of a longer requirement in the same group */
+  /** Requirements checked separately so a consuming match cannot hide another. */
   overlapFallback: RequirementEntry[];
 }
 
@@ -167,8 +167,22 @@ function buildCombinedRequirementMatcher(entries: RequirementEntry[]): CombinedR
     const keyToEntry = new Map<string, RequirementEntry>();
     const patterns: string[] = [];
 
+    // A consuming alternation misses "learning engineer" after it consumes
+    // "machine learning". All our boundaries forbid an adjacent ASCII word
+    // character, so another term can only start at an interior token boundary.
+    const firstTokens = new Set(sorted.map(({ key }) => /^\w+/.exec(key)?.[0] ?? key[0]));
     for (let i = 0; i < sorted.length; i++) {
       const entry = sorted[i]!;
+      // Non-ASCII literals and irregular whitespace use their own exact
+      // case-insensitive regex rather than assumptions about case folding.
+      const mayHideStart = /[^ -~]| {2}/.test(entry.key) ||
+        Array.from(entry.key.matchAll(/\w+|[^\s]/g)).some(({ 0: token, index }) =>
+          index > 0 && !/\w/.test(entry.key[index - 1]) && firstTokens.has(token)
+        );
+      if (mayHideStart) {
+        overlapFallback.push(entry);
+        continue;
+      }
       // Check if this key is a substring of any longer key in the same group;
       // if so, also keep it in overlapFallback so consuming the longer match never hides it.
       let isSubOfLonger = false;
