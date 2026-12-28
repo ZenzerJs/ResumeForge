@@ -14,7 +14,9 @@ import {
   notifyByokUpdated,
   providerSupportsBaseUrl,
   readStoredAiSettings,
-  type ByokProvider,
+  hasSavedKey,
+  settingsStorageKey,
+  VAULT_LOCK_EVENT,
   type StoredAiSettings,
 } from "@/lib/byok-vault";
 import {
@@ -48,7 +50,7 @@ import {
 import { PageSkeleton } from "@/components/design-system/page-skeleton";
 import {
   fetchDemoConfig,
-  fetchSessionUser,
+  fetchSessionPayload,
   signOutAndRedirect,
   usernameInitial,
   type SessionUser,
@@ -61,7 +63,7 @@ import {
 } from "@/lib/tailor/application-context";
 import { AccountSecuritySection } from "@/components/settings/account-security-section";
 
-const SETTINGS_STORAGE_KEY = "resumeforge_ai_settings";
+
 
 export type CloudProviderId = "gemini" | "openai" | "anthropic" | "groq";
 
@@ -228,7 +230,22 @@ export function SettingsWorkspace() {
   const cancelUnsetMasterRef = useRef<HTMLButtonElement>(null);
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
-  const [clearedKeyUndo, setClearedKeyUndo] = useState<{ provider: ProviderType; key: string } | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [keyMessage, setKeyMessage] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+  const keyView = useRef(0);
+  const expectedOwner = sessionUser ? "account:" + sessionUser.id : "guest";
+
+  useEffect(() => {
+    const lock = () => {
+      keyView.current++;
+      setApiKey(""); setShowApiKey(false); setHasVaultKey(false); setRemember(false);
+      setVerificationStatus("untested"); setTestResult(null);
+      setKeyMessage("Session changed. Reload Settings before entering a key.");
+    };
+    window.addEventListener(VAULT_LOCK_EVENT, lock);
+    return () => window.removeEventListener(VAULT_LOCK_EVENT, lock);
+  }, []);
 
   // Load saved settings and vault key on mount
   useEffect(() => {
@@ -256,14 +273,13 @@ export function SettingsWorkspace() {
           activeModel = normalizeGeminiModel(activeModel);
         }
 
-        const key = await getKey(activeProvider);
+        const present = await hasSavedKey(activeProvider, activeBaseUrl);
 
         if (!cancelled) {
           setProvider(activeProvider);
           setModel(activeModel);
           setBaseUrl(activeBaseUrl);
-          setApiKey(key || "");
-          setHasVaultKey(Boolean(key && key.trim().length > 0));
+          setHasVaultKey(present);
           setVerificationStatus(readVerificationState(parsed, activeProvider));
           setIsAdvancedOpen(
             hasNonDefaultAdvancedConfig(activeProvider, activeModel, activeBaseUrl)
@@ -287,7 +303,8 @@ export function SettingsWorkspace() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchSessionUser().then((user) => {
+    void fetchSessionPayload({ forceRefresh: true }).then((payload) => {
+      const user = payload.data ?? null;
       if (cancelled) return;
       setSessionUser(user);
       setUsernameDraft(user?.username ?? "");
@@ -339,7 +356,7 @@ export function SettingsWorkspace() {
     newProvider: ProviderType,
     newUrl: string,
     newModel: string,
-    options?: { clearVerification?: boolean }
+    options?: { clearVerification?: boolean; notifyOnBlur?: boolean }
   ) => {
     try {
       const current = readStoredAiSettings();
@@ -369,8 +386,10 @@ export function SettingsWorkspace() {
         delete nextVerified[newProvider];
       }
 
+      const slot = settingsStorageKey(expectedOwner);
+      if (!slot) return;
       localStorage.setItem(
-        SETTINGS_STORAGE_KEY,
+        slot,
         JSON.stringify({
           provider: newProvider,
           baseUrl: persistedUrl,
@@ -379,13 +398,15 @@ export function SettingsWorkspace() {
           verifiedProviders: nextVerified,
         })
       );
-      notifyByokUpdated();
+      if (!options?.notifyOnBlur) notifyByokUpdated();
     } catch (err) {
       console.error("Failed to persist settings:", err);
     }
   };
 
   const selectProvider = async (nextProvider: ProviderType) => {
+    const view = ++keyView.current;
+    setApiKey(""); setShowApiKey(false); setHasVaultKey(false); setKeyMessage(""); setRemember(false);
     setProvider(nextProvider);
     setTestResult(null);
 
@@ -396,9 +417,9 @@ export function SettingsWorkspace() {
     const nextUrl = resolveProviderBaseUrl(saved, nextProvider);
     setBaseUrl(nextUrl);
 
-    const storedKey = await getKey(nextProvider);
-    setApiKey(storedKey || "");
-    setHasVaultKey(Boolean(storedKey && storedKey.trim().length > 0));
+    const present = await hasSavedKey(nextProvider, nextUrl);
+    if (keyView.current !== view) return;
+    setHasVaultKey(present);
     setVerificationStatus(readVerificationState(saved, nextProvider));
     if (hasNonDefaultAdvancedConfig(nextProvider, nextModel, nextUrl)) {
       setIsAdvancedOpen(true);
@@ -411,28 +432,34 @@ export function SettingsWorkspace() {
     await selectProvider(e.target.value as ProviderType);
   };
 
-  const handleKeyChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextKey = e.target.value;
-    setApiKey(nextKey);
-    setTestResult(null);
-    setVerificationStatus("untested");
+  const handleKeyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setApiKey(e.target.value);
+    setKeyMessage(""); setTestResult(null); setVerificationStatus("untested");
+  };
 
-    if (nextKey.trim()) {
-      await saveKey(provider as ByokProvider, nextKey);
-      setHasVaultKey(true);
+  const handleSaveKey = async () => {
+    const view = keyView.current;
+    setSavingKey(true);
+    try {
+      await saveKey(provider, apiKey, { baseUrl, remember, expectedOwner });
+      if (keyView.current !== view) return;
+      setApiKey(""); setShowApiKey(false); setHasVaultKey(true);
+      setKeyMessage(remember ? "Key saved on this device for this account." : "Key saved for this tab only.");
       saveSettingsToStorage(provider, baseUrl, model, { clearVerification: true });
-    } else {
-      await removeKey(provider);
-      setHasVaultKey(false);
-    }
+    } catch {
+      setKeyMessage("Key not saved. Check browser storage and the endpoint, or reload Settings if your session changed.");
+    } finally { setSavingKey(false); }
   };
 
   const handleBaseUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextUrl = e.target.value;
+    keyView.current++;
+    setApiKey(""); setShowApiKey(false); setHasVaultKey(false);
+    setKeyMessage("Endpoint changed. Re-enter the key to authorize this destination.");
     setBaseUrl(nextUrl);
     setTestResult(null);
     setVerificationStatus("untested");
-    saveSettingsToStorage(provider, nextUrl, model, { clearVerification: true });
+    saveSettingsToStorage(provider, nextUrl, model, { clearVerification: true, notifyOnBlur: true });
   };
 
   const selectModelQuickPick = (nextModel: string) => {
@@ -448,30 +475,16 @@ export function SettingsWorkspace() {
     setModel(nextModel);
     setTestResult(null);
     setVerificationStatus("untested");
-    saveSettingsToStorage(provider, baseUrl, nextModel, { clearVerification: true });
+    saveSettingsToStorage(provider, baseUrl, nextModel, { clearVerification: true, notifyOnBlur: true });
   };
 
   const handleClearKey = async () => {
-    const previousKey = apiKey;
-    setApiKey("");
-    setHasVaultKey(false);
-    setTestResult(null);
-    setVerificationStatus("untested");
-    await removeKey(provider);
-    if (previousKey.trim()) {
-      setClearedKeyUndo({ provider, key: previousKey });
-    }
-  };
-
-  const handleUndoClearKey = async () => {
-    if (!clearedKeyUndo || clearedKeyUndo.provider !== provider) return;
-    const restoredKey = clearedKeyUndo.key;
-    setClearedKeyUndo(null);
-    setApiKey(restoredKey);
-    await saveKey(provider as ByokProvider, restoredKey);
-    setHasVaultKey(true);
-    setTestResult(null);
-    setVerificationStatus("untested");
+    keyView.current++;
+    setApiKey(""); setShowApiKey(false); setTestResult(null); setVerificationStatus("untested");
+    try {
+      await removeKey(provider, expectedOwner);
+      setHasVaultKey(false); setKeyMessage("Key removed.");
+    } catch { setKeyMessage("Key could not be removed. Reload Settings and try again."); }
   };
 
   const connectionTestState = getConnectionTestState({
@@ -489,18 +502,25 @@ export function SettingsWorkspace() {
     setTestResult(null);
 
     try {
+      const view = keyView.current;
+      // Only submit an explicitly saved key bound to this exact destination and owner.
+      if (apiKey.trim()) throw new Error("Save the new key before testing.");
+      const saved = await getKey(provider, baseUrl, expectedOwner);
+      if (keyView.current !== view) return;
+      if (!saved && (hasVaultKey || isCloudProvider(provider))) throw new Error("Save a key for this provider and endpoint before testing.");
       const res = await fetch("/api/ai/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider,
-          apiKey: apiKey.trim() || undefined,
+          apiKey: saved || undefined,
           baseUrl: providerSupportsBaseUrl(provider) ? baseUrl.trim() || undefined : undefined,
           model: model.trim() || undefined,
         }),
       });
 
       const data = await res.json();
+      if (keyView.current !== view) return;
       const ok = Boolean(data.success);
       const message =
         data.message ||
@@ -557,11 +577,6 @@ export function SettingsWorkspace() {
     } finally {
       setIsUnsettingMaster(false);
     }
-  };
-
-  const maskKey = (key: string) => {
-    if (!key || key.length < 8) return "••••••••";
-    return `${key.slice(0, 4)}••••••••${key.slice(-4)}`;
   };
 
   if (!isHydrated) {
@@ -647,6 +662,7 @@ export function SettingsWorkspace() {
                   type="url"
                   value={baseUrl}
                   onChange={handleBaseUrlChange}
+                  onBlur={notifyByokUpdated}
                   placeholder={provider === "ollama" ? "http://localhost:11434" : "http://localhost:8000"}
                   className="w-full rounded-md border border-control bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                 />
@@ -727,7 +743,7 @@ export function SettingsWorkspace() {
                     <label htmlFor="api-key-input" className="block font-mono text-xs font-semibold text-text-secondary uppercase tracking-wider">
                       API Key {provider === "custom" ? "(Optional)" : ""}
                     </label>
-                    {apiKey ? (
+                    {hasVaultKey ? (
                       <button
                         type="button"
                         id="clear-key-btn"
@@ -737,15 +753,6 @@ export function SettingsWorkspace() {
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
                         Clear Key
-                      </button>
-                    ) : clearedKeyUndo?.provider === provider ? (
-                      <button
-                        type="button"
-                        data-testid="undo-clear-key-btn"
-                        onClick={() => void handleUndoClearKey()}
-                        className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-                      >
-                        Undo clear key
                       </button>
                     ) : null}
                   </div>
@@ -789,38 +796,37 @@ export function SettingsWorkspace() {
                       )}
                     </button>
                   </div>
-                  {apiKey && (
-                    <div className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-                      <Key
-                        className={`h-3.5 w-3.5 ${
-                          verificationStatus === "verified"
-                            ? "text-status-success"
-                            : verificationStatus === "failed"
-                            ? "text-status-danger"
-                            : "text-status-warning"
-                        }`}
-                      />
-                      <span>
-                        {verificationStatus === "verified"
-                          ? "Verified key: "
-                          : verificationStatus === "failed"
-                          ? "Saved key (last test failed): "
-                          : "Saved key (not tested): "}
-                        <code className="text-text-secondary font-mono">{maskKey(apiKey)}</code>
-                      </span>
-                    </div>
-                  )}
+                  <p className="mt-2 text-xs text-text-secondary">
+                    A saved key is never shown here. Keys from older, unscoped vaults are not used or deleted.
+                    Re-enter your key for this provider and endpoint; rotate old keys on shared devices.
+                  </p>
+                  {sessionUser && <label className="block mt-2 text-sm">
+                    <input id="remember-api-key" name="remember-api-key" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                    {" "}Remember this key on this device for my account
+                  </label>}
+                  <button type="button" data-testid="save-key-btn" disabled={!apiKey.trim() || savingKey || !isSessionLoaded}
+                    onClick={() => void handleSaveKey()} className="mt-2 px-3 py-2 border border-control rounded-md">
+                    {remember ? "Save key on this device" : "Use key for this tab"}
+                  </button>
+                  <p role="status" className="text-xs text-text-secondary">{keyMessage}</p>
                   {/* Visual Vault Status Indicator (distinct from connection test status) */}
                   <div data-testid="vault-status" className="mt-2 flex items-center gap-2 text-xs">
                     {hasVaultKey ? (
                       <div className="flex items-center gap-1.5 text-status-success-soft">
                         <Lock className="h-4 w-4 text-status-success" />
-                        <span>Key encrypted in browser IndexedDB or in memory if browser storage is unavailable.</span>
+                        <span>
+                          Key configured for this provider and endpoint.{" "}
+                          {verificationStatus === "verified"
+                            ? "Verified key."
+                            : verificationStatus === "failed"
+                            ? "Saved key (last test failed)."
+                            : "Saved key (not tested)."}
+                        </span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1.5 text-muted-foreground">
                         <Key className="h-4 w-4 text-muted-foreground" />
-                        <span>No encrypted key in vault for {provider}</span>
+                        <span>No saved key for {provider} at this endpoint</span>
                       </div>
                     )}
                   </div>
@@ -869,6 +875,7 @@ export function SettingsWorkspace() {
                       type="url"
                       value={baseUrl}
                       onChange={handleBaseUrlChange}
+                  onBlur={notifyByokUpdated}
                       placeholder="https://api.openai.com"
                       className="w-full rounded-md border border-control bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                     />
@@ -887,6 +894,7 @@ export function SettingsWorkspace() {
                     type="text"
                     value={model}
                     onChange={handleModelChange}
+                      onBlur={notifyByokUpdated}
                     placeholder={DEFAULT_MODELS[provider] || DEFAULT_MODELS.gemini}
                     className="w-full rounded-md border border-control bg-inset px-3.5 py-2.5 text-sm text-foreground placeholder-text-muted outline-none focus-visible:ring-2 focus-visible:ring-primary font-mono"
                   />

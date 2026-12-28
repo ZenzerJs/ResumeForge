@@ -7,7 +7,6 @@
 
 import { CoverLetterResponseSchema, type CoverLetterResponse } from "./cover-letter-schema";
 import { extractJsonObject, normalizeCoverLetterPayload } from "./json-response";
-import { sanitizeError } from "./redact";
 import { extractCandidateNameFromTypst, replacePlaceholderSignature } from "../export/resume-text";
 
 export function buildCoverLetterEvidenceContext<
@@ -84,7 +83,6 @@ export function parseAndVerifyCoverLetterOutput(
       body: {
         success: false,
         error: "AI provider returned malformed non-JSON output for cover letter.",
-        rawOutput: sanitizeError(rawJson.slice(0, 300)),
       },
     };
   }

@@ -24,12 +24,24 @@ export const API_KEY_PATTERNS = SECRET_PATTERNS;
 /**
  * Redacts any key-shaped string from a given input string.
  */
-export function redactKeys(text: string): string {
+export function redactKeys(text: string, credentials: readonly (string | undefined)[] = []): string {
   if (!text || typeof text !== "string") {
     return text;
   }
 
   let sanitized = text;
+  for (const credential of credentials) {
+    if (credential) sanitized = sanitized.split(credential).join("[REDACTED_KEY]");
+  }
+  // Some SDKs put a serialized header dictionary inside Error.message.
+  sanitized = sanitized.replace(
+    /("(?:authorization|proxy-authorization|x-goog-api-key|x-api-key|api[_-]?key|x-byok-auth|cookie|set-cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
+    '$1"[REDACTED_KEY]"'
+  );
+  sanitized = sanitized.replace(
+    /((?:x-api-key|x-goog-api-key|x-byok-auth|api[_-]?key|authorization)\s*[:=]\s*)(?:Bearer\s+)?[^\r\n,;]+/gi,
+    (_match, prefix: string) => prefix + (/Bearer\s/i.test(_match) ? "Bearer " : "") + "[REDACTED_KEY]"
+  );
 
   for (const pattern of API_KEY_PATTERNS) {
     sanitized = sanitized.replace(pattern, (match) => {
@@ -56,7 +68,7 @@ export function redactKeys(text: string): string {
  * Converts an arbitrary error object into a safely sanitized error message string,
  * ensuring no API keys or tokens are leaked in exception output.
  */
-export function sanitizeError(error: unknown): string {
+export function sanitizeError(error: unknown, credentials: readonly (string | undefined)[] = []): string {
   if (!error) {
     return "An unknown error occurred.";
   }
@@ -68,13 +80,15 @@ export function sanitizeError(error: unknown): string {
     message = error;
   } else {
     try {
-      message = JSON.stringify(error);
+      message = JSON.stringify(error, (name, value) =>
+        /^(?:authorization|proxy-authorization|x-goog-api-key|x-api-key|api[_-]?key|x-byok-auth|cookie|set-cookie)$/i.test(name)
+          ? "[REDACTED_KEY]" : value);
     } catch {
       message = String(error);
     }
   }
 
-  return redactKeys(message);
+  return redactKeys(message, credentials);
 }
 
 export const redactError = sanitizeError;

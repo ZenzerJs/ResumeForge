@@ -39,10 +39,7 @@ test.describe("Phase 4.2: AI Patch Generator Workspace", () => {
     } }));
     await page.reload();
 
-    // Clear any existing AI settings
-    await page.evaluate(() => {
-      localStorage.removeItem("resumeforge_ai_settings");
-    });
+    // Playwright supplies a fresh browser context without BYOK credentials.
 
     // Fill in a sample JD using the sample button
     await page.locator('[data-testid="sample-backend-btn"]').click();

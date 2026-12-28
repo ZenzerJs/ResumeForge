@@ -52,7 +52,7 @@ import { GuardrailFeedback } from "@/components/ui/guardrail-feedback";
 import { AiMarkdownRenderer } from "@/components/editor/ai-markdown-renderer";
 import { ChatPanel, resolveActiveTailorJobContext } from "@/components/editor/chat-panel";
 import { AiProgress, type AiJobStage } from "@/components/ui/ai-progress";
-import { resolveClientProviderConfig } from "@/lib/byok-vault";
+import { prepareClientProviderUse, resolveClientProviderConfig } from "@/lib/byok-vault";
 import { getDemoContextFromBrowser } from "@/lib/demo-client";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 
@@ -298,8 +298,8 @@ export const AiSidebar = React.memo(function AiSidebar({
       return;
     }
 
-    const aiSettings = await resolveClientProviderConfig();
-    if (!aiSettings) {
+    const readCredential = await prepareClientProviderUse();
+    if (!readCredential) {
       setNoKeyError(true);
       setError("AI provider not configured. Please enter your API key in Settings.");
       return;
@@ -404,6 +404,8 @@ export const AiSidebar = React.memo(function AiSidebar({
 
       // Step 2: Generate patches against master resume
       setTailorStage("writing");
+      const aiSettings = await readCredential();
+      if (signal.aborted) return;
       const patchRes = await fetch(isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

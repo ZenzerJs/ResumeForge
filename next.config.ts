@@ -1,38 +1,15 @@
 import type { NextConfig } from "next";
 
+import { appContentPolicy } from "./src/lib/security/content-policy";
+
 const securityHeaders = [
-  {
-    key: "X-Frame-Options",
-    value: "DENY",
-  },
   {
     key: "X-Content-Type-Options",
     value: "nosniff",
   },
   {
-    key: "Referrer-Policy",
-    value: "strict-origin-when-cross-origin",
-  },
-  {
     key: "Permissions-Policy",
     value: "camera=(), microphone=(), geolocation=()",
-  },
-  {
-    key: "Content-Security-Policy",
-    value: [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      "font-src 'self'",
-      "connect-src 'self' blob: https://generativelanguage.googleapis.com http://localhost:* http://127.0.0.1:*",
-      "worker-src 'self' blob:",
-      "child-src 'self' blob:",
-      "frame-ancestors 'none'",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-    ].join("; "),
   },
 ];
 
@@ -69,6 +46,26 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: securityHeaders,
+      },
+      {
+        // next.config headers would override the static sandbox handler's response.
+        // Let that one route set its own frame protection, hash and referrer policy.
+        source: "/:path((?!practice/sandbox/?$).*)",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Content-Security-Policy", value: appContentPolicy(process.env.NODE_ENV === "development") },
+        ],
+      },
+      {
+        // WebAssembly glue in the pinned compiler needs Function() during init.
+        // A worker has its own CSP; never grant this exception to a page,
+        // arbitrary JS chunks or even another worker. Hash/name are build-owned.
+        source: "/_next/static/chunks/rf-typst-compiler.:hash([a-f0-9]{8,64}).js",
+        headers: [{
+          key: "Content-Security-Policy",
+          value: "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        }],
       },
       {
         source: "/wasm/:path*",
