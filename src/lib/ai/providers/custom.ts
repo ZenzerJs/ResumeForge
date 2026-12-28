@@ -5,17 +5,23 @@ import {
   TextCompletionOptions,
   TextCompletionResult,
 } from "../types";
-import { sanitizeError } from "../redact";
+import { discardProviderBody, providerFailure, PublicProviderError, publicProviderError } from "../provider-error";
 import { safeFetch } from "@/lib/security/safe-fetch";
 import { isServerManagedLocalConfig, resolveProviderCredentialsWithHostPolicy } from "./credentials";
 import { consumeSseStream, isEventStreamResponse } from "./sse";
 
 function resolveCustomCredentials(config: ProviderConfig) {
+  if (config.provider === "groq") {
+    return resolveProviderCredentialsWithHostPolicy({
+      configApiKey: config.apiKey, configBaseUrl: config.baseUrl,
+      envApiKey: process.env.GROQ_API_KEY, defaultBaseUrl: "https://api.groq.com/openai/v1",
+    });
+  }
   const isServerManagedOllama =
     config.provider === "ollama" && isServerManagedLocalConfig(config);
   return resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: isServerManagedOllama ? undefined : config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey:
       config.provider === "ollama" ? undefined : process.env.CUSTOM_OPENAI_API_KEY,
     envBaseUrl:
@@ -28,8 +34,7 @@ function resolveCustomCredentials(config: ProviderConfig) {
       config.provider === "ollama"
         ? "http://localhost:11434/v1"
         : "http://localhost:8000",
-    officialHosts: [],
-    allowDefaultLocalhost: config.provider !== "groq",
+    allowDefaultLocalhost: true,
   });
 }
 
@@ -237,14 +242,8 @@ export async function chatCustom(
   }, allowLocalhost);
 
   if (!res.ok) {
-    let errBody = "";
-    try {
-      const json = await res.json();
-      errBody = json.error?.message || JSON.stringify(json);
-    } catch {
-      errBody = res.statusText;
-    }
-    throw new Error(sanitizeError(`Custom endpoint chat failed (${res.status}): ${errBody}`));
+    discardProviderBody(res);
+    throw new PublicProviderError(providerFailure(res.status).message);
   }
 
   return parseOpenAICompatibleChatResponse(res, onTextDelta);
@@ -277,6 +276,7 @@ export async function testCustomConnection(config: ProviderConfig): Promise<Test
 
     // Fallback: try raw /models if /v1/models returns 404
     if (res.status === 404 && !baseUrl.endsWith("/v1")) {
+      discardProviderBody(res);
       res = await customFetch(`${baseUrl}/models`, {
         method: "GET",
         headers,
@@ -286,17 +286,11 @@ export async function testCustomConnection(config: ProviderConfig): Promise<Test
     const latencyMs = Date.now() - startTime;
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
         provider: "custom",
-        message: sanitizeError(`Custom endpoint returned status ${res.status}: ${errBody}`),
+        message: providerFailure(res.status).message,
         latencyMs,
       };
     }
@@ -320,7 +314,7 @@ export async function testCustomConnection(config: ProviderConfig): Promise<Test
     return {
       success: false,
       provider: "custom",
-      message: sanitizeError(`Connection to custom endpoint failed: ${err instanceof Error ? err.message : String(err)}`),
+      message: publicProviderError(err).message,
       latencyMs,
     };
   }
@@ -375,16 +369,10 @@ export async function completeOpenAICompatibleText(params: {
     );
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
-        error: sanitizeError(`${params.providerLabel} returned status ${res.status}: ${errBody}`),
+        error: providerFailure(res.status).message,
         providerStatus: res.status,
       };
     }
@@ -400,9 +388,7 @@ export async function completeOpenAICompatibleText(params: {
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(
-        `${params.providerLabel} ${params.taskLabel} failed: ${err instanceof Error ? err.message : String(err)}`
-      ),
+      error: publicProviderError(err).message,
     };
   }
 }

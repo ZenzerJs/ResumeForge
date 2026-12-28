@@ -65,7 +65,6 @@ describe("bounded demo mode", () => {
       envApiKey: "operator-secret",
       envBaseUrl: "https://operator.example/v1",
       defaultBaseUrl: "https://api.openai.com/v1",
-      officialHosts: ["api.openai.com"],
     })).toEqual({ apiKey: undefined, baseUrl: "https://api.openai.com/v1" });
 
     expect(resolveProviderCredentials({
@@ -73,7 +72,6 @@ describe("bounded demo mode", () => {
       configBaseUrl: "https://api.openai.com/v1",
       envApiKey: "operator-secret",
       defaultBaseUrl: "https://api.openai.com/v1",
-      officialHosts: ["api.openai.com"],
     }).apiKey).toBe("visitor-key");
 
     process.env.GROQ_API_KEY = "operator-groq-key";

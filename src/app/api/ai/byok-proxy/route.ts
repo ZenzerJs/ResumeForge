@@ -1,224 +1,99 @@
 import { requireUserId } from "@/lib/security/auth-request";
-import { assertSafePublicUrl, safeFetch, UnsafeUrlError } from "@/lib/security/safe-fetch";
+import { safeFetch, UnsafeUrlError } from "@/lib/security/safe-fetch";
 import { originAllowed } from "@/lib/security/session";
 import { isDemoMode } from "@/lib/demo-mode";
 import { clientKey, rateLimit } from "@/lib/security/rate-limit";
+import { discardProviderBody, providerFailure } from "@/lib/ai/provider-error";
+import { BodyLimitError, BodyTimeoutError, boundedStream, publicEventStream, readLimitedBytes } from "@/lib/ai/relay-body";
 
-const ALLOWED_PROVIDER_PATHS: Record<string, readonly string[]> = {
-  "api.openai.com": ["/v1/chat/completions", "/v1/models", "/v1/responses"],
-  "api.anthropic.com": ["/v1/messages", "/v1/models"],
-  "api.groq.com": ["/openai/v1/chat/completions", "/openai/v1/models"],
-};
-
-const ALLOWED_HOSTS = Object.keys(ALLOWED_PROVIDER_PATHS);
-const MAX_BYOK_PROXY_BODY_BYTES = 256 * 1024; // 256 KB
-const BYOK_PROXY_TIMEOUT_MS = 30_000;
-
-function hasSameOriginHeader(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return false;
-  return originAllowed(req);
+const PROVIDERS = new Map([
+  ["https://api.openai.com", { id: "openai", paths: ["/v1/chat/completions", "/v1/models", "/v1/responses"] }],
+  ["https://api.anthropic.com", { id: "anthropic", paths: ["/v1/messages", "/v1/models"] }],
+  ["https://api.groq.com", { id: "groq", paths: ["/openai/v1/chat/completions", "/openai/v1/models"] }],
+]);
+const MAX_REQUEST = 256 * 1024;
+const MAX_RESPONSE = 8 * 1024 * 1024;
+const TIMEOUT_MS = 30_000;
+const RESPONSE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+function failure(status: number, code: string, message: string) {
+  return Response.json({ error: { code, message } }, { status, headers: RESPONSE_HEADERS });
 }
 
-function isAllowedProviderPath(hostname: string, pathname: string): boolean {
-  const prefixes = ALLOWED_PROVIDER_PATHS[hostname.toLowerCase()];
-  if (!prefixes) return false;
-  return prefixes.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
-}
-
-/**
- * Authenticated same-origin proxy for BYOK requests requiring browser CORS bypass
- * (OpenAI, Anthropic, Groq). Guests without a session must sign in to use proxied
- * providers or use Gemini direct in-browser.
- * Never logs headers, keys, or request bodies.
- */
+// Only forward to exact official destinations. In particular, no target in
+// the request query string (which access logs may record) and no redirects.
 export async function POST(req: Request): Promise<Response> {
   try {
-    // 1. Require same-origin Origin header on POST
-    if (!hasSameOriginHeader(req)) {
-      return new Response(
-        JSON.stringify({
-          error: { code: "FORBIDDEN_ORIGIN", message: "Same-origin Origin header is required." },
-        }),
-        { status: 403, headers: { "content-type": "application/json" } }
-      );
+    if (!req.headers.get("origin") || !originAllowed(req)) {
+      return failure(403, "FORBIDDEN_ORIGIN", "Same-origin Origin header is required.");
     }
-
-    // 2. Require authenticated user session
-    const userIdOrRes = isDemoMode() ? null : await requireUserId(req);
-    if (!isDemoMode() && userIdOrRes instanceof Response) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            code: "AUTH_REQUIRED",
-            message: "Sign in to use this provider, or switch to Gemini.",
-          },
-        }),
-        { status: 401, headers: { "content-type": "application/json" } }
-      );
+    if (!isDemoMode() && (await requireUserId(req)) instanceof Response) {
+      return failure(401, "AUTH_REQUIRED", "Sign in to use this provider, or switch to Gemini.");
     }
     if (isDemoMode() && !rateLimit(clientKey(req, "demo-byok"), 8, 60_000)) {
-      return new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "Too many BYOK requests" } }), {
-        status: 429,
-        headers: { "content-type": "application/json" },
+      return failure(429, "RATE_LIMITED", "Too many BYOK requests");
+    }
+    const raw = req.headers.get("x-byok-target-url") || req.headers.get("x-target-url");
+    if (!raw || new URL(req.url).search) {
+      return failure(400, "INVALID_TARGET", "Supply the target URL in the request header only.");
+    }
+    let url: URL;
+    try { url = new URL(raw); } catch { return failure(400, "INVALID_TARGET", "Invalid target URL."); }
+    const provider = PROVIDERS.get(url.origin);
+    const claimed = req.headers.get("x-byok-provider");
+    if (!provider || url.username || url.password || raw.includes("?") || raw.includes("#") || (claimed !== null && claimed !== provider.id)) {
+      return failure(403, "TARGET_NOT_ALLOWED", "The target is not an allowed provider origin.");
+    }
+    if (!provider.paths.includes(url.pathname)) return failure(403, "PATH_NOT_ALLOWED", "Provider path is not allowed.");
+
+    const tooLarge = () => failure(413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum size limit.");
+    if (Number(req.headers.get("content-length")) > MAX_REQUEST) return tooLarge();
+    let body: ArrayBuffer;
+    try { body = await readLimitedBytes(req.body, MAX_REQUEST, TIMEOUT_MS); }
+    catch (e) {
+      if (e instanceof BodyLimitError) return tooLarge();
+      if (e instanceof BodyTimeoutError) return failure(408, "REQUEST_TIMEOUT", "Request body timed out.");
+      return failure(400, "INVALID_BODY", "Request body could not be read.");
+    }
+    const headers = new Headers({ "content-type": "application/json" });
+    // Do not fall back to an ambient application Authorization header.
+    const auth = req.headers.get("x-byok-auth");
+    if (provider.id === "anthropic") {
+      const key = (req.headers.get("x-api-key") || auth || "").replace(/^Bearer\s+/i, "").trim();
+      if (key) headers.set("x-api-key", key);
+      headers.set("anthropic-version", "2023-06-01");
+    } else if (auth) {
+      headers.set("authorization", auth);
+    }
+
+    const res = await safeFetch(url.toString(), { method: "POST", headers, body, signal: req.signal, cache: "no-store" }, {
+      allowLocalhost: false, allowedHosts: [url.hostname], timeoutMs: TIMEOUT_MS, followRedirects: false,
+    });
+    if (!res.ok) {
+      discardProviderBody(res);
+      if (res.status < 400) return failure(502, "UPSTREAM_REDIRECT", "Upstream redirects are not allowed.");
+      const { code, message } = providerFailure(res.status);
+      return failure(res.status, code, message);
+    }
+    const stream = res.body;
+    if (!stream) return new Response(null, { status: res.status, headers: RESPONSE_HEADERS });
+    if (Number(res.headers.get("content-length")) > MAX_RESPONSE) {
+      discardProviderBody(res);
+      return failure(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Provider response exceeds the size limit.");
+    }
+    if (res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "text/event-stream") {
+      return new Response(publicEventStream(boundedStream(stream, MAX_RESPONSE, 120_000)), {
+        status: res.status, headers: { ...RESPONSE_HEADERS, "content-type": "text/event-stream" },
       });
     }
-
-    // 3. Validate target URL header
-    const targetUrl =
-      req.headers.get("x-byok-target-url") ||
-      req.headers.get("x-target-url") ||
-      new URL(req.url).searchParams.get("target");
-
-    if (!targetUrl) {
-      return new Response(
-        JSON.stringify({ error: "Missing x-byok-target-url header" }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
+    const data = JSON.parse(new TextDecoder().decode(await readLimitedBytes(stream, MAX_RESPONSE, TIMEOUT_MS)));
+    if (data?.error || data?.type === "error" || data?.status === "failed") return failure(502, "PROVIDER_RESPONSE_ERROR", "The provider reported an error.");
+    return Response.json(data, { status: res.status, headers: RESPONSE_HEADERS });
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) return failure(403, "SSRF_BLOCKED", "Provider destination is not allowed.");
+    if (err instanceof BodyLimitError) return failure(502, "UPSTREAM_RESPONSE_TOO_LARGE", "Provider response exceeds the size limit.");
+    if (err instanceof BodyTimeoutError || (err instanceof Error && ["AbortError", "TimeoutError"].includes(err.name))) {
+      return failure(504, "UPSTREAM_TIMEOUT", "Upstream provider timed out.");
     }
-
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(targetUrl);
-    } catch {
-      return new Response(
-        JSON.stringify({ error: "Invalid target URL" }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
-    }
-
-    if (parsedUrl.protocol !== "https:") {
-      return new Response(
-        JSON.stringify({ error: { code: "HTTPS_REQUIRED", message: "Only HTTPS target URLs are allowed" } }),
-        { status: 403, headers: { "content-type": "application/json" } }
-      );
-    }
-
-    const host = parsedUrl.hostname.toLowerCase();
-    try {
-      assertSafePublicUrl(parsedUrl.toString(), {
-        allowLocalhost: false,
-        allowedHosts: ALLOWED_HOSTS,
-      });
-    } catch (err) {
-      if (err instanceof UnsafeUrlError || (err as Error)?.name === "UnsafeUrlError") {
-        return new Response(
-          JSON.stringify({ error: { code: "SSRF_BLOCKED", message: (err as Error).message } }),
-          { status: 403, headers: { "content-type": "application/json" } }
-        );
-      }
-      throw err;
-    }
-
-    if (!isAllowedProviderPath(host, parsedUrl.pathname)) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            code: "PATH_NOT_ALLOWED",
-            message: `Path ${parsedUrl.pathname} is not on the provider allowlist for ${host}`,
-          },
-        }),
-        { status: 403, headers: { "content-type": "application/json" } }
-      );
-    }
-
-    // 4. Enforce body size cap
-    const contentLengthHeader = req.headers.get("content-length");
-    if (contentLengthHeader) {
-      const declaredBytes = Number(contentLengthHeader);
-      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_BYOK_PROXY_BODY_BYTES) {
-        return new Response(
-          JSON.stringify({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds maximum size limit" } }),
-          { status: 413, headers: { "content-type": "application/json" } }
-        );
-      }
-    }
-
-    const bodyBytes = new Uint8Array(await req.arrayBuffer());
-    if (bodyBytes.byteLength > MAX_BYOK_PROXY_BODY_BYTES) {
-      return new Response(
-        JSON.stringify({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body exceeds maximum size limit" } }),
-        { status: 413, headers: { "content-type": "application/json" } }
-      );
-    }
-
-    // 5. Build strict allowlisted upstream headers (only authorization, x-api-key, anthropic-version, content-type)
-    const forwardHeaders = new Headers();
-    forwardHeaders.set("content-type", req.headers.get("content-type") || "application/json");
-
-    const authHeader = req.headers.get("x-byok-auth") || req.headers.get("authorization");
-    const explicitApiKey = req.headers.get("x-api-key");
-    const provider = req.headers.get("x-byok-provider");
-
-    if (provider === "anthropic" || host === "api.anthropic.com") {
-      const rawKey = (explicitApiKey || authHeader || "").replace(/^Bearer\s+/i, "").trim();
-      if (rawKey) {
-        forwardHeaders.set("x-api-key", rawKey);
-      }
-      forwardHeaders.set(
-        "anthropic-version",
-        req.headers.get("anthropic-version") || "2023-06-01"
-      );
-    } else if (authHeader) {
-      forwardHeaders.set("authorization", authHeader);
-    }
-
-    // 6. Upstream fetch via safeFetch (enforces publicDispatcher DNS-rebinding guard, timeout, and no redirects)
-    try {
-      const upstreamRes = await safeFetch(
-        parsedUrl.toString(),
-        {
-          method: "POST",
-          headers: forwardHeaders,
-          body: bodyBytes,
-        },
-        {
-          allowLocalhost: false,
-          allowedHosts: ALLOWED_HOSTS,
-          timeoutMs: BYOK_PROXY_TIMEOUT_MS,
-          followRedirects: false,
-        }
-      );
-
-      if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
-        return new Response(
-          JSON.stringify({ error: "Upstream redirects are not allowed" }),
-          { status: 502, headers: { "content-type": "application/json" } }
-        );
-      }
-
-      return new Response(upstreamRes.body, {
-        status: upstreamRes.status,
-        statusText: upstreamRes.statusText,
-        headers: {
-          "content-type": upstreamRes.headers.get("content-type") || "application/json",
-          "cache-control": "no-store",
-        },
-      });
-    } catch (err) {
-      if (err instanceof UnsafeUrlError || (err as Error)?.name === "UnsafeUrlError") {
-        return new Response(
-          JSON.stringify({ error: { code: "SSRF_BLOCKED", message: (err as Error).message } }),
-          { status: 403, headers: { "content-type": "application/json" } }
-        );
-      }
-      if ((err as Error)?.name === "AbortError") {
-        return new Response(
-          JSON.stringify({ error: { code: "UPSTREAM_TIMEOUT", message: "Upstream provider timed out" } }),
-          { status: 504, headers: { "content-type": "application/json" } }
-        );
-      }
-      return new Response(
-        JSON.stringify({ error: "Proxy connection error" }),
-        { status: 502, headers: { "content-type": "application/json" } }
-      );
-    }
-  } catch {
-    return new Response(
-      JSON.stringify({ error: { code: "PROXY_ERROR", message: "Proxy request failed" } }),
-      { status: 500, headers: { "content-type": "application/json" } }
-    );
+    return failure(502, "PROXY_ERROR", "Provider response could not be completed.");
   }
 }

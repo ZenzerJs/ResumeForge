@@ -65,7 +65,7 @@ describe("AI Provider Gateway Connection Tests", () => {
 
     expect(res.success).toBe(false);
     expect(res.message).not.toContain(fakeKey);
-    expect(res.message).toContain("[REDACTED_KEY]");
+    expect(res.message).toBe("Unauthorized: the provider rejected the API key. (HTTP 401)");
   });
 
   it("connects to Anthropic successfully", async () => {
@@ -351,7 +351,6 @@ describe("server provider credential isolation", () => {
         configBaseUrl,
         envApiKey: "synthetic-server-key",
         defaultBaseUrl: "https://api.openai.com",
-        officialHosts: ["api.openai.com"],
       }).apiKey).toBeUndefined();
     }
   );
@@ -464,6 +463,7 @@ describe("P1-3 Gemini defaults, retry, thought filtering, and generateContent pr
     expect(cfg).toEqual({
       provider: "gemini",
       apiKey: "AIzaSyFallbackTestKey",
+      baseUrl: "https://generativelanguage.googleapis.com",
       model: "gemini-3.8-flash",
     });
   });

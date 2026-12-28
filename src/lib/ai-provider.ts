@@ -1,12 +1,12 @@
+import { PublicProviderError, publicProviderError, providerFailure, discardProviderBody } from "./ai/provider-error";
+import { isCredentialFreeBaseUrl } from "./ai/provider-url";
 import { GoogleGenAI } from "@google/genai";
 import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from "@/lib/ai/model-defaults";
 import {
   DEFAULT_MODELS,
-  getActiveConfig,
-  getKey,
+
   markProviderConnectionStatus,
-  providerSupportsBaseUrl,
-  resolveClientProviderConfig,
+  resolveClientCallConfig,
   ByokProvider,
 } from "./byok-vault";
 
@@ -79,20 +79,16 @@ async function streamOpenAiResponse(
       if (trimmed === "data: [DONE]") continue;
 
       if (trimmed.startsWith("data: ")) {
-        try {
-          const json = JSON.parse(trimmed.slice(6));
-          // OpenAI / Groq / Ollama delta
-          const token =
-            json.choices?.[0]?.delta?.content ||
-            // Anthropic content_block_delta
-            (json.type === "content_block_delta" ? json.delta?.text : "");
-
-          if (token) {
-            fullText += token;
-            onToken?.(token);
-          }
-        } catch {
-          // Skip incomplete JSON in SSE chunks
+        let json;
+        try { json = JSON.parse(trimmed.slice(6)); } catch { continue; }
+        if (json.error || json.type === "error" || json.type === "response.failed") {
+          throw new PublicProviderError("The provider interrupted the response stream.");
+        }
+        const token = json.choices?.[0]?.delta?.content
+          || (json.type === "content_block_delta" ? json.delta?.text : "");
+        if (typeof token === "string" && token) {
+          fullText += token;
+          onToken?.(token);
         }
       }
     }
@@ -113,31 +109,10 @@ export async function callByokModel<T = unknown>(
   const startTime = Date.now();
 
   // 1. Resolve active provider, model, baseUrl, and API key via unified client config
-  const resolvedClient = await resolveClientProviderConfig();
-  const activeConfig = await getActiveConfig();
-  const provider = (
-    options.provider ||
-    resolvedClient?.provider ||
-    activeConfig.provider ||
-    "gemini"
-  ).toLowerCase();
-  const rawModel =
-    options.model ||
-    (provider === resolvedClient?.provider ? resolvedClient?.model : null) ||
-    (provider === activeConfig.provider ? activeConfig.model : null) ||
-    DEFAULT_MODELS[provider] ||
-    DEFAULT_GEMINI_MODEL;
-  const model = provider === "gemini" ? normalizeGeminiModel(rawModel) : rawModel;
-  const apiKey =
-    options.apiKey ||
-    (provider === resolvedClient?.provider ? resolvedClient?.apiKey : null) ||
-    (await getKey(provider)) ||
-    "";
-  const resolvedBaseUrl = providerSupportsBaseUrl(provider)
-    ? options.baseUrl ||
-      (provider === resolvedClient?.provider ? resolvedClient?.baseUrl : undefined)
-    : undefined;
-
+  const resolved = await resolveClientCallConfig(options);
+  const { provider, baseUrl: resolvedBaseUrl } = resolved;
+  const apiKey = resolved.apiKey || "";
+  const model = resolved.model || DEFAULT_MODELS[provider] || DEFAULT_GEMINI_MODEL;
   if (!apiKey && provider !== "ollama" && provider !== "custom") {
     throw new Error(`API key for provider '${provider}' is missing. Please configure it in Settings.`);
   }
@@ -155,6 +130,9 @@ export async function callByokModel<T = unknown>(
   const trackConfiguredStatus = isBrowser() && !options.apiKey;
 
   try {
+  if (resolvedBaseUrl && !isCredentialFreeBaseUrl(resolvedBaseUrl)) {
+    throw new PublicProviderError("Use an HTTPS base URL (HTTP is allowed on loopback) without credentials, a query or a fragment.");
+  }
   // 3. Dispatch to provider handler
   if (provider === "gemini") {
     const geminiModel = normalizeGeminiModel(model);
@@ -229,11 +207,14 @@ export async function callByokModel<T = unknown>(
       headers,
       body: JSON.stringify(body),
       signal: options.signal,
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Ollama request failed (${res.status}): ${errText}`);
+      discardProviderBody(res);
+      throw new PublicProviderError(providerFailure(res.status).message);
     }
 
     if (options.onToken) {
@@ -248,7 +229,8 @@ export async function callByokModel<T = unknown>(
     if (provider === "groq") {
       targetUrl = "https://api.groq.com/openai/v1/chat/completions";
     } else if (provider === "openai") {
-      targetUrl = "https://api.openai.com/v1/chat/completions";
+      const base = (resolvedBaseUrl || "https://api.openai.com").replace(/\/+$/, "");
+      targetUrl = base.endsWith("/v1") ? base + "/chat/completions" : base + "/v1/chat/completions";
     } else if (provider === "anthropic") {
       targetUrl = "https://api.anthropic.com/v1/messages";
     } else {
@@ -305,23 +287,22 @@ export async function callByokModel<T = unknown>(
       headers,
       body: JSON.stringify(requestBody),
       signal: options.signal,
+      cache: "no-store",
+      redirect: "error",
+      credentials: needsCorsProxy ? "same-origin" : "omit",
     });
 
     if (!res.ok) {
       if (needsCorsProxy && res.status === 401) {
-        let proxyMessage = "Sign in to use this provider, or switch to Gemini.";
-        try {
-          const errJson = await res.json();
-          if (typeof errJson?.error?.message === "string" && errJson.error.message.trim().length > 0) {
-            proxyMessage = errJson.error.message;
-          }
-        } catch {
-          // Use default message when response body is not JSON
+        // This same-origin reply is produced by our relay; inspect only its code.
+        const json = await res.json().catch(() => null);
+        if (json?.error?.code === "AUTH_REQUIRED") {
+          throw new PublicProviderError("Sign in to use this provider, or switch to Gemini.");
         }
-        throw new Error(proxyMessage);
+      } else {
+        discardProviderBody(res);
       }
-      const errText = await res.text().catch(() => "");
-      throw new Error(`${provider} request failed (${res.status}): ${errText}`);
+      throw new PublicProviderError(providerFailure(res.status).message);
     }
 
     if (options.onToken) {
@@ -343,7 +324,16 @@ export async function callByokModel<T = unknown>(
     if (trackConfiguredStatus && !(err instanceof Error && err.name === "AbortError")) {
       markProviderConnectionStatus(provider, false);
     }
-    throw err;
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new DOMException("The provider request was cancelled.", "AbortError");
+    }
+    // Google SDK errors can contain prompts or arbitrary keys; trust only the
+    // numeric HTTP status, never the upstream detail or the exception cause.
+    const status = err && typeof err === "object" && "status" in err ? err.status : undefined;
+    if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599) {
+      throw new PublicProviderError(providerFailure(status).message);
+    }
+    throw publicProviderError(err);
   }
 
   // 4. Parse structured JSON if requested

@@ -53,7 +53,6 @@ describe("critical batch", () => {
       configBaseUrl: "https://evil.example",
       envApiKey: "server-secret",
       defaultBaseUrl: "https://api.openai.com",
-      officialHosts: ["api.openai.com"],
     });
     expect(resolved.apiKey).toBeUndefined();
     expect(resolved.baseUrl).toBe("https://evil.example");
