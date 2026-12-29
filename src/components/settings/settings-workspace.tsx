@@ -944,7 +944,7 @@ export function SettingsWorkspace() {
 
               <div className="flex items-start sm:items-center gap-2 text-xs text-muted-foreground min-w-0">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-status-success mt-0.5 sm:mt-0" aria-hidden="true" />
-                <span>Your key is sent for connection tests and AI requests. ResumeForge never saves it to its database or server logs.</span>
+                <span>Connection tests and some AI requests send your key through the ResumeForge server to your chosen provider. We don’t store your key in the ResumeForge database.</span>
               </div>
             </div>
 
