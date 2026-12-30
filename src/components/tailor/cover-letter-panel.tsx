@@ -179,8 +179,8 @@ export function CoverLetterPanel({
     setCoverLetter(null);
 
     try {
-      const providerConfig = (await resolveClientProviderConfig()) || undefined;
       const demoConfig = await fetchDemoConfig();
+      const providerConfig = (await resolveClientProviderConfig()) || undefined;
       if (controller.signal.aborted) return;
       const demoContext = demoConfig.demoMode ? getDemoContextFromBrowser() : undefined;
       if (demoConfig.demoMode && !demoContext) {

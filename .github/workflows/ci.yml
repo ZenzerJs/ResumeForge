@@ -42,6 +42,10 @@ jobs:
             workflows:
               - '.github/**'
             render:
+              # Changes to the gate itself must exercise its browser before merge.
+              - '.github/workflows/ci.yml'
+              - 'src/app/fonts/**'
+              - 'src/app/layout.tsx'
               - 'src/lib/typst/**'
               - 'src/components/editor/**'
               - 'src/lib/export/**'
@@ -188,7 +192,7 @@ jobs:
         run: npx prisma migrate deploy
 
       - name: Test
-        run: npm run test
+        run: npm run test -- --fileParallelism --maxWorkers=2
 
       - name: PostgreSQL integration
         run: npm run test:integration
@@ -218,6 +222,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # A real Chromium comparison needs the previous main tree’s TTF files.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/docs/
@@ -259,7 +265,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium system dependencies
         if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit == 'true'
@@ -267,7 +273,8 @@ jobs:
 
       - name: Install Chromium for resume render checks
         if: (github.event_name == 'push' || needs.changes.outputs.render == 'true') && steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
+        # The demo project uses the default headless shell, not a headed or channel browser.
+        run: npx playwright install --with-deps --only-shell chromium
 
       - name: Migrate
         run: npx prisma migrate deploy

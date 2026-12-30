@@ -1,3 +1,4 @@
+import { configureTailorFixture } from "./fixtures/byok";
 import { test, expect } from "@playwright/test";
 
 test.describe("Task 9.6 — Tailor AI Feedback -> Editor Handoff E2E Tests", () => {
@@ -21,16 +22,7 @@ test.describe("Task 9.6 — Tailor AI Feedback -> Editor Handoff E2E Tests", () 
       });
     });
 
-    // Configure mock AI settings before page load so BYOK vault migration picks it up cleanly
-    await page.addInitScript(() => {
-      localStorage.setItem(
-        "resumeforge_ai_settings",
-        JSON.stringify({ provider: "openai", apiKey: "sk-test-mock-key" })
-      );
-    });
-
-    // Navigate to /tailor
-    await page.goto("/tailor");
+    await configureTailorFixture(page, { provider: "openai" });
     await page.waitForLoadState("networkidle");
 
     // Fill job description text to enable Extract Requirements button

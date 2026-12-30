@@ -420,7 +420,9 @@ test.describe("T5 Browser Smoke Check", () => {
     // Enter test API key
     await page.fill("#api-key-input", "AIzaSyTestKeyForSmokeVerification");
 
-    // Click Test Connection
+    await page.getByTestId("save-key-btn").click();
+    await expect(page.locator("#api-key-input")).toHaveValue("");
+    await page.route("**/api/ai/test-connection", route => route.fulfill({ json: { success: true, message: "Fixture provider", latencyMs: 1 } }), { times: 1 });
     await page.click("#test-connection-btn");
 
     // Verify test result banner renders

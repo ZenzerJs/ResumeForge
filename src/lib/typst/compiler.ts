@@ -143,6 +143,9 @@ export function createTypstCompilerClient(config: TypstCompilerClientConfig = {}
     config.createWorker ??
     (() =>
       new Worker(new URL("./compiler.worker.ts", import.meta.url), {
+        // Webpack uses this name in the content-hashed entry filename. Only
+        // the resulting worker response gets the WASM binding's eval permission.
+        name: "rf-typst-compiler",
         type: "module",
       }) as unknown as TypstWorkerLike);
 

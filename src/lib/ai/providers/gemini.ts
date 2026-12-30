@@ -6,11 +6,12 @@ import {
   TextCompletionResult,
   isValidGeminiModelSegment,
 } from "../types";
-import { sanitizeError } from "../redact";
+import { redactKeys } from "../redact";
+import { discardProviderBody, providerFailure, PublicProviderError, publicProviderError } from "../provider-error";
 import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from "../model-defaults";
 import type { ChatCompletionResult, ChatMessageInput, ChatTextDeltaCallback } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
-import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
+import { isServerManagedLocalConfig, resolveProviderCredentialsWithHostPolicy } from "./credentials";
 import { consumeSseStream, isEventStreamResponse } from "./sse";
 
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 503]);
@@ -51,6 +52,7 @@ async function fetchGeminiWithRetry(
     const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"));
     const jitter = baseDelay > 0 ? Math.floor(Math.random() * Math.min(150, baseDelay)) : 0;
     const waitMs = retryAfter !== null ? Math.min(retryAfter, baseDelay > 0 ? 3000 : 0) : baseDelay + jitter;
+    discardProviderBody(res);
     await sleep(waitMs);
     res = await doFetch();
   }
@@ -71,7 +73,7 @@ function extractGeminiVisibleText(parts: unknown): string {
     .join("");
 }
 
-function parseAvailableGeminiModels(data: unknown): string[] {
+function parseAvailableGeminiModels(data: unknown, apiKey: string): string[] {
   const models = (data as { models?: unknown } | null)?.models;
   if (!Array.isArray(models)) return [];
   const names: string[] = [];
@@ -84,7 +86,7 @@ function parseAvailableGeminiModels(data: unknown): string[] {
       continue;
     }
     const normalized = rawName.trim().replace(/^models\//, "");
-    if (isValidGeminiModelSegment(normalized) && !names.includes(normalized)) {
+    if (normalized.length <= 128 && redactKeys(normalized, [apiKey]) === normalized && isValidGeminiModelSegment(normalized) && !names.includes(normalized)) {
       names.push(normalized);
     }
   }
@@ -133,12 +135,11 @@ function buildGeminiGenerateContentUrl(
 
 export async function testGeminiConnection(config: ProviderConfig): Promise<TestConnectionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.GEMINI_API_KEY,
     envBaseUrl: process.env.GEMINI_BASE_URL,
     defaultBaseUrl: "https://generativelanguage.googleapis.com",
-    officialHosts: ["generativelanguage.googleapis.com"],
   });
 
   if (!apiKey) {
@@ -152,6 +153,7 @@ export async function testGeminiConnection(config: ProviderConfig): Promise<Test
   let targetModel: string;
   try {
     targetModel = resolveGeminiModel(config.model);
+    if (redactKeys(targetModel, [apiKey]) !== targetModel) throw new Error("Invalid Gemini model identifier.");
   } catch (err) {
     return {
       success: false,
@@ -173,24 +175,18 @@ export async function testGeminiConnection(config: ProviderConfig): Promise<Test
 
     if (!res.ok) {
       const latencyMs = Date.now() - startTime;
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
         provider: "gemini",
-        message: sanitizeError(`Gemini API returned status ${res.status}: ${errBody}`),
+        message: providerFailure(res.status).message,
         latencyMs,
       };
     }
 
     const data = await res.json();
     const modelCount = Array.isArray(data?.models) ? data.models.length : undefined;
-    const availableModels = parseAvailableGeminiModels(data);
+    const availableModels = parseAvailableGeminiModels(data, apiKey);
     const surfacedModels = availableModels.slice(0, 25);
 
     if (availableModels.length > 0 && !availableModels.includes(targetModel)) {
@@ -199,9 +195,7 @@ export async function testGeminiConnection(config: ProviderConfig): Promise<Test
       return {
         success: false,
         provider: "gemini",
-        message: sanitizeError(
-          `Model "${targetModel}" is not available for this API key.${suggestions ? ` Available models include: ${suggestions}.` : ""}`
-        ),
+        message: `Model "${targetModel}" is not available for this API key.${suggestions ? ` Available models include: ${suggestions}.` : ""}`,
         modelCount,
         availableModels: surfacedModels,
         latencyMs,
@@ -222,25 +216,19 @@ export async function testGeminiConnection(config: ProviderConfig): Promise<Test
     const latencyMs = Date.now() - startTime;
 
     if (!probeRes.ok) {
-      let errBody = "";
-      try {
-        const json = await probeRes.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = probeRes.statusText;
-      }
+      discardProviderBody(probeRes);
       const statusHint =
         probeRes.status === 404
           ? `Model "${targetModel}" was not found (404). Pick an available model below.`
           : probeRes.status === 429
-            ? `Model "${targetModel}" is rate-limited or out of quota (429): ${errBody}`
+            ? `Model "${targetModel}" is rate-limited or out of quota (429).`
             : probeRes.status === 503
               ? `Model "${targetModel}" is temporarily overloaded (503). Retry or try another model.`
-              : `Model "${targetModel}" failed generateContent probe (${probeRes.status}): ${errBody}`;
+              : providerFailure(probeRes.status).message;
       return {
         success: false,
         provider: "gemini",
-        message: sanitizeError(statusHint),
+        message: statusHint,
         modelCount,
         availableModels: surfacedModels.length > 0 ? surfacedModels : undefined,
         latencyMs,
@@ -260,7 +248,7 @@ export async function testGeminiConnection(config: ProviderConfig): Promise<Test
     return {
       success: false,
       provider: "gemini",
-      message: sanitizeError(`Connection failed: ${err instanceof Error ? err.message : String(err)}`),
+      message: publicProviderError(err).message,
       latencyMs,
     };
   }
@@ -273,12 +261,11 @@ export async function completeText(
   options?: TextCompletionOptions
 ): Promise<TextCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.GEMINI_API_KEY,
     envBaseUrl: process.env.GEMINI_BASE_URL,
     defaultBaseUrl: "https://generativelanguage.googleapis.com",
-    officialHosts: ["generativelanguage.googleapis.com"],
   });
 
   if (!apiKey) {
@@ -329,16 +316,10 @@ export async function completeText(
     );
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
-        error: sanitizeError(`Gemini API returned status ${res.status}: ${errBody}`),
+        error: providerFailure(res.status).message,
         providerStatus: res.status,
       };
     }
@@ -354,9 +335,7 @@ export async function completeText(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(
-        `Gemini ${options?.taskLabel ?? "completion"} failed: ${err instanceof Error ? err.message : String(err)}`
-      ),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -410,12 +389,11 @@ export async function chatGemini(
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.GEMINI_API_KEY,
     envBaseUrl: process.env.GEMINI_BASE_URL,
     defaultBaseUrl: "https://generativelanguage.googleapis.com",
-    officialHosts: ["generativelanguage.googleapis.com"],
   });
   if (!apiKey) {
     throw new Error("Gemini API key is missing.");
@@ -517,14 +495,8 @@ export async function chatGemini(
   );
 
   if (!res.ok) {
-    let errBody = "";
-    try {
-      const json = await res.json();
-      errBody = json.error?.message || JSON.stringify(json);
-    } catch {
-      errBody = res.statusText;
-    }
-    throw new Error(sanitizeError(`Gemini chat failed (${res.status}): ${errBody}`));
+    discardProviderBody(res);
+    throw new PublicProviderError(providerFailure(res.status).message);
   }
 
   if (onTextDelta && res.body && isEventStreamResponse(res)) {

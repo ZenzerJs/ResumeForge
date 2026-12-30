@@ -1,3 +1,4 @@
+import { configureTailorFixture } from "./fixtures/byok";
 import { test, expect, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -59,7 +60,8 @@ async function setup(page: Page) {
     const url = new URL(route.request().url());
     const path = url.pathname;
     let data: unknown;
-    if (path === "/api/demo-config") data = { demoMode: true };
+    if (path === "/api/auth/me") data = { success: true, data: null, guest: true };
+    else if (path === "/api/demo-config") data = { demoMode: true };
     else if (path === "/api/jobs/extract") data = { success: true, data: requirements };
     else if (path === "/api/jobs/match") data = { success: true, data: [{ id: "evidence-1", title: "Product Engineer", organization: "Example Studio", dates: "2022–2024", isDraft: false, matchPercentage: 85, verifiedSummary: "Built a TypeScript product backed by PostgreSQL.", matchedRequirements: ["TypeScript", "PostgreSQL"], matchedBullets: [] }] };
     else if (path === "/api/ats/evaluate") data = { success: true, data: score(route.request().postDataJSON().roleProfile) };
@@ -175,10 +177,7 @@ test("desktop workflow, tabs, and profile evaluation", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Configure in Settings" })).toBeVisible();
   await page.getByTestId("generate-patches-btn").click();
   await expect(page.getByText(/No AI provider configured/i).first()).toBeVisible();
-  await page.addInitScript(() => {
-    localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "synthetic-test-key" }));
-  });
-  await page.reload();
+  await configureTailorFixture(page);
   await page.getByTestId("jd-textarea").fill("Join our team.");
   await expect(readiness).toContainText("Extraction needed");
   await page.getByRole("button", { name: "Extract requirements", exact: true }).click();

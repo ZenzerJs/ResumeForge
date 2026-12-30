@@ -66,10 +66,11 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-base font-semibold text-foreground">AI keys you provide</h2>
             <p className="mt-2">
-              API keys you provide are encrypted in this browser’s IndexedDB vault using a
-              non-extractable Web Crypto key, and are never stored in our database. Keys are sent to
-              your chosen provider only when you run an AI action (extract, tailor, cover letter, ATS
-              review). We do not sell keys or resume content.
+              By default, your API key stays in the current tab until you reload or close it.
+              If you’re signed in, you can choose to save an encrypted copy on this device for
+              your account. We don’t store your key in our database. When you test a connection
+              or use an AI feature, your key may pass through the ResumeForge server on its way
+              to your chosen provider. We do not sell keys or resume content.
             </p>
           </section>
 

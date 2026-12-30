@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   resolveClientProviderConfig,
   saveKey,
+  __resetByokVaultForTests,
 } from "@/lib/byok-vault";
 import {
   parseTypstToStructuredModel,
@@ -11,7 +12,10 @@ import {
 describe("Consumer SaaS Upgrade (P0–P3)", () => {
   const store: Record<string, string> = {};
 
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    __resetByokVaultForTests();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({data: null, guest:true})));
     Object.keys(store).forEach((k) => delete store[k]);
     const mockStorage = {
       getItem: (key: string) => store[key] ?? null,
@@ -32,7 +36,7 @@ describe("Consumer SaaS Upgrade (P0–P3)", () => {
   });
 
   it("preserves gemini-3.8-flash and normalizes retired gemini-1.5-pro in resolveClientProviderConfig", async () => {
-    store["resumeforge_ai_settings"] = JSON.stringify({
+    store["resumeforge_ai_settings:v2:guest"] = JSON.stringify({
       provider: "gemini",
       model: "gemini-3.8-flash",
     });
@@ -44,7 +48,7 @@ describe("Consumer SaaS Upgrade (P0–P3)", () => {
     expect(config?.apiKey).toBe("AIzaSyTestKey123456");
     expect(config?.model).toBe("gemini-3.8-flash");
 
-    store["resumeforge_ai_settings"] = JSON.stringify({
+    store["resumeforge_ai_settings:v2:guest"] = JSON.stringify({
       provider: "gemini",
       model: "gemini-1.5-pro",
     });
@@ -176,21 +180,10 @@ Staff engineer building distributed systems and developer tools.
     expect(reParsed.projects[0].title).toBe("ResumeForge [OSS Edition]");
   });
 
-  it("resolves credentials and custom baseUrl from legacy resumeforge_ai_settings when vault key is absent", async () => {
-    store["resumeforge_ai_settings"] = JSON.stringify({
-      provider: "openai",
-      apiKey: "sk-legacy-settings-key",
-      model: "gpt-4o-mini",
-      baseUrl: "https://custom.openai.proxy/v1",
-    });
-
-    const config = await resolveClientProviderConfig();
-    expect(config).toEqual({
-      provider: "openai",
-      apiKey: "sk-legacy-settings-key",
-      model: "gpt-4o-mini",
-      baseUrl: "https://custom.openai.proxy/v1",
-    });
+  it("leaves unscoped legacy settings quarantined until explicit re-entry", async () => {
+    store.resumeforge_ai_settings = JSON.stringify({ provider: "openai", apiKey: "legacy-fixture" });
+    expect(await resolveClientProviderConfig()).toBeNull();
+    expect(store.resumeforge_ai_settings).toContain("legacy-fixture");
   });
 
   it("exports both PUT and PATCH handlers on /api/evidence/[id] for duplicate merge & status updates", async () => {

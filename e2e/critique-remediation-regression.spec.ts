@@ -1,3 +1,4 @@
+import { configureTailorFixture } from "./fixtures/byok";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
@@ -440,11 +441,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
         });
       });
 
-      await page.addInitScript(() => {
-        localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "synthetic-e2e-key" }));
-      });
       await page.setViewportSize({ width: 1280, height: 800 });
-      await page.goto(`/tailor?jobId=${job.id}`);
+      await configureTailorFixture(page, { jobId: job.id });
       await expect(page.getByTestId("generate-patches-btn")).toBeVisible({ timeout: 15000 });
       await page.getByTestId("generate-patches-btn").click();
       await page.getByTestId("tailor-tab-3-pane").click();
@@ -924,6 +922,8 @@ test.describe("Critique Remediation E2E Regression Suite", () => {
 
       await userAPage.selectOption("#provider-select", "openai");
       await userAPage.fill("#api-key-input", "sk-synthetic-e2e-only-key");
+      await userAPage.getByTestId("save-key-btn").click();
+      await expect(userAPage.locator("#api-key-input")).toHaveValue("");
 
       let nextFail = false;
       await userAPage.route("**/api/ai/test-connection", async (route) => {

@@ -1,3 +1,5 @@
+import { lockForLogout } from "@/lib/byok-vault";
+
 export type SessionUser = {
   id: string;
   email: string;
@@ -126,10 +128,12 @@ export async function fetchSessionUser(): Promise<SessionUser | null> {
 }
 
 export async function signOutAndRedirect(path = "/") {
+  lockForLogout(true);
   invalidateSessionCache();
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } finally {
+    lockForLogout(false);
     window.location.assign(path);
   }
 }
