@@ -44,6 +44,8 @@ jobs:
             render:
               # Changes to the gate itself must exercise its browser before merge.
               - '.github/workflows/ci.yml'
+              - 'src/app/fonts/**'
+              - 'src/app/layout.tsx'
               - 'src/lib/typst/**'
               - 'src/components/editor/**'
               - 'src/lib/export/**'
@@ -220,6 +222,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # A real Chromium comparison needs the previous main tree’s TTF files.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/docs/
