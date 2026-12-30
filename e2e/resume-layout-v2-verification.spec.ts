@@ -918,7 +918,7 @@ test("root web fonts load in Chromium and preserve pre-migration glyph raster an
   try {
     parent = execFileSync("git", ["rev-parse", "--verify", "HEAD^1"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
-    if (process.env.CI) throw new Error("Root font verification requires the first parent (checkout fetch-depth >= 2)");
+    throw new Error("Root font verification requires the first parent (checkout fetch-depth >= 2)");
   }
   const baseline = specs.map((spec) => {
     if (!parent) return null;
