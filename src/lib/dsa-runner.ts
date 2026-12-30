@@ -22,11 +22,6 @@ export interface DsaExecutionSummary {
 export const DSA_MAX_STDOUT_CHARS = 4096;
 export const DSA_MAX_ERROR_CHARS = 2048;
 
-export const DSA_SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';";
-
-const SAFE_TOKEN_RE = /^[A-Za-z0-9-]+$/;
-
 const VALID_STATUSES = new Set<DsaExecutionSummary['status']>([
   'Accepted',
   'Wrong Answer',
@@ -411,135 +406,6 @@ self.onmessage = function (e) {
 `;
 }
 
-export function buildSandboxSrcdoc(bootstrapToken: string): string {
-  if (!SAFE_TOKEN_RE.test(bootstrapToken)) {
-    throw new Error('Invalid sandbox bootstrap token');
-  }
-  const workerSourceLiteral = JSON.stringify(buildSandboxWorkerSource()).replace(/</g, '\\u003c');
-
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${DSA_SANDBOX_CSP}">
-</head>
-<body>
-<script>
-(function () {
-  "use strict";
-  var WORKER_SOURCE = ${workerSourceLiteral};
-  var BOOTSTRAP_TOKEN = ${JSON.stringify(bootstrapToken)};
-  var started = false;
-  var activeWorker = null;
-  var activeBlobUrl = null;
-  var activePort = null;
-
-  function teardown() {
-    if (activeWorker) {
-      try { activeWorker.terminate(); } catch (_) {}
-      activeWorker = null;
-    }
-    if (activeBlobUrl) {
-      try { URL.revokeObjectURL(activeBlobUrl); } catch (_) {}
-      activeBlobUrl = null;
-    }
-    if (activePort) {
-      try { activePort.close(); } catch (_) {}
-      activePort = null;
-    }
-  }
-
-  window.addEventListener("message", function (event) {
-    if (event.source !== window.parent) return;
-    if (started) return;
-    var data = event.data;
-    if (!data || data.type !== "dsa:execute" || typeof data.runId !== "string") return;
-    var port = event.ports && event.ports[0];
-    if (!port) return;
-
-    started = true;
-    activePort = port;
-    var runId = data.runId;
-    var payload = data.payload || {};
-    var totalCount = Array.isArray(payload.testCases) ? payload.testCases.length : 0;
-
-    port.onmessage = function (portEvent) {
-      var msg = portEvent.data;
-      if (msg && msg.type === "dsa:abort" && msg.runId === runId) {
-        teardown();
-      }
-    };
-
-    try {
-      var blob = new Blob([WORKER_SOURCE], { type: "application/javascript" });
-      activeBlobUrl = URL.createObjectURL(blob);
-      activeWorker = new Worker(activeBlobUrl);
-    } catch (err) {
-      try {
-        port.postMessage({
-          type: "dsa:result",
-          runId: runId,
-          summary: {
-            status: "Runtime Error",
-            passedCount: 0,
-            totalCount: totalCount,
-            totalTimeMs: 0,
-            results: [],
-            errorMessage: err && err.message ? err.message : "Failed to start sandbox worker.",
-          },
-        });
-      } catch (_) {}
-      teardown();
-      return;
-    }
-
-    activeWorker.onmessage = function (workerEvent) {
-      var msg = workerEvent.data;
-      if (!msg || msg.runId !== runId || !msg.summary) return;
-      try {
-        port.postMessage({
-          type: "dsa:result",
-          runId: runId,
-          summary: msg.summary,
-        });
-      } catch (_) {}
-      teardown();
-    };
-
-    activeWorker.onerror = function (err) {
-      try {
-        port.postMessage({
-          type: "dsa:result",
-          runId: runId,
-          summary: {
-            status: "Runtime Error",
-            passedCount: 0,
-            totalCount: totalCount,
-            totalTimeMs: 0,
-            results: [],
-            errorMessage: (err && err.message) || "Worker execution error",
-          },
-        });
-      } catch (_) {}
-      teardown();
-    };
-
-    activeWorker.postMessage({
-      runId: runId,
-      sanitizedCode: payload.sanitizedCode,
-      entryFunctionName: payload.entryFunctionName,
-      parameterNames: payload.parameterNames,
-      testCases: payload.testCases,
-    });
-  });
-
-  window.parent.postMessage({ type: "dsa:ready", bootstrapToken: BOOTSTRAP_TOKEN }, "*");
-})();
-</script>
-</body>
-</html>`;
-}
-
 function normalizeSummary(raw: unknown, expectedTotalCount: number): DsaExecutionSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Record<string, unknown>;
@@ -627,7 +493,8 @@ async function runInSandboxedIframe(
     iframe.setAttribute('aria-hidden', 'true');
     iframe.tabIndex = -1;
     iframe.style.display = 'none';
-    iframe.srcdoc = buildSandboxSrcdoc(bootstrapToken);
+    iframe.referrerPolicy = 'no-referrer';
+    iframe.src = `/practice/sandbox#${bootstrapToken}`;
 
     let settled = false;
     let dispatched = false;
@@ -639,7 +506,6 @@ async function runInSandboxedIframe(
         timer = undefined;
       }
       window.removeEventListener('message', onWindowMessage);
-      iframe.removeEventListener('load', onIframeLoad);
       signal?.removeEventListener('abort', onAbort);
       channel.port1.onmessage = null;
       try {
@@ -674,6 +540,22 @@ async function runInSandboxedIframe(
         return;
       }
       dispatched = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        try {
+          channel.port1.postMessage({ type: 'dsa:abort', runId });
+        } catch {
+          // Ignore if channel already closed
+        }
+        finish({
+          status: 'Time Limit Exceeded',
+          passedCount: 0,
+          totalCount: testCases.length,
+          totalTimeMs: timeoutMs,
+          results: [],
+          errorMessage: `Execution timed out after ${timeoutMs}ms (possible infinite loop).`,
+        });
+      }, timeoutMs);
       targetWindow.postMessage(
         {
           type: 'dsa:execute',
@@ -692,19 +574,13 @@ async function runInSandboxedIframe(
 
     const onWindowMessage = (event: MessageEvent) => {
       if (settled || dispatched) return;
-      if (event.source !== iframe.contentWindow) return;
+      if (event.source !== iframe.contentWindow || event.origin !== 'null') return;
       const data = event.data as Record<string, unknown> | null;
       if (
         data &&
         data.type === 'dsa:ready' &&
         data.bootstrapToken === bootstrapToken
       ) {
-        dispatchExecution();
-      }
-    };
-
-    const onIframeLoad = () => {
-      if (!settled && !dispatched) {
         dispatchExecution();
       }
     };
@@ -732,24 +608,13 @@ async function runInSandboxedIframe(
       finish(normalized);
     };
 
+    // Loading the static sandbox can require a network round trip. Do not charge
+    // that time against the user's algorithm, but never leave a blocked frame hanging.
     timer = setTimeout(() => {
-      try {
-        channel.port1.postMessage({ type: 'dsa:abort', runId });
-      } catch {
-        // Ignore if channel already closed
-      }
-      finish({
-        status: 'Time Limit Exceeded',
-        passedCount: 0,
-        totalCount: testCases.length,
-        totalTimeMs: timeoutMs,
-        results: [],
-        errorMessage: `Execution timed out after ${timeoutMs}ms (possible infinite loop).`,
-      });
-    }, timeoutMs);
+      finish(unsupportedSummary(testCases.length, 'Practice sandbox did not load. Check your connection and retry.'));
+    }, 15_000);
 
     window.addEventListener('message', onWindowMessage);
-    iframe.addEventListener('load', onIframeLoad);
     signal?.addEventListener('abort', onAbort, { once: true });
     container.appendChild(iframe);
   });

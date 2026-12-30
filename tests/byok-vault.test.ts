@@ -6,6 +6,8 @@ import {
   getActiveConfig,
   resolveClientProviderConfig,
   markProviderConnectionStatus,
+  lockForLogout,
+  prepareClientProviderUse,
   BYOK_UPDATED_EVENT,
   __resetByokVaultForTests,
 } from "@/lib/byok-vault";
@@ -118,48 +120,20 @@ function createMockIndexedDb(options?: { failWriteTx?: boolean }) {
   return { idb, stores, getKeyPutCount: () => keyPutCount };
 }
 
-async function seedLegacyEncryptedKey(
-  store: Record<string, string>,
-  provider: string,
-  rawKey: string
-) {
-  let masterKey: CryptoKey;
-  if (store["rf_vault_master_key"]) {
-    masterKey = await crypto.subtle.importKey(
-      "jwk",
-      JSON.parse(store["rf_vault_master_key"]),
-      { name: "AES-GCM", length: 256 },
-      true,
-      ["encrypt", "decrypt"]
-    );
-  } else {
-    masterKey = await crypto.subtle.generateKey(
-      { name: "AES-GCM", length: 256 },
-      true,
-      ["encrypt", "decrypt"]
-    );
-    const exported = await crypto.subtle.exportKey("jwk", masterKey);
-    store["rf_vault_master_key"] = JSON.stringify(exported);
-  }
-
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    masterKey,
-    new TextEncoder().encode(rawKey)
-  );
-  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
-  store[`rf_byok_key_${provider}`] = `${b64(iv)}:${b64(new Uint8Array(cipher))}`;
-}
-
 describe("BYOK Vault & Router (WS6)", () => {
   const store: Record<string, string> = {};
+  let account: string | null = "alice";
+  function me() {
+    return Response.json({ success: true, data: account ? { id: account } : null, guest: !account });
+  }
   let mockIdb: ReturnType<typeof createMockIndexedDb>;
 
   beforeEach(() => {
     __resetByokVaultForTests();
     Object.keys(store).forEach((k) => delete store[k]);
+    account = "alice";
     mockIdb = createMockIndexedDb();
+    vi.stubGlobal("fetch", vi.fn(async () => me()));
 
     const mockStorage = {
       getItem: (key: string) => store[key] ?? null,
@@ -189,117 +163,125 @@ describe("BYOK Vault & Router (WS6)", () => {
   });
 
   describe("Web Crypto AES-GCM IndexedDB Vault", () => {
-    it("encrypts keys in IndexedDB using a non-extractable CryptoKey without touching localStorage", async () => {
-      const rawKey = "sk-proj-testsecretkey123456789";
-      await saveKey("openai", rawKey);
-
-      expect(store["rf_byok_key_openai"]).toBeUndefined();
-      expect(store["rf_vault_master_key"]).toBeUndefined();
-
-      const masterKey = mockIdb.stores.keys.get("master") as CryptoKey;
-      expect(masterKey).toBeDefined();
-      expect(masterKey.extractable).toBe(false);
-      await expect(crypto.subtle.exportKey("jwk", masterKey)).rejects.toThrow();
-
-      const storedRecord = mockIdb.stores.secrets.get("openai") as { payload?: string } | undefined;
-      expect(storedRecord?.payload).toBeDefined();
-      expect(storedRecord?.payload).not.toContain(rawKey);
-      expect(storedRecord?.payload).toContain(":");
-
-      const decrypted = await getKey("openai");
-      expect(decrypted).toBe(rawKey);
-    });
-
-    it("removes a key cleanly from IndexedDB", async () => {
-      await saveKey("groq", "gsk_secretkey123");
-      expect(await getKey("groq")).toBe("gsk_secretkey123");
-
-      await removeKey("groq");
-      expect(await getKey("groq")).toBeNull();
-      expect(mockIdb.stores.secrets.get("groq")).toBeUndefined();
-    });
-
-    it("migrates all legacy localStorage provider entries (including custom) and clears resumeforge_ai_settings.apiKey only after durable commit", async () => {
-      await seedLegacyEncryptedKey(store, "anthropic", "sk-ant-legacysecret");
-      await seedLegacyEncryptedKey(store, "custom", "sk-custom-secret");
-      store["resumeforge_ai_settings"] = JSON.stringify({
-        provider: "gemini",
-        model: "gemini-2.5-flash",
-        apiKey: "AIzaSyLegacySettingsKey",
-      });
-
-      expect(await getKey("anthropic")).toBe("sk-ant-legacysecret");
-      expect(await getKey("custom")).toBe("sk-custom-secret");
-      expect(await getKey("gemini")).toBe("AIzaSyLegacySettingsKey");
-
-      expect(store["rf_byok_key_anthropic"]).toBeUndefined();
-      expect(store["rf_byok_key_custom"]).toBeUndefined();
-      expect(store["rf_vault_master_key"]).toBeUndefined();
-
-      const updatedSettings = JSON.parse(store["resumeforge_ai_settings"]);
-      expect(updatedSettings.provider).toBe("gemini");
-      expect(updatedSettings.model).toBe("gemini-2.5-flash");
-      expect(updatedSettings.apiKey).toBeUndefined();
-    });
-
-    it("keeps legacy localStorage ciphertext intact when IndexedDB migration commit fails and falls back to memory-only", async () => {
-      await seedLegacyEncryptedKey(store, "openai", "sk-proj-keepme");
-      store["resumeforge_ai_settings"] = JSON.stringify({
-        provider: "gemini",
-        apiKey: "AIzaSyKeepMe",
-      });
-      const failingIdb = createMockIndexedDb({ failWriteTx: true });
-      vi.stubGlobal("indexedDB", failingIdb.idb);
-
-      expect(await getKey("openai")).toBe("sk-proj-keepme");
-      expect(await getKey("gemini")).toBe("AIzaSyKeepMe");
-      expect(store["rf_vault_master_key"]).toBeDefined();
-      expect(store["rf_byok_key_openai"]).toBeDefined();
-      expect(JSON.parse(store["resumeforge_ai_settings"]).apiKey).toBe("AIzaSyKeepMe");
-    });
-
-    it("serializes concurrent initialization so master key is written once without clobbering writes", async () => {
-      await Promise.all([
-        getKey("gemini"),
-        saveKey("openai", "sk-concurrent-openai"),
-        saveKey("anthropic", "sk-concurrent-anthropic"),
-      ]);
-
-      expect(mockIdb.getKeyPutCount()).toBe(1);
-      expect(await getKey("openai")).toBe("sk-concurrent-openai");
-      expect(await getKey("anthropic")).toBe("sk-concurrent-anthropic");
-    });
-
-    it("falls back to memory-only storage when IndexedDB is unavailable", async () => {
-      vi.stubGlobal("indexedDB", undefined);
-
-      await saveKey("openai", "sk-memory-only");
-      expect(store["rf_byok_key_openai"]).toBeUndefined();
-      expect(store["rf_vault_master_key"]).toBeUndefined();
-      expect(await getKey("openai")).toBe("sk-memory-only");
-
+    it("defaults to tab-only and only persists a non-extractable key + ciphertext with consent", async () => {
+      await saveKey("openai", "fixture-tab");
+      expect(mockIdb.stores.secrets.size).toBe(0);
+      expect(await getKey("openai")).toBe("fixture-tab");
+      __resetByokVaultForTests();
+      expect(await getKey("openai")).toBeNull();
+      await saveKey("openai", "fixture-durable", { remember: true });
+      const row = [...mockIdb.stores.secrets.values()][0] as { key: CryptoKey; payload: string };
+      expect(row.key.extractable).toBe(false);
+      expect(row.payload).not.toContain("fixture-durable");
+      expect(JSON.stringify(store)).not.toContain("fixture-durable");
+      __resetByokVaultForTests();
+      expect(await getKey("openai")).toBe("fixture-durable");
       await removeKey("openai");
+      expect(await getKey("openai")).toBeNull();
+      expect(mockIdb.stores.secrets.size).toBe(0);
+    });
+
+    it("locks on logout, expiry and account switch; never adopts old unscoped records", async () => {
+      store.resumeforge_ai_settings = JSON.stringify({ apiKey: "fixture-legacy", provider: "openai" });
+      store.rf_byok_key_openai = "old-ciphertext";
+      expect(await getKey("openai")).toBeNull();
+      expect(store.rf_byok_key_openai).toBe("old-ciphertext");
+      expect(store.resumeforge_ai_settings).toContain("fixture-legacy");
+      await saveKey("openai", "fixture-a", { remember: true });
+      lockForLogout(true);
+      expect(await getKey("openai")).toBeNull();
+      account = null;
+      lockForLogout(false);
+      expect(await getKey("openai")).toBeNull();
+      await saveKey("openai", "fixture-guest", { remember: true });
+      account = "bob";
+      expect(await getKey("openai")).toBeNull();
+      await expect(saveKey("openai", "stale-draft", { expectedOwner: "account:alice" })).rejects.toThrow(/Session/);
+      account = null;
+      expect(await getKey("openai")).toBeNull();
+      account = "alice";
+      expect(await getKey("openai")).toBe("fixture-a");
+    });
+
+    it("does not interpret failed or contradictory auth as guest, or complete a lookup across a lock", async () => {
+      account = null;
+      await saveKey("gemini", "guest-fixture");
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: false, data: null, guest: true }));
+      expect(await getKey("gemini")).toBeNull();
+      vi.mocked(fetch).mockRejectedValueOnce(new Error("offline"));
+      expect(await getKey("gemini")).toBeNull();
+      account = "alice";
+      await saveKey("gemini", "fixture");
+      let finish!: (value: Response) => void;
+      vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const pending = getKey("gemini");
+      lockForLogout(true); finish(me());
+      expect(await pending).toBeNull();
+    });
+
+    it("denies reuse after endpoint or provider changes, including a call-time override", async () => {
+      const original = "https://first.example/v1";
+      await saveKey("openai", "fixture-origin", { baseUrl: original });
+      expect(await getKey("openai", "https://FIRST.example:443/v1/")).toBe("fixture-origin");
+      for (const other of ["https://other.example/v1", "https://first.example/v2", "http://first.example/v1", "https://first.example/v1?key=x"]) {
+        expect(await getKey("openai", other)).toBeNull();
+      }
+      expect(await getKey("custom", original)).toBeNull();
+      await expect(callByokModel({provider:"openai", baseUrl:"https://other.example/v1", prompt:"fixture"})).rejects.toThrow(/missing/);
+      expect(vi.mocked(fetch).mock.calls.every(([url]) => url === "/api/auth/me")).toBe(true);
+    });
+
+    it("rechecks delayed AI work before dispatch and never substitutes a newer account or credential", async () => {
+      await saveKey("gemini", "fixture-alice", {remember:true});
+      const readA = await prepareClientProviderUse();
+      expect(await readA!()).toMatchObject({apiKey:"fixture-alice"});
+      account = "bob";
+      await saveKey("gemini", "fixture-bob");
+      await expect(readA!()).rejects.toThrow(/changed/);
+      const readB = await prepareClientProviderUse();
+      await removeKey("gemini");
+      await expect(readB!()).rejects.toThrow(/changed/);
+    });
+
+    it("sets the proxy target to the same authorized endpoint as the retrieved credential", async () => {
+      const baseUrl = "https://chosen.example/v1";
+      await saveKey("openai", "fixture-bound", { baseUrl });
+      const send = vi.mocked(fetch).mockImplementation(async url => url === "/api/auth/me" ? me() :
+        Response.json({choices: [{message: {content:"ok"}}]}));
+      await callByokModel({provider:"openai", baseUrl, prompt:"fixture"});
+      const call = send.mock.calls.find(([url]) => url === "/api/ai/byok-proxy")!;
+      expect(call[1]?.headers).toMatchObject({ "x-byok-target-url": baseUrl + "/chat/completions", "x-byok-auth": "Bearer fixture-bound" });
+    });
+
+    it("handles concurrent cold callers, interrupted logout recovery, and remote invalidation", async () => {
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({provider:"openai"});
+      store["resumeforge:byok-session-boundary"] = "logout:1:abandoned";
+      expect((await Promise.all([getActiveConfig(), getActiveConfig()])).map(v => v.provider)).toEqual(["openai","openai"]);
+      await saveKey("openai","tab-fixture");
+      const slot = Object.keys(store).find(k => k.startsWith("resumeforge:byok-revision:"))!;
+      store[slot] = "remote-replacement";
       expect(await getKey("openai")).toBeNull();
     });
 
-    it("ensures removeKey clears legacy settings apiKey so a removed credential stays removed across reload", async () => {
-      store["resumeforge_ai_settings"] = JSON.stringify({
-        provider: "gemini",
-        model: "gemini-2.5-flash",
-        apiKey: "AIzaSyShouldBeRemoved",
-      });
+    it("never persists a tab-only key without IndexedDB and reports a failed durable write", async () => {
       vi.stubGlobal("indexedDB", undefined);
-
-      expect(await getKey("gemini")).toBe("AIzaSyShouldBeRemoved");
+      await saveKey("openai", "fixture");
+      expect(await getKey("openai")).toBe("fixture");
+      await expect(saveKey("openai", "fixture", {remember:true})).rejects.toThrow();
+    });
+    it("a blocked IndexedDB does not prevent fresh tab-only use or falsely confirm a durable deletion", async () => {
+      vi.stubGlobal("indexedDB", {open: () => { throw new Error("blocked"); }});
+      await saveKey("gemini", "tab-only");
+      expect(await getKey("gemini")).toBe("tab-only");
+      vi.stubGlobal("indexedDB", mockIdb.idb);
+      await saveKey("gemini", "durable", {remember:true});
+      vi.stubGlobal("indexedDB", {open: () => { throw new Error("blocked"); }});
+      await expect(removeKey("gemini")).rejects.toThrow();
+      await expect(saveKey("gemini", "replacement")).rejects.toThrow();
+      expect(await getKey("gemini")).toBeNull();
+      vi.stubGlobal("indexedDB", mockIdb.idb);
       await removeKey("gemini");
-      expect(await getKey("gemini")).toBeNull();
-
-      // Simulate reload / re-initialization
-      __resetByokVaultForTests();
-      expect(await getKey("gemini")).toBeNull();
-      const persistedSettings = JSON.parse(store["resumeforge_ai_settings"]);
-      expect(persistedSettings.provider).toBe("gemini");
-      expect(persistedSettings.apiKey).toBeUndefined();
+      expect(mockIdb.stores.secrets.size).toBe(0);
     });
 
     it("reports active config and hasKey accurately and truthfully", async () => {
@@ -326,7 +308,7 @@ describe("BYOK Vault & Router (WS6)", () => {
       expect(replacedCloud.hasKey).toBe(true);
 
       // Untested ollama/custom must not report hasKey: true
-      store["resumeforge_ai_settings"] = JSON.stringify({ provider: "ollama" });
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({ provider: "ollama" });
       const ollamaConfig = await getActiveConfig();
       expect(ollamaConfig.provider).toBe("ollama");
       expect(ollamaConfig.hasKey).toBe(false);
@@ -344,7 +326,7 @@ describe("BYOK Vault & Router (WS6)", () => {
       expect(failedOllama.hasKey).toBe(false);
       expect(failedOllama.keyless).toBe(true);
 
-      store["resumeforge_ai_settings"] = JSON.stringify({ provider: "custom" });
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({ provider: "custom", baseUrl: "https://custom.example/v1" });
       const customKeylessConfig = await getActiveConfig();
       expect(customKeylessConfig.provider).toBe("custom");
       expect(customKeylessConfig.hasKey).toBe(false);
@@ -365,7 +347,7 @@ describe("BYOK Vault & Router (WS6)", () => {
 
     it("isolates baseUrl per provider and never passes ollama localhost URL to gemini or custom", async () => {
       await saveKey("gemini", "AQ.TestGeminiKey1234567890123");
-      store["resumeforge_ai_settings"] = JSON.stringify({
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({
         provider: "gemini",
         model: "gemini-2.5-flash",
         baseUrl: "http://localhost:11434",
@@ -383,15 +365,15 @@ describe("BYOK Vault & Router (WS6)", () => {
         model: "gemini-2.5-flash",
       });
 
-      store["resumeforge_ai_settings"] = JSON.stringify({
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({
         provider: "custom",
         baseUrl: "http://localhost:11434",
       });
       const customConfig = await resolveClientProviderConfig();
       expect(customConfig?.baseUrl).toBeUndefined();
 
-      await saveKey("openai", "sk-openai-test");
-      store["resumeforge_ai_settings"] = JSON.stringify({
+      await saveKey("openai", "sk-openai-test", {baseUrl: "https://proxy.example.com/v1"});
+      store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({
         provider: "openai",
         baseUrls: {
           ollama: "http://localhost:11434",
@@ -441,11 +423,11 @@ describe("BYOK Vault & Router (WS6)", () => {
         ],
       };
 
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => url === "/api/auth/me" ? me() : ({
         ok: true,
         status: 200,
         json: async () => mockResponse,
-      } as Response);
+      } as Response));
 
       const result = await callByokModel<{ summary: string; score: number }>({
         provider: "groq",
@@ -477,11 +459,11 @@ describe("BYOK Vault & Router (WS6)", () => {
         },
       });
 
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => url === "/api/auth/me" ? me() : ({
         ok: true,
         status: 200,
         body: readable,
-      } as unknown as Response);
+      } as unknown as Response));
 
       const tokens: string[] = [];
       const result = await callByokModel({
@@ -497,7 +479,7 @@ describe("BYOK Vault & Router (WS6)", () => {
     });
 
     it("surfaces 'Sign in to use this provider, or switch to Gemini.' when guest calls OpenAI/Anthropic/Groq and receives 401 from proxy", async () => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async url => url === "/api/auth/me" ? me() :
         new Response(
           JSON.stringify({
             error: {
@@ -535,14 +517,14 @@ describe("BYOK Vault & Router (WS6)", () => {
       dispatchEvent: vi.fn(),
     });
 
-    store["resumeforge_ai_settings"] = JSON.stringify({ provider: "openai" });
+    store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({ provider: "openai" });
     await saveKey("openai", "sk-openai-default");
     const openaiActive = await getActiveConfig();
     expect(openaiActive.model).toBe("gpt-4.1");
     const openaiResolved = await resolveClientProviderConfig();
     expect(openaiResolved?.model).toBe("gpt-4.1");
 
-    store["resumeforge_ai_settings"] = JSON.stringify({ provider: "anthropic" });
+    store["resumeforge_ai_settings:v2:account:alice"] = JSON.stringify({ provider: "anthropic" });
     await saveKey("anthropic", "sk-ant-default");
     const anthropicActive = await getActiveConfig();
     expect(anthropicActive.model).toBe("claude-sonnet-4-20250514");

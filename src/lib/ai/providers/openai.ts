@@ -5,7 +5,7 @@ import {
   TextCompletionOptions,
   TextCompletionResult,
 } from "../types";
-import { sanitizeError } from "../redact";
+import { discardProviderBody, providerFailure, PublicProviderError, publicProviderError } from "../provider-error";
 import {
   completeOpenAICompatibleText,
   parseOpenAICompatibleChatResponse,
@@ -15,7 +15,7 @@ import {
   type ChatTextDeltaCallback,
 } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
-import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
+import { isServerManagedLocalConfig, resolveProviderCredentialsWithHostPolicy } from "./credentials";
 import { DEFAULT_MODELS } from "@/lib/byok-vault";
 
 function providerFetch(
@@ -31,12 +31,11 @@ function providerFetch(
 
 export async function testOpenAIConnection(config: ProviderConfig): Promise<TestConnectionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.OPENAI_API_KEY,
     envBaseUrl: process.env.OPENAI_BASE_URL,
     defaultBaseUrl: "https://api.openai.com",
-    officialHosts: ["api.openai.com"],
   });
 
   if (!apiKey) {
@@ -61,17 +60,11 @@ export async function testOpenAIConnection(config: ProviderConfig): Promise<Test
     const latencyMs = Date.now() - startTime;
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
         provider: "openai",
-        message: sanitizeError(`OpenAI API returned status ${res.status}: ${errBody}`),
+        message: providerFailure(res.status).message,
         latencyMs,
       };
     }
@@ -91,7 +84,7 @@ export async function testOpenAIConnection(config: ProviderConfig): Promise<Test
     return {
       success: false,
       provider: "openai",
-      message: sanitizeError(`Connection failed: ${err instanceof Error ? err.message : String(err)}`),
+      message: publicProviderError(err).message,
       latencyMs,
     };
   }
@@ -104,12 +97,11 @@ export async function completeText(
   options?: TextCompletionOptions
 ): Promise<TextCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.OPENAI_API_KEY,
     envBaseUrl: process.env.OPENAI_BASE_URL,
     defaultBaseUrl: "https://api.openai.com",
-    officialHosts: ["api.openai.com"],
   });
   const model = config.model?.trim() || options?.defaultModel || DEFAULT_MODELS.openai;
 
@@ -139,12 +131,11 @@ export async function chatOpenAI(
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.OPENAI_API_KEY,
     envBaseUrl: process.env.OPENAI_BASE_URL,
     defaultBaseUrl: "https://api.openai.com",
-    officialHosts: ["api.openai.com"],
   });
   const model = config.model?.trim() || "gpt-4.1-mini";
 
@@ -174,14 +165,8 @@ export async function chatOpenAI(
   }, allowLocalhost);
 
   if (!res.ok) {
-    let errBody = "";
-    try {
-      const json = await res.json();
-      errBody = json.error?.message || JSON.stringify(json);
-    } catch {
-      errBody = res.statusText;
-    }
-    throw new Error(sanitizeError(`OpenAI chat failed (${res.status}): ${errBody}`));
+    discardProviderBody(res);
+    throw new PublicProviderError(providerFailure(res.status).message);
   }
 
   return parseOpenAICompatibleChatResponse(res, onTextDelta);

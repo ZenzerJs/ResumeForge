@@ -1,3 +1,4 @@
+import { configureTailorFixture } from "../fixtures/byok";
 import { test, expect } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -45,7 +46,6 @@ test.describe("@persistent browser-bound proposal flow", () => {
   test("accepts one proposal, rejects another, compiles the exact preview, and reloads citations", async ({ page }) => {
     test.setTimeout(120_000);
     const seeded = await fixture();
-    await page.addInitScript(() => localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "release-test-only-not-a-provider-key" })));
     let generatedPatchIds: string[] = [];
     await page.route("**/api/ai/generate-patches", async (route) => {
       const refreshed = execFileSync(process.execPath, [path.resolve("node_modules/tsx/dist/cli.mjs"), path.resolve("e2e/release/refresh-batch.ts")], {
@@ -56,7 +56,7 @@ test.describe("@persistent browser-bound proposal flow", () => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: { ...data, rejected: [] } }) });
     });
     await login(page, { email: seeded.email, password: seeded.password });
-    await page.goto(`/tailor?jobId=${seeded.jobId}`);
+    await configureTailorFixture(page, { jobId: seeded.jobId });
     await expect(page.locator('[data-testid="generate-patches-btn"]')).toBeVisible();
     const tracker = await page.evaluate(async (foreignJobId) => {
       const response = await fetch("/api/jobs?q=Viewer%20Outcome%20Catalog%20Sentinel&limit=100");
@@ -296,7 +296,6 @@ test.describe("@persistent release import and exports", () => {
   });
 
   test("applies a deterministic verified proposal to browser-local sample state", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "release-test-only-not-a-provider-key" })));
     await page.goto("/editor");
     await expect(page.locator('[data-testid="typst-preview-svg"]')).toBeVisible({ timeout: 30_000 });
     await saveWalkthroughScreenshot(page, "demo_sample_preview.png");
@@ -327,7 +326,7 @@ test.describe("@persistent release import and exports", () => {
       };
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: { verified: [proposal], rejected: [], gaps: [], masterResumeId: null, demo: true, sampleData: true } }) });
     });
-    await page.goto("/tailor?jobId=demo-sample-job");
+    await configureTailorFixture(page, { jobId: "demo-sample-job" });
     await expect(page.locator('[data-testid="generate-patches-btn"]')).toBeVisible();
     const generationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST");
     await page.locator('[data-testid="generate-patches-btn"]').click();
@@ -348,6 +347,8 @@ test.describe("@persistent release import and exports", () => {
     await page.reload();
     await expect.poll(async () => page.evaluate(() => localStorage.getItem("resumeforge_typst_source"))).toContain("Built a fictional task board with TypeScript.");
     expect(applyApiCalls).toBe(0);
+    // Guest fixture keys are deliberately forgotten on full reload.
+    await configureTailorFixture(page, { jobId: "demo-sample-job" });
     const secondGenerationResponse = page.waitForResponse((response) => response.url().endsWith("/api/demo/generate-patches") && response.request().method() === "POST");
     await page.locator('[data-testid="generate-patches-btn"]').click();
     expect((await secondGenerationResponse).status()).toBe(200);

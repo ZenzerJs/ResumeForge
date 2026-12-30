@@ -221,6 +221,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # A real Chromium comparison needs the previous main tree’s TTF files.
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/docs/

@@ -27,6 +27,7 @@ import {
   BYOK_UPDATED_EVENT,
   getActiveConfig,
   markProviderConnectionStatus,
+  prepareClientProviderUse,
   resolveClientProviderConfig,
 } from "@/lib/byok-vault";
 import { ProviderConfigSchema } from "@/lib/ai/types";
@@ -1323,13 +1324,13 @@ export function TailorWorkspace() {
     }
 
     const attemptedConfigRevision = providerConfigRevision.current;
-    const [aiSettings, activeConfig, demoConfig] = await Promise.all([
-      resolveClientProviderConfig(),
+    const [readCredential, activeConfig, demoConfig] = await Promise.all([
+      prepareClientProviderUse(),
       getActiveConfig(),
       fetchDemoConfig(),
     ]);
 
-    if (!aiSettings) {
+    if (!readCredential) {
       setPatchError("No AI provider configured. Please configure your API key in Settings.");
       setPatchStage("error");
       return;
@@ -1371,6 +1372,8 @@ export function TailorWorkspace() {
       }
 
       setPatchStage("writing");
+      const aiSettings = await readCredential();
+      if (controller.signal.aborted) return;
       const res = await fetch(isDemo ? "/api/demo/generate-patches" : "/api/ai/generate-patches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

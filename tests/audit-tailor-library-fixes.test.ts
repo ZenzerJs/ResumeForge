@@ -278,9 +278,9 @@ describe("audit tailor, library, tracker & auth fixes", () => {
       expect(settingsSource).not.toContain("OpenAI (BYOK)");
       expect(settingsSource).not.toContain("Anthropic (BYOK)");
       expect(settingsSource).not.toContain("Groq (BYOK)");
-      expect(settingsSource).toContain('"Verified key: "');
-      expect(settingsSource).toContain('"Saved key (not tested): "');
-      expect(settingsSource).toContain('"Saved key (last test failed): "');
+      expect(settingsSource).toContain('"Verified key."');
+      expect(settingsSource).toContain('"Saved key (not tested)."');
+      expect(settingsSource).toContain('"Saved key (last test failed)."');
 
       const signupSource = fs.readFileSync(path.resolve("src/app/signup/page.tsx"), "utf8");
       expect(signupSource).toContain('redirect("/login?mode=signup")');

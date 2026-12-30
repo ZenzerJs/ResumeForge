@@ -15,7 +15,7 @@ import { testOpenAIConnection, completeText as completeOpenAIText, chatOpenAI } 
 import { testAnthropicConnection, completeText as completeAnthropicText, chatAnthropic } from "./providers/anthropic";
 import { testGeminiConnection, completeText as completeGeminiText, chatGemini } from "./providers/gemini";
 import { testCustomConnection, completeText as completeCustomText, chatCustom, ChatCompletionResult, type ChatMessageInput } from "./providers/custom";
-import { sanitizeError } from "./redact";
+import { publicProviderError } from "./provider-error";
 import { stripCodeFences } from "./utils";
 import { buildPatchSystemPrompt, buildPatchUserPrompt } from "./prompt-template";
 import { buildQualitativeReviewSystemPrompt, buildQualitativeReviewUserPrompt, QualitativeReviewPromptInput } from "./qualitative-prompt";
@@ -74,27 +74,19 @@ export function detectServerFallbackProviderConfig(options?: {
 }): ProviderConfig | undefined {
   if (isDemoMode()) return undefined;
   if (process.env.OPENAI_API_KEY?.trim()) {
-    return { provider: "openai", apiKey: process.env.OPENAI_API_KEY.trim(), model: "gpt-4o" };
+    return resolveServerProviderConfig({ provider: "openai", model: "gpt-4o" });
   }
   if (process.env.ANTHROPIC_API_KEY?.trim()) {
-    return {
-      provider: "anthropic",
-      apiKey: process.env.ANTHROPIC_API_KEY.trim(),
-      model: "claude-3-5-sonnet-20241022",
-    };
+    return resolveServerProviderConfig({ provider: "anthropic", model: "claude-3-5-sonnet-20241022" });
   }
   if (process.env.GEMINI_API_KEY?.trim()) {
-    return { provider: "gemini", apiKey: process.env.GEMINI_API_KEY.trim(), model: DEFAULT_GEMINI_MODEL };
+    return resolveServerProviderConfig({ provider: "gemini", model: DEFAULT_GEMINI_MODEL });
   }
   if (process.env.GROQ_API_KEY?.trim()) {
     return resolveServerProviderConfig({ provider: "groq", apiKey: process.env.GROQ_API_KEY.trim() });
   }
   if (process.env.CUSTOM_OPENAI_API_KEY?.trim()) {
-    return {
-      provider: "custom",
-      apiKey: process.env.CUSTOM_OPENAI_API_KEY.trim(),
-      baseUrl: process.env.CUSTOM_OPENAI_BASE_URL,
-    };
+    return resolveServerProviderConfig({ provider: "custom" });
   }
   if (options?.includeDefaultFallback) {
     const fallbackProvider = (process.env.NEXT_PUBLIC_DEFAULT_AI_PROVIDER || "openai") as ProviderConfig["provider"];
@@ -110,51 +102,59 @@ export function detectServerFallbackProviderConfig(options?: {
 /**
  * Resolves server-side defaults and environment variables for AI providers.
  */
+function bindServerDestination(config: ProviderConfig, apiKey: string | undefined, baseUrl: string): ProviderConfig {
+  const resolved = { ...config, apiKey, baseUrl };
+  if ((!config.baseUrl && !config.apiKey) || isServerManagedLocalConfig(config)) markServerManagedLocalConfig(resolved);
+  return resolved;
+}
+
+function parseGatewayConfig(config: ProviderConfig) {
+  const result = ProviderConfigSchema.safeParse(config);
+  if (result.success && isServerManagedLocalConfig(config)) markServerManagedLocalConfig(result.data);
+  return result;
+}
+
 export function resolveServerProviderConfig(config: ProviderConfig): ProviderConfig {
   if (config.provider === "openai") {
-    const { apiKey } = resolveProviderCredentials({
+    const { apiKey, baseUrl } = resolveProviderCredentials({
       configApiKey: config.apiKey,
       configBaseUrl: config.baseUrl,
       envApiKey: process.env.OPENAI_API_KEY,
       envBaseUrl: process.env.OPENAI_BASE_URL,
       defaultBaseUrl: "https://api.openai.com",
-      officialHosts: ["api.openai.com"],
     });
-    return { ...config, apiKey };
+    return bindServerDestination(config, apiKey, baseUrl);
   }
   if (config.provider === "anthropic") {
-    const { apiKey } = resolveProviderCredentials({
+    const { apiKey, baseUrl } = resolveProviderCredentials({
       configApiKey: config.apiKey,
       configBaseUrl: config.baseUrl,
       envApiKey: process.env.ANTHROPIC_API_KEY,
       envBaseUrl: process.env.ANTHROPIC_BASE_URL,
       defaultBaseUrl: "https://api.anthropic.com",
-      officialHosts: ["api.anthropic.com"],
     });
-    return { ...config, apiKey };
+    return bindServerDestination(config, apiKey, baseUrl);
   }
   if (config.provider === "gemini") {
-    const { apiKey } = resolveProviderCredentials({
+    const { apiKey, baseUrl } = resolveProviderCredentials({
       configApiKey: config.apiKey,
       configBaseUrl: config.baseUrl,
       envApiKey: process.env.GEMINI_API_KEY,
       envBaseUrl: process.env.GEMINI_BASE_URL,
       defaultBaseUrl: "https://generativelanguage.googleapis.com",
-      officialHosts: ["generativelanguage.googleapis.com"],
     });
-    return { ...config, apiKey };
+    return bindServerDestination(config, apiKey, baseUrl);
   }
   if (config.provider === "custom") {
-    const { apiKey } = resolveProviderCredentials({
+    const { apiKey, baseUrl } = resolveProviderCredentials({
       configApiKey: config.apiKey,
       configBaseUrl: config.baseUrl,
       envApiKey: process.env.CUSTOM_OPENAI_API_KEY,
       envBaseUrl: process.env.CUSTOM_OPENAI_BASE_URL,
       defaultBaseUrl: "http://localhost:8000",
-      officialHosts: [],
       allowDefaultLocalhost: true,
     });
-    return { ...config, apiKey };
+    return bindServerDestination(config, apiKey, baseUrl);
   }
   if (config.provider === "groq") {
     const { apiKey, baseUrl } = resolveProviderCredentials({
@@ -162,7 +162,6 @@ export function resolveServerProviderConfig(config: ProviderConfig): ProviderCon
       configBaseUrl: config.baseUrl,
       envApiKey: process.env.GROQ_API_KEY,
       defaultBaseUrl: "https://api.groq.com/openai/v1",
-      officialHosts: ["api.groq.com"],
     });
     return {
       ...config,
@@ -177,12 +176,12 @@ export function resolveServerProviderConfig(config: ProviderConfig): ProviderCon
       ...config,
       baseUrl:
         config.baseUrl?.trim() ||
-        (!isDemoMode() ? process.env.OLLAMA_BASE_URL : undefined) ||
+        (!isDemoMode() && !config.apiKey ? process.env.OLLAMA_BASE_URL : undefined) ||
         "http://localhost:11434/v1",
       model: config.model || "llama3.2",
       apiKey: config.apiKey || "ollama",
     };
-    if (!hasCallerBase) {
+    if ((!hasCallerBase && !config.apiKey) || isServerManagedLocalConfig(config)) {
       markServerManagedLocalConfig(resolved);
     }
     return resolved;
@@ -197,12 +196,12 @@ export function resolveServerProviderConfig(config: ProviderConfig): ProviderCon
  * Ensures all output messages are scrubbed of API key traces.
  */
 export async function testProviderConnection(rawConfig: ProviderConfig): Promise<TestConnectionResult> {
-  const parseResult = ProviderConfigSchema.safeParse(rawConfig);
+  const parseResult = parseGatewayConfig(rawConfig);
   if (!parseResult.success) {
     return {
       success: false,
       provider: rawConfig?.provider || "openai",
-      message: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      message: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -231,7 +230,7 @@ export async function testProviderConnection(rawConfig: ProviderConfig): Promise
     return {
       success: false,
       provider: resolved.provider,
-      message: sanitizeError(`Unhandled gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      message: publicProviderError(err).message,
     };
   }
 }
@@ -250,11 +249,11 @@ function toPatchEnvelope(res: TextCompletionResult): GeneratePatchesResult {
  * and returns raw JSON for Zod validation and evidence citation verification.
  */
 export async function generatePatchProposals(input: GeneratePatchesInput): Promise<GeneratePatchesResult> {
-  const parseResult = ProviderConfigSchema.safeParse(input.providerConfig);
+  const parseResult = parseGatewayConfig(input.providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -280,7 +279,7 @@ export async function generatePatchProposals(input: GeneratePatchesInput): Promi
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(`Patch generation gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -289,11 +288,11 @@ export async function generatePatchProposals(input: GeneratePatchesInput): Promi
  * Phase 4.3b: Generates structured AI qualitative feedback via the configured BYOK AI provider.
  */
 export async function generateQualitativeReview(input: QualitativeReviewPromptInput): Promise<GeneratePatchesResult> {
-  const parseResult = ProviderConfigSchema.safeParse(input.providerConfig);
+  const parseResult = parseGatewayConfig(input.providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -319,7 +318,7 @@ export async function generateQualitativeReview(input: QualitativeReviewPromptIn
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(`Qualitative review gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -333,11 +332,11 @@ export async function generateCoverLetter(
   evidenceItems: EvidenceItemForPrompt[],
   masterTypstSource?: string
 ): Promise<GeneratePatchesResult> {
-  const parseResult = ProviderConfigSchema.safeParse(providerConfig);
+  const parseResult = parseGatewayConfig(providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -363,7 +362,7 @@ export async function generateCoverLetter(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(`Cover letter generation gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -372,11 +371,11 @@ export async function generateCoverLetter(
  * Task 9.1: Converts raw extracted PDF text to clean Typst markup via the active BYOK AI provider.
  */
 export async function convertPdfTextToTypst(input: ConvertPdfInput): Promise<ConvertPdfResult> {
-  const parseResult = ProviderConfigSchema.safeParse(input.providerConfig);
+  const parseResult = parseGatewayConfig(input.providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -427,7 +426,7 @@ export async function convertPdfTextToTypst(input: ConvertPdfInput): Promise<Con
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(`PDF conversion gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -439,11 +438,11 @@ export async function repairTypstSource(
   providerConfig: ProviderConfig,
   input: TypstRepairInput
 ): Promise<{ success: boolean; data?: TypstRepairProposal; error?: string }> {
-  const parseResult = ProviderConfigSchema.safeParse(providerConfig);
+  const parseResult = parseGatewayConfig(providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -506,7 +505,7 @@ export async function repairTypstSource(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(`Typst repair gateway exception: ${err instanceof Error ? err.message : String(err)}`),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -519,11 +518,11 @@ export async function extractEvidenceFromMaster(
   providerConfig: ProviderConfig,
   typstSource: string
 ): Promise<GeneratePatchesResult> {
-  const parseResult = ProviderConfigSchema.safeParse(providerConfig);
+  const parseResult = parseGatewayConfig(providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -549,9 +548,7 @@ export async function extractEvidenceFromMaster(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(
-        `Evidence extract gateway exception: ${err instanceof Error ? err.message : String(err)}`
-      ),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -566,9 +563,9 @@ export async function sendChatCompletion(
   tools: unknown = [],
   onTextDelta?: (delta: string) => void
 ): Promise<ChatCompletionResult> {
-  const parseResult = ProviderConfigSchema.safeParse(rawConfig);
+  const parseResult = parseGatewayConfig(rawConfig);
   if (!parseResult.success) {
-    throw new Error(sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`));
+    throw new Error("Invalid provider configuration. Check the provider and model in Settings.");
   }
 
   const resolvedConfig = resolveServerProviderConfig(parseResult.data);
@@ -597,7 +594,7 @@ export async function sendChatCompletion(
     }
   } catch (err) {
     throw new Error(
-      sanitizeError(`Chat completion failed: ${err instanceof Error ? err.message : String(err)}`)
+      publicProviderError(err).message
     );
   }
 }
@@ -615,11 +612,11 @@ export async function formatJobDescriptionWithAi(
   providerConfig: ProviderConfig,
   input: JdFormatPromptInput
 ): Promise<FormatJdResult> {
-  const parseResult = ProviderConfigSchema.safeParse(providerConfig);
+  const parseResult = parseGatewayConfig(providerConfig);
   if (!parseResult.success) {
     return {
       success: false,
-      error: sanitizeError(`Invalid provider configuration: ${parseResult.error.message}`),
+      error: "Invalid provider configuration. Check the provider and model in Settings.",
     };
   }
 
@@ -670,9 +667,7 @@ export async function formatJobDescriptionWithAi(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(
-        `JD Formatter gateway error: ${err instanceof Error ? err.message : String(err)}`
-      ),
+      error: publicProviderError(err).message,
     };
   }
 }
