@@ -6,8 +6,6 @@ describe("Phase 11.7 — Adaptive AI Assistant Window & Pop-Out State", () => {
   });
 
   it("1. Correctly reads and toggles popped-out state from localStorage", () => {
-    const key = "resumeforge_ai_popped_out";
-    
     // Default initial state
     expect(false).toBe(false);
 

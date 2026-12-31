@@ -267,6 +267,7 @@
   z-index: 2;
   left: 5.7%;
   right: 5.7%;
+  min-height: 24px;
   padding: 0;
   cursor: pointer;
   border-radius: 3px;
@@ -274,11 +275,15 @@
     background 0.14s,
     box-shadow 0.14s;
 }
-.paperEdit:hover,
-.paperEdit:focus-visible {
+.paperEdit:hover {
   background: #ffbc2917;
   box-shadow: 0 0 0 1px #c7802999;
-  outline: none;
+}
+.paperEdit:focus-visible {
+  background: #ffbc2917;
+  outline: 2px solid #883e1c;
+  outline-offset: -2px;
+  z-index: 3;
 }
 .paperEdit:hover:after,
 .paperEdit:focus-visible:after {
@@ -344,4 +349,25 @@
   .paperEdit {
     display: none;
   }
+}
+
+
+.paperEditList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: #fff;
+  color: #211b17;
+}
+.paperEditList button {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 2px 8px;
+  border: 1px solid #883e1c;
+  text-align: left;
+}
+.paperEditList button:focus-visible {
+  outline: 2px solid #883e1c;
+  outline-offset: -2px;
 }

@@ -14,6 +14,13 @@ export class EvidenceVersionConflictError extends Error {
   }
 }
 
+export class EvidenceImportConflictError extends Error {
+  constructor(message = "Evidence import could not be saved.") {
+    super(message);
+    this.name = "EvidenceImportConflictError";
+  }
+}
+
 export type BulkEvidenceAction =
   | "verify"
   | "archive"
@@ -271,6 +278,108 @@ export async function createEvidenceItem(input: CreateEvidenceItemInput) {
       roleAffinity: parseJsonArray(b.roleAffinity),
     })),
   };
+}
+
+export async function createEvidenceItemsBatch(
+  inputs: CreateEvidenceItemInput[],
+  userId: string
+) {
+  if (inputs.length === 0) {
+    return { items: [], createdCount: 0 };
+  }
+
+  return await prisma.$transaction(async (tx) => {
+    const prepared = inputs.map((input) => ({
+      id: input.id ?? crypto.randomUUID(),
+      explicitId: Boolean(input.id),
+      input,
+    }));
+
+    const explicitIds = prepared
+      .filter((entry) => entry.explicitId)
+      .map((entry) => entry.id);
+
+    const existingOwnedIds = new Set<string>();
+    if (explicitIds.length > 0) {
+      const existingRows = await tx.evidenceItem.findMany({
+        where: { id: { in: explicitIds } },
+        select: { id: true, userId: true },
+      });
+      for (const row of existingRows) {
+        if (row.userId !== userId) {
+          throw new EvidenceImportConflictError();
+        }
+        existingOwnedIds.add(row.id);
+      }
+    }
+
+    const toCreate = prepared.filter((entry) => !existingOwnedIds.has(entry.id));
+
+    if (toCreate.length > 0) {
+      await tx.evidenceItem.createMany({
+        data: toCreate.map(({ id, input }) => ({
+          id,
+          type: input.type,
+          title: input.title,
+          organization: input.organization || null,
+          dates: input.dates || null,
+          verifiedSummary: input.verifiedSummary,
+          tags: JSON.stringify(input.tags || []),
+          status: input.status || "verified",
+          userId,
+        })),
+      });
+
+      const bulletRows = toCreate.flatMap(({ id, input }) =>
+        (input.bullets || []).map((b, idx) => ({
+          evidenceId: id,
+          text: b.text,
+          technologies: JSON.stringify(b.technologies || []),
+          roleAffinity: JSON.stringify(b.roleAffinity || []),
+          verified: b.verified ?? true,
+          orderIndex: b.orderIndex ?? idx,
+        }))
+      );
+
+      if (bulletRows.length > 0) {
+        await tx.bullet.createMany({ data: bulletRows });
+      }
+    }
+
+    const allIds = prepared.map((entry) => entry.id);
+    const persisted = await tx.evidenceItem.findMany({
+      where: { id: { in: allIds }, userId },
+      include: {
+        bullets: {
+          orderBy: { orderIndex: "asc" },
+        },
+      },
+    });
+
+    const persistedById = new Map(
+      persisted.map((item) => [
+        item.id,
+        {
+          ...item,
+          tags: parseJsonArray(item.tags),
+          bullets: item.bullets.map((b) => ({
+            ...b,
+            technologies: parseJsonArray(b.technologies),
+            roleAffinity: parseJsonArray(b.roleAffinity),
+          })),
+        },
+      ])
+    );
+
+    const orderedItems = allIds
+      .map((id) => persistedById.get(id))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    return {
+      items: orderedItems,
+      createdCount: toCreate.length,
+    };
+  });
 }
 
 export async function updateEvidenceItem(

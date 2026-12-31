@@ -13,6 +13,7 @@ import {
   Unlink,
 } from "lucide-react";
 import type { SessionUser } from "@/components/auth/session-user";
+import { Input } from "@/components/ui/input";
 import { validateSignupPasswords } from "@/components/auth/login-form";
 import {
   GitHubIcon,
@@ -530,14 +531,14 @@ export function AccountSecuritySection({
                       Current Password
                     </label>
                     <div className="relative">
-                      <input
+                      <Input
                         id="security-current-password"
                         name="currentPassword"
                         type={showCurrentPassword ? "text" : "password"}
                         autoComplete="current-password"
                         value={currentPassword}
                         onChange={(e) => setCurrentPassword(e.target.value)}
-                        className="h-11 w-full rounded-md border border-hairline bg-input px-3 pr-11 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-11 rounded-md bg-input pr-11"
                       />
                       <button
                         type="button"
@@ -560,7 +561,7 @@ export function AccountSecuritySection({
                       New Password
                     </label>
                     <div className="relative">
-                      <input
+                      <Input
                         id="security-new-password"
                         name="newPassword"
                         type={showNewPassword ? "text" : "password"}
@@ -569,7 +570,7 @@ export function AccountSecuritySection({
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="Minimum 8 characters"
-                        className="h-11 w-full rounded-md border border-hairline bg-input px-3 pr-11 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-11 rounded-md bg-input pr-11"
                       />
                       <button
                         type="button"
@@ -589,7 +590,7 @@ export function AccountSecuritySection({
                     >
                       Confirm New Password
                     </label>
-                    <input
+                    <Input
                       id="security-confirm-password"
                       name="confirmPassword"
                       type={showNewPassword ? "text" : "password"}
@@ -598,7 +599,7 @@ export function AccountSecuritySection({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter password"
-                      className="h-11 w-full rounded-md border border-hairline bg-input px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-11 rounded-md bg-input"
                     />
                   </div>
                 </div>

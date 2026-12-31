@@ -141,38 +141,154 @@ export function joinSummaryUpToLimit(parts: string[], maxLen = 200): string {
   return out;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+interface CompiledTechMatcher {
+  regex: RegExp;
+  lookupMap: Map<string, readonly number[]>;
+  caseSensitiveKeys: ReadonlyMap<string, string>;
+}
+
+function buildTechMatcher(catalog: readonly string[]): CompiledTechMatcher {
+  const indexByTech = new Map<string, number>();
+  catalog.forEach((tech, idx) => {
+    indexByTech.set(tech, idx);
+  });
+
+  const lookupMap = new Map<string, number[]>();
+  const addMapping = (key: string, techName: string) => {
+    const idx = indexByTech.get(techName);
+    if (idx === undefined) return;
+    const existing = lookupMap.get(key);
+    if (existing) {
+      if (!existing.includes(idx)) existing.push(idx);
+    } else {
+      lookupMap.set(key, [idx]);
+    }
+  };
+
+  const wordBoundaryPatterns: Array<{ pattern: string; sortLength: number }> = [];
+  const symbolBoundaryPatterns: Array<{ pattern: string; sortLength: number }> = [];
+  const seenPatterns = new Set<string>();
+
+  const addWordPattern = (pattern: string, sortLength: number) => {
+    if (seenPatterns.has(pattern)) return;
+    seenPatterns.add(pattern);
+    wordBoundaryPatterns.push({ pattern, sortLength });
+  };
+
+  const addSymbolPattern = (pattern: string, sortLength: number) => {
+    if (seenPatterns.has(pattern)) return;
+    seenPatterns.add(pattern);
+    symbolBoundaryPatterns.push({ pattern, sortLength });
+  };
+
+  for (const tech of catalog) {
+    if (tech === "C++") {
+      addSymbolPattern("C\\+\\+", tech.length);
+      addMapping("c++", tech);
+    } else if (tech === "C#") {
+      addSymbolPattern("C#", tech.length);
+      addMapping("c#", tech);
+    } else if (tech === "Go") {
+      addWordPattern("Go", tech.length);
+      addMapping("go", tech);
+    } else if (tech === "Next.js") {
+      addWordPattern("Next(?:\\.js)?", tech.length);
+      addMapping("next", tech);
+      addMapping("next.js", tech);
+    } else if (tech === "Node.js") {
+      addWordPattern("Node(?:\\.js)?", tech.length);
+      addMapping("node", tech);
+      addMapping("node.js", tech);
+    } else if (tech === "Vue" || tech === "Vue.js") {
+      addWordPattern("Vue(?:\\.js)?", "Vue.js".length);
+      addMapping("vue", tech);
+      addMapping("vue.js", tech);
+    } else if (tech === "PostgreSQL" || tech === "Postgres") {
+      addWordPattern("Postgres(?:QL)?", "PostgreSQL".length);
+      addMapping("postgres", tech);
+      addMapping("postgresql", tech);
+    } else if (tech === "Tailwind CSS" || tech === "Tailwind") {
+      // Match "Tailwind" or "TailwindCSS" without consuming whitespace-separated "CSS"
+      // so standalone "\bCSS\b" still matches "Tailwind CSS" while "TailwindCSS" does not.
+      addWordPattern("Tailwind(?:CSS)?", "TailwindCSS".length);
+      addMapping("tailwind", tech);
+      addMapping("tailwindcss", tech);
+    } else if (tech === "GitHub Actions") {
+      addWordPattern("GitHub\\s+Actions", tech.length);
+      addMapping("github actions", tech);
+    } else if (tech === "CI/CD") {
+      addWordPattern("CI\\/CD", tech.length);
+      addMapping("ci/cd", tech);
+    } else if (tech === "Ruby on Rails") {
+      addWordPattern(escapeRegExp(tech), tech.length);
+      addMapping("ruby on rails", "Ruby");
+      addMapping("ruby on rails", tech);
+    } else {
+      addWordPattern(escapeRegExp(tech), tech.length);
+      addMapping(tech.toLowerCase(), tech);
+    }
+  }
+
+  // Order longer alternatives before shorter prefixes (e.g., "Ruby on Rails" before "Ruby")
+  wordBoundaryPatterns.sort((a, b) => b.sortLength - a.sortLength);
+  symbolBoundaryPatterns.sort((a, b) => b.sortLength - a.sortLength);
+
+  const branches: string[] = [];
+  if (wordBoundaryPatterns.length > 0) {
+    branches.push(`(?:${wordBoundaryPatterns.map((p) => p.pattern).join("|")})\\b`);
+  }
+  if (symbolBoundaryPatterns.length > 0) {
+    branches.push(`(?:${symbolBoundaryPatterns.map((p) => p.pattern).join("|")})(?=[^\\w]|$)`);
+  }
+
+  // Leading \b applies to all branches (every catalog entry starts with a \w character),
+  // matching both start-of-string and non-word boundaries without consuming preceding chars.
+  const regex = new RegExp(`\\b(?:${branches.join("|")})`, "gi");
+  const caseSensitiveKeys = new Map<string, string>([["go", "Go"]]);
+
+  return { regex, lookupMap, caseSensitiveKeys };
+}
+
+const PRECOMPILED_TECH_MATCHER = buildTechMatcher(COMMON_TECH_CATALOG);
+
 export function extractTechnologies(text: string, additionalSkills: string[] = []): string[] {
   const found = new Set<string>();
 
-  for (const tech of COMMON_TECH_CATALOG) {
-    let regex: RegExp;
-    if (tech === "C++") {
-      regex = /(?:^|[^\w])C\+\+(?=[^\w]|$)/i;
-    } else if (tech === "C#") {
-      regex = /(?:^|[^\w])C#(?=[^\w]|$)/i;
-    } else if (tech === "Go") {
-      regex = /\bGo\b/;
-    } else if (tech === "Next.js") {
-      regex = /\bNext(?:\.js)?\b/i;
-    } else if (tech === "Node.js") {
-      regex = /\bNode(?:\.js)?\b/i;
-    } else if (tech === "Vue" || tech === "Vue.js") {
-      regex = /\bVue(?:\.js)?\b/i;
-    } else if (tech === "PostgreSQL" || tech === "Postgres") {
-      regex = /\bPostgres(?:QL)?\b/i;
-    } else if (tech === "Tailwind CSS" || tech === "Tailwind") {
-      regex = /\bTailwind(?:\s*CSS)?\b/i;
-    } else if (tech === "GitHub Actions") {
-      regex = /\bGitHub\s+Actions\b/i;
-    } else if (tech === "CI/CD") {
-      regex = /\bCI\/CD\b/i;
-    } else {
-      const escaped = tech.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      regex = new RegExp(`\\b${escaped}\\b`, "i");
+  if (text) {
+    const { regex, lookupMap, caseSensitiveKeys } = PRECOMPILED_TECH_MATCHER;
+    regex.lastIndex = 0;
+
+    let matchedMask: Uint8Array | null = null;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      const raw = match[0];
+      const lower = raw.toLowerCase();
+      const exactRequired = caseSensitiveKeys.get(lower);
+      if (exactRequired !== undefined && raw !== exactRequired) {
+        continue;
+      }
+
+      const indices = lookupMap.get(lower) ?? lookupMap.get(lower.replace(/\s+/g, " "));
+      if (!indices) continue;
+
+      if (!matchedMask) {
+        matchedMask = new Uint8Array(COMMON_TECH_CATALOG.length);
+      }
+      for (let i = 0; i < indices.length; i++) {
+        matchedMask[indices[i]] = 1;
+      }
     }
 
-    if (regex.test(text)) {
-      found.add(tech);
+    if (matchedMask) {
+      for (let i = 0; i < COMMON_TECH_CATALOG.length; i++) {
+        if (matchedMask[i]) {
+          found.add(COMMON_TECH_CATALOG[i]);
+        }
+      }
     }
   }
 

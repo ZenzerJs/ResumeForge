@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test.describe("Phase 4 BYOK AI Gateway Settings UI", () => {
   test.beforeEach(async ({ page }) => {
+    await page.route("**/api/auth/security", route => route.fulfill({status:401,json:{success:false}}));
     await page.goto("/settings");
   });
 
@@ -16,245 +17,112 @@ test.describe("Phase 4 BYOK AI Gateway Settings UI", () => {
     expect(customOptionText).toContain("Custom OpenAI-compatible endpoint");
   });
 
-  test("handles key entry and test connection interaction safely", async ({ page }) => {
-    const fakeKey = "sk-proj-testkey1234567890abcdef";
-
-    // Select OpenAI to test password input
+  test("default key is tab-only, never prefilled, and sent only to its saved endpoint", async ({ page }) => {
+    const key = "fixture-tab-openai";
+    const submissions: unknown[] = [];
+    await page.route("**/api/ai/test-connection", route => {
+      submissions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { success: true, message: "Fixture connection verified." } });
+    });
     await page.selectOption("#provider-select", "openai");
-
-    // Fill in API key
-    await page.fill("#api-key-input", fakeKey);
-
-    // Verify key input type is password
+    await page.getByTestId("advanced-settings-disclosure").locator("summary").click();
+    await page.fill("#base-url-input", "https://fixture.example/v1");
+    await page.fill("#api-key-input", key);
     await expect(page.locator("#api-key-input")).toHaveAttribute("type", "password");
-
-    // Click test connection button
-    await page.click("#test-connection-btn");
-
-    // Wait for response banner to appear
-    const banner = page.locator("#test-result-banner");
-    await expect(banner).toBeVisible({ timeout: 15000 });
-
-    // Assert raw key is NEVER present in page text/DOM output
-    const pageText = await page.innerText("body");
-    expect(pageText).not.toContain(fakeKey);
-  });
-
-  test("saves and encrypts Gemini key in IndexedDB without plaintext leakage", async ({ page }) => {
-    const rawGeminiKey = "AIzaSyTestKey1234567890abcdef";
-
-    // Select Gemini
-    await page.selectOption("#provider-select", "gemini");
-    await expect(page.locator("#model-input")).toHaveValue("gemini-3.8-flash");
-
-    // Enter key
-    await page.fill("#api-key-input", rawGeminiKey);
-
-    // Wait for vault status indicator
-    const vaultStatus = page.locator('[data-testid="vault-status"]');
-    await expect(vaultStatus).toBeVisible();
-    await expect(vaultStatus).toContainText("Key encrypted in browser IndexedDB");
-
-    // Assert neither raw key nor JWK master key is stored in localStorage
-    const legacyStored = await page.evaluate(() => ({
-      key: localStorage.getItem("rf_byok_key_gemini"),
-      master: localStorage.getItem("rf_vault_master_key"),
-    }));
-    expect(legacyStored.key).toBeNull();
-    expect(legacyStored.master).toBeNull();
-
-    // Assert key is stored encrypted in IndexedDB with a non-extractable CryptoKey
-    const idbRecord = await page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open("resumeforge-byok-vault", 1);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const tx = db.transaction(["keys", "secrets"], "readonly");
-      const master = await new Promise<CryptoKey | undefined>((resolve, reject) => {
-        const req = tx.objectStore("keys").get("master");
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const secret = await new Promise<{ payload?: string } | undefined>((resolve, reject) => {
-        const req = tx.objectStore("secrets").get("gemini");
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      db.close();
-      return {
-        extractable: master ? master.extractable : null,
-        payload: secret?.payload ?? null,
-      };
-    });
-    expect(idbRecord.extractable).toBe(false);
-    expect(idbRecord.payload).toBeTruthy();
-    expect(idbRecord.payload).not.toContain(rawGeminiKey);
-    expect(idbRecord.payload).toContain(":");
-
-    // Assert raw key is NOT stored in resumeforge_ai_settings
-    const settingsRaw = await page.evaluate(() => localStorage.getItem("resumeforge_ai_settings"));
-    if (settingsRaw) {
-      expect(settingsRaw).not.toContain(rawGeminiKey);
-    }
-  });
-
-  test("switching providers updates active model and vault retrieval", async ({ page }) => {
-    // 1. Configure Gemini
-    await page.selectOption("#provider-select", "gemini");
-    await page.fill("#api-key-input", "AIzaSyGeminiKey999");
-    await expect(page.locator("#model-input")).toHaveValue("gemini-3.8-flash");
-
-    // 2. Switch to Groq
-    await page.selectOption("#provider-select", "groq");
-    await expect(page.locator("#model-input")).toHaveValue("llama-3.3-70b-versatile");
-    // Initially empty
+    await page.getByTestId("save-key-btn").click();
     await expect(page.locator("#api-key-input")).toHaveValue("");
-
-    // Save Groq key
-    await page.fill("#api-key-input", "gsk-groqkey888");
-
-    // 3. Switch to Ollama
-    await page.selectOption("#provider-select", "ollama");
-    await expect(page.locator("#model-input")).toHaveValue("llama3");
-    await expect(page.locator('[data-testid="ollama-endpoint"]')).toHaveValue("http://localhost:11434");
-    await expect(page.locator('[data-testid="vault-status"]')).toContainText("Local daemon endpoint");
-
-    // 4. Switch back to Gemini and assert retrieved decrypted key
-    await page.selectOption("#provider-select", "gemini");
-    await expect(page.locator("#model-input")).toHaveValue("gemini-3.8-flash");
-    await expect(page.locator("#api-key-input")).toHaveValue("AIzaSyGeminiKey999");
-
-    // 5. Switch back to Groq and assert retrieved decrypted key
-    await page.selectOption("#provider-select", "groq");
-    await expect(page.locator("#model-input")).toHaveValue("llama-3.3-70b-versatile");
-    await expect(page.locator("#api-key-input")).toHaveValue("gsk-groqkey888");
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await page.locator("#test-connection-btn").click();
+    await expect.poll(() => submissions.length).toBe(1);
+    expect(submissions[0]).toMatchObject({ provider: "openai", baseUrl: "https://fixture.example/v1", apiKey: key });
+    await page.fill("#base-url-input", "https://second.example/v1");
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    await page.locator("#test-connection-btn").click();
+    await expect(page.locator("#test-result-banner")).toContainText(/Save a key/);
+    expect(submissions).toHaveLength(1);
+    await page.reload();
+    await expect(page.locator("#api-key-input")).toHaveValue("");
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
   });
 
-  test("deleting key purges the vault entry from IndexedDB", async ({ page }) => {
-    await page.selectOption("#provider-select", "gemini");
-    await page.fill("#api-key-input", "AIzaSyDeleteMeKey123");
-    await expect(page.locator('[data-testid="vault-status"]')).toContainText(
-      "Key encrypted in browser IndexedDB"
-    );
-
-    // Verify key exists in IndexedDB vault
-    const beforeVal = await page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open("resumeforge-byok-vault", 1);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const rec = await new Promise<unknown>((resolve, reject) => {
-        const tx = db.transaction(["secrets"], "readonly");
-        const req = tx.objectStore("secrets").get("gemini");
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      db.close();
-      return rec ?? null;
-    });
-    expect(beforeVal).toBeTruthy();
-
-    // Click Clear Key button
-    const clearBtn = page.locator('[data-testid="clear-key-btn"]');
-    await expect(clearBtn).toBeVisible();
-    await clearBtn.click();
-
-    // Key input should be cleared
+  test("remembering a key survives reload for one account, not another; clear is permanent", async ({ page }) => {
+    let account = "synthetic-alice";
+    await page.route("**/api/auth/me", route => route.fulfill({json:{
+      success:true, guest:false, data:{id:account, username:account, email:account+"@example.test"}
+    }}));
+    const key = "fixture-remembered";
+    await page.reload();
+    await page.getByLabel(/Remember this key/).check();
+    await page.fill("#api-key-input", key);
+    await page.getByTestId("save-key-btn").click();
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await page.reload();
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
     await expect(page.locator("#api-key-input")).toHaveValue("");
-
-    // Vault status should reflect no key
-    await expect(page.locator('[data-testid="vault-status"]')).toContainText("No encrypted key in vault");
-
-    // Verify IndexedDB and localStorage entries are removed
-    await expect
-      .poll(async () => {
-        return page.evaluate(async () => {
-          const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = indexedDB.open("resumeforge-byok-vault", 1);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-          });
-          const rec = await new Promise<unknown>((resolve, reject) => {
-            const tx = db.transaction(["secrets"], "readonly");
-            const req = tx.objectStore("secrets").get("gemini");
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-          });
-          db.close();
-          return {
-            idb: rec ?? null,
-            legacy: localStorage.getItem("rf_byok_key_gemini"),
-          };
+    const metadata = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok, bad) => {
+        const r = indexedDB.open("resumeforge-byok-vault-scoped-v2"); r.onsuccess=()=>ok(r.result); r.onerror=()=>bad(r.error);
+      });
+      try {
+        const rows = await new Promise<{ key: CryptoKey; payload: string }[]>((ok,bad)=>{
+          const r = db.transaction("secrets").objectStore("secrets").getAll();
+          r.onsuccess=()=>ok(r.result); r.onerror=()=>bad(r.error);
         });
-      })
-      .toEqual({ idb: null, legacy: null });
-  });
-
-  test("persists encrypted key in IndexedDB across page reload", async ({ page }) => {
-    const persistedKey = "AIzaSyReloadPersistKey987654";
-    await page.selectOption("#provider-select", "gemini");
-    await page.fill("#api-key-input", persistedKey);
-    await expect(page.locator('[data-testid="vault-status"]')).toContainText(
-      "Key encrypted in browser IndexedDB"
-    );
-
-    await page.reload();
-    await expect(page.locator("#api-key-input")).toHaveValue(persistedKey);
-    await expect(page.locator('[data-testid="vault-status"]')).toContainText(
-      "Key encrypted in browser IndexedDB"
-    );
-  });
-
-  test("migrates legacy localStorage vault entries including custom into IndexedDB on reload", async ({ page }) => {
-    await page.evaluate(async () => {
-      await new Promise<void>((resolve, reject) => {
-        const req = indexedDB.deleteDatabase("resumeforge-byok-vault");
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-        req.onblocked = () => resolve();
-      });
-
-      const master = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
-        "encrypt",
-        "decrypt",
-      ]);
-      const jwk = await crypto.subtle.exportKey("jwk", master);
-      localStorage.setItem("rf_vault_master_key", JSON.stringify(jwk));
-
-      const encryptLegacy = async (val: string) => {
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const buf = await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv },
-          master,
-          new TextEncoder().encode(val)
-        );
-        const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
-        return `${toB64(iv)}:${toB64(new Uint8Array(buf))}`;
-      };
-
-      localStorage.setItem("rf_byok_key_custom", await encryptLegacy("sk-custom-migrated-key"));
-      localStorage.setItem(
-        "resumeforge_ai_settings",
-        JSON.stringify({ provider: "custom", model: "llama3", apiKey: "sk-legacy-settings-key" })
-      );
+        return { extractable: rows[0]?.key.extractable, ciphertext: rows[0]?.payload, storage:JSON.stringify(localStorage) };
+      } finally { db.close(); }
     });
-
+    expect(metadata.extractable).toBe(false);
+    expect(metadata.ciphertext).toBeTruthy();
+    expect(JSON.stringify(metadata)).not.toContain(key);
+    account = "synthetic-bob";
     await page.reload();
-    await expect(page.locator("#provider-select")).toHaveValue("custom");
-    await expect(page.locator("#api-key-input")).toHaveValue("sk-custom-migrated-key");
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    account = "synthetic-alice";
+    await page.reload();
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await page.getByTestId("clear-key-btn").click();
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    await expect(page.getByTestId("undo-clear-key-btn")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+  });
 
-    const postMigration = await page.evaluate(() => ({
-      customLegacy: localStorage.getItem("rf_byok_key_custom"),
-      masterJwk: localStorage.getItem("rf_vault_master_key"),
-      settings: JSON.parse(localStorage.getItem("resumeforge_ai_settings") || "{}"),
-    }));
-    expect(postMigration.customLegacy).toBeNull();
-    expect(postMigration.masterJwk).toBeNull();
-    expect(postMigration.settings.provider).toBe("custom");
-    expect(postMigration.settings.model).toBe("llama3");
-    expect(postMigration.settings.apiKey).toBeUndefined();
+  test("signing out in one tab clears a draft and locks the other tab", async ({ context, page }) => {
+    let signedIn = true;
+    await context.route("**/api/auth/me", r => r.fulfill({json:{success:true, guest:!signedIn,
+      data:signedIn ? {id:"synthetic-account", username:"synthetic", email:"test@example.test"} : null}}));
+    await context.route("**/api/auth/logout", r => { signedIn = false; return r.fulfill({json:{success:true}}); });
+    await page.reload();
+    await expect(page.getByLabel(/Remember this key/)).toBeVisible();
+    await page.fill("#api-key-input", "fixture-tab");
+    await page.getByTestId("save-key-btn").click();
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await page.fill("#api-key-input", "unsaved-fixture");
+    const second = await context.newPage();
+    await second.goto("/settings");
+    await expect(second.getByTestId("vault-status")).toContainText("No saved key");
+    await second.getByRole("button", {name:"Sign Out", exact:true}).last().click();
+    await expect(page.locator("#api-key-input")).toHaveValue("");
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    await page.reload();
+    await expect(page.getByLabel(/Remember this key/)).toHaveCount(0);
+    await second.close();
+  });
+
+  test("preserves and ignores legacy credentials and refuses to prefill across providers", async ({ page }) => {
+    await page.evaluate(() => localStorage.setItem("resumeforge_ai_settings", JSON.stringify({provider:"gemini", apiKey:"legacy-fixture"})));
+    await page.reload();
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    await expect(page.locator("#api-key-input")).toHaveValue("");
+    expect(await page.evaluate(() => localStorage.getItem("resumeforge_ai_settings"))).toContain("legacy-fixture");
+    await page.fill("#api-key-input","fixture-new");
+    await page.getByTestId("save-key-btn").click();
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await page.selectOption("#provider-select","groq");
+    await expect(page.getByTestId("vault-status")).toContainText("No saved key");
+    await page.selectOption("#provider-select","gemini");
+    await expect(page.getByTestId("vault-status")).toContainText("Key configured");
+    await expect(page.locator("#api-key-input")).toHaveValue("");
   });
 
   test("shows selected-provider help before key input and clears prior provider help on switch", async ({ page }) => {
@@ -356,7 +224,7 @@ test.describe("Phase 4 BYOK AI Gateway Settings UI", () => {
     await expect(page.locator("#base-url-input")).toHaveValue("https://proxy.example.test/v1");
 
     // Reset to defaults and reload -> Advanced starts collapsed
-    await page.fill("#model-input", "gpt-4o");
+    await page.fill("#model-input", "gpt-4.1");
     await page.fill("#base-url-input", "");
     await page.reload();
     await expect(advanced).not.toHaveAttribute("open", "");

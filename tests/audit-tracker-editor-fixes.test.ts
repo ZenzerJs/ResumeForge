@@ -257,15 +257,15 @@ describe("Tracker, Editor, DSA, and Typst Audit Fixes", () => {
     expect(fetchBlock).toContain("!sessionPayload?.data");
     expect(fetchBlock).toContain('localStorage.getItem("resumeforge_guest_jobs")');
 
-    const tablistStart = src.indexOf('aria-label="Tracker display mode"');
-    const tablistBlock = src.slice(tablistStart, src.indexOf("Kanban Board", tablistStart) + 300);
-    expect(tablistBlock).toContain("onKeyDown=");
-    expect(tablistBlock).toContain("ArrowRight");
-    expect(tablistBlock).toContain("ArrowLeft");
-    expect(tablistBlock).toContain("Home");
-    expect(tablistBlock).toContain("End");
-    expect(tablistBlock).toContain('tabIndex={viewMode === "split" ? 0 : -1}');
-    expect(tablistBlock).toContain('tabIndex={viewMode === "kanban" ? 0 : -1}');
+    expect(src).toContain('from "@/components/ui/tabs"');
+    const tablistStart = src.indexOf("<TabsList");
+    const tablistBlock = src.slice(tablistStart, src.indexOf("</TabsList>", tablistStart) + 12);
+    expect(tablistBlock).toContain('aria-label="Tracker display mode"');
+    expect(tablistBlock).toContain('<TabsTrigger');
+    expect(tablistBlock).toContain('value="split"');
+    expect(tablistBlock).toContain('value="kanban"');
+    expect(src).toContain('<TabsContent value="split"');
+    expect(src).toContain('<TabsContent value="kanban"');
   });
 
   it("10. fetchSessionPayload returns { data: null, guest: false, error: true } on HTTP 502 and network/parse failures without caching errors", async () => {

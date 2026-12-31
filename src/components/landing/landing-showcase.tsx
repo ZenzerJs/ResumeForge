@@ -144,18 +144,6 @@ export function LandingShowcase({
                 <clipPath id="trim">
                   <rect x="154" y="180" width="1740" height="1710" />
                 </clipPath>
-                <filter
-                  id="heroCast"
-                  filterUnits="userSpaceOnUse"
-                  x="820"
-                  y="540"
-                  width="1130"
-                  height="1310"
-                  colorInterpolationFilters="sRGB"
-                >
-                  <feGaussianBlur stdDeviation="8" />
-                  <feOffset dx="-14" dy="26" />
-                </filter>
                 <clipPath id="near">
                   <path d="M0 1560L2048 536V2048H0Z" />
                 </clipPath>
@@ -256,12 +244,11 @@ export function LandingShowcase({
                   href="/landing/hero-5.webp"
                 />
               </g>
-              <g filter="url(#heroCast)" opacity=".47">
+              <g id="heroCast" clipPath="url(#near)" fill="none" stroke="#3a1809">
                 <use
                   href="#wirePaths"
-                  clipPath="url(#near)"
-                  fill="none"
-                  stroke="#3a1809"
+                  transform="translate(-14 26)"
+                  opacity=".34"
                 />
               </g>
               <use href="#strand" clipPath="url(#near)" />
@@ -916,8 +903,8 @@ export function LandingShowcase({
         <div className="spread">
           <div className="book">
             <canvas
-              width="2048"
-              height="1664"
+              width="1024"
+              height="832"
               aria-label="Open leather notebook with five indexed sections"
             ></canvas>
             {topics.map(([name], i) => (

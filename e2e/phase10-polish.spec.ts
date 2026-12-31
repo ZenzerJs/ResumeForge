@@ -141,7 +141,14 @@ test("Landing examples update match scores and turn notebook pages", async ({ pa
   const canvas = page.locator("#built canvas");
   await canvas.scrollIntoViewIfNeeded();
   await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) =>
-    node.getContext("2d")?.getImageData(1200, 900, 1, 1).data[3],
+    node
+      .getContext("2d")
+      ?.getImageData(
+        Math.round((node.width * 1200) / 2048),
+        Math.round((node.height * 900) / 1664),
+        1,
+        1,
+      ).data[3],
   )).toBe(255);
   await page.getByRole("button", { name: "Open Scoring", exact: true }).click();
   await expect(page.locator("#chapter3")).toBeVisible();

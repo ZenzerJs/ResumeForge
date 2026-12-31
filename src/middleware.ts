@@ -2,6 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { clientKey, rateLimit, type RateLimitNamespace } from "@/lib/security/rate-limit";
 import { isMutationMethod, isPublicPath, originAllowed } from "@/lib/security/session";
 import { demoAllowsMutation, isDemoMode } from "@/lib/demo-mode";
+import { appContentPolicy } from "@/lib/security/content-policy";
+
+function continueRequest(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (
+    process.env.NODE_ENV !== "production" ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_vercel/") ||
+    ["/practice/sandbox", "/manifest.webmanifest", "/sitemap.xml", "/robots.txt",
+      "/icon", "/apple-icon", "/opengraph-image", "/favicon.ico"].includes(pathname)
+  ) return NextResponse.next();
+
+  // Next reads the nonce from the *request* CSP to tag its inline hydration scripts.
+  // Overwrite (never trust) the incoming policy and keep nonce-bearing responses out of shared caches.
+  const policy = appContentPolicy(false, btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))));
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", policy);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("Content-Security-Policy", policy);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
 
 export const HEAVY_ENDPOINT_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   "/api/jobs/bulk-import": { limit: 10, windowMs: 60_000 },
@@ -77,7 +99,7 @@ export async function middleware(request: NextRequest) {
         return NextResponse.json({ success: false, error: "Too many sign-in attempts" }, { status: 429 });
       }
     }
-    return NextResponse.next();
+    return continueRequest(request);
   }
 
   if (isMutationMethod(request.method) && !originAllowed(request)) {
@@ -114,11 +136,14 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  return continueRequest(request);
 }
 
 export const config = {
   matcher: [
     "/((?!_next/static|_next/image|wasm/|fonts/|workers/|landing/|studio/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|wasm|mjs|woff2?|ttf|otf)$).*)",
+    // A browser can navigate to a missing static-looking URL (e.g. /missing.svg).
+    // Its HTML 404 still needs a nonce; ordinary asset requests keep their caching.
+    { source: "/:path*", has: [{ type: "header", key: "sec-fetch-dest", value: "document" }] },
   ],
 };

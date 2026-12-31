@@ -94,7 +94,7 @@
 }
 .catalog input[type="search"] {
   width: 100%;
-  border: 1px solid #695b53;
+  border: 1px solid rgb(var(--border-control));
   border-radius: 7px;
   background: #151211;
   height: 44px;

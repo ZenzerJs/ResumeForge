@@ -31,17 +31,29 @@ export function locatePreviewText(
 ): PreviewLocation[] | null {
   const needle = literalPreviewText(anchor);
   if (!needle) return null;
-  const matches: Array<[number, number]> = [];
-  for (let start = 0; start < items.length; start++) {
-    let text = "";
-    for (let end = start; end < items.length; end++) {
-      text = normalize(`${text} ${items[end].text}`);
-      if (text === needle) matches.push([start, end]);
-      if (text.length >= needle.length) break;
+  const pieces = items.map(({ text }) => normalize(text));
+  let match: [number, number] | null = null;
+  for (let start = 0; start < pieces.length; start++) {
+    let offset = 0;
+    for (let end = start; end < pieces.length; end++) {
+      const piece = pieces[end];
+      if (!piece) continue;
+      // Normalization separates successive nonempty PDF items by one space.
+      if (offset > 0) {
+        if (needle[offset] !== " ") break;
+        offset++;
+      }
+      if (!needle.startsWith(piece, offset)) break;
+      offset += piece.length;
+      if (offset === needle.length) {
+        if (match) return null;
+        match = [start, end];
+        break;
+      }
     }
   }
-  if (matches.length !== 1) return null;
-  const [start, end] = matches[0];
+  if (!match) return null;
+  const [start, end] = match;
   return items
     .slice(start, end + 1)
     .map(({ page, left, top, width, height }) => ({
