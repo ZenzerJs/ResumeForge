@@ -188,10 +188,11 @@ describe("per-user application outcomes", () => {
     expect(mismatchRes.status).toBe(400);
 
     // getJobsList edge cases: status array with "ALL", empty array, and multiple statuses
-    const listAllArray = await getJobsList({ userId: userA.user.id, q: "Outcome Co", status: ["ALL"] as any });
+    type JobsListStatus = NonNullable<Parameters<typeof getJobsList>[0]>["status"];
+    const listAllArray = await getJobsList({ userId: userA.user.id, q: "Outcome Co", status: ["ALL"] as unknown as JobsListStatus });
     expect(listAllArray.data.length).toBeGreaterThanOrEqual(1);
 
-    const listEmptyArray = await getJobsList({ userId: userA.user.id, q: "Outcome Co", status: [] as any });
+    const listEmptyArray = await getJobsList({ userId: userA.user.id, q: "Outcome Co", status: [] as unknown as JobsListStatus });
     expect(listEmptyArray.data.length).toBeGreaterThanOrEqual(1);
 
     const listMultiStatus = await getJobsList({ userId: userA.user.id, status: ["APPLIED", "INTERVIEWING"] });

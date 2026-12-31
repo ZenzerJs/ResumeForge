@@ -50,7 +50,7 @@ describe("Backend & Serverless Audit Fixes", () => {
   describe("1. CSP connect-src & static worker/middleware exclusions", () => {
     it("allows browser-side Ollama/local endpoints in CSP connect-src without weakening other directives", async () => {
       const headersConfig = await nextConfig.headers?.();
-      const rootRule = headersConfig?.find((rule) => rule.source === "/:path*");
+      const rootRule = headersConfig?.find((rule) => rule.headers.some((h) => h.key === "Content-Security-Policy"));
       const cspHeader = rootRule?.headers.find((h) => h.key === "Content-Security-Policy")?.value || "";
 
       expect(cspHeader).toContain("connect-src 'self' blob: https://generativelanguage.googleapis.com http://localhost:* http://127.0.0.1:*");
@@ -366,9 +366,9 @@ describe("Backend & Serverless Audit Fixes", () => {
         },
         body: JSON.stringify({ model: "gpt-4o" }),
       });
-      vi.spyOn(brokenReq, "arrayBuffer").mockRejectedValueOnce(new Error("Stream aborted"));
+      vi.spyOn(brokenReq, "body", "get").mockReturnValueOnce(new ReadableStream({ start(controller) { controller.error(new Error("Stream aborted")); } }));
       const proxyRes = await byokProxyPOST(brokenReq);
-      expect(proxyRes.status).toBe(500);
+      expect(proxyRes.status).toBe(400);
     });
 
     it("returns 404 for missing job/variant and 502 for upstream AI failures in cover-letters/generate and qualitative-review", async () => {

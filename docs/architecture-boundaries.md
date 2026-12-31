@@ -2,7 +2,7 @@
 
 | Subsystem | Requirement | Enforcement Mechanism |
 | :--- | :--- | :--- |
-| Worker Boundary | Strictly local, version-coupled bundle | postinstall script + nonce-based CSP (connect-src 'self') |
+| Worker Boundary | Strictly local, version-coupled bundle | postinstall script + same-origin worker asset; see [browser script policy](browser-script-policy.md) |
 | Text Ingestion | Full-width band bypass + dynamic x-gutter clustering | Coordinate histogramming on ?y line bands |
 | Scanned Docs | Zero garbage text or blank items saved | < 50 char/page density check + summary skip report |
 | Deduplication | Tier 1 (Hash), Tier 2 (Jaccard ? [0.82, 1.0)), Tier 3 (Review queue ? [0.60, 0.82)) | Tag-stripped lexical similarity + manual merge UI |

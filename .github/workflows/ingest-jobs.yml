@@ -54,25 +54,48 @@ jobs:
 
           jq -Rs '{rawMarkdown: ., jobType: "Internship"}' raw_feed.md > payload.json
 
-          if ! curl --fail-with-body --silent --show-error \
+          if ! status=$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-delay 5 --retry-all-errors \
             --connect-timeout 15 --max-time 120 \
-            -o "$response" \
+            -o "$response" --write-out '%{http_code}' \
             -X POST "${APP_SYNC_URL%/}/api/jobs/sync-pittcsc" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $JOB_SYNC_SECRET" \
-            --data-binary @payload.json; then
+            --data-binary @payload.json); then
             echo "Ingest sync failed. Check the application logs and retry." | tee -a "$GITHUB_STEP_SUMMARY" >&2
             exit 1
           fi
 
-          if ! jq -e '.success == true and (.processed | type == "number")' "$response" >/dev/null; then
+          if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "Ingest sync returned a non-success HTTP status." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          if ! processed=$(python3 - "$response" 2>/dev/null <<'PY'
+          import json
+          import sys
+
+          def reject_constant(value):
+              raise ValueError("Non-JSON constant")
+
+          def unique_object(items):
+              result = {}
+              for key, value in items:
+                  if key in result:
+                      raise ValueError("Duplicate JSON key")
+                  result[key] = value
+              return result
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              data = json.load(file, parse_constant=reject_constant, object_pairs_hook=unique_object)
+          count = data.get("processed") if type(data) is dict else None
+          if type(data) is not dict or data.get("success") is not True or type(count) is not int or not 0 <= count <= 2**53 - 1:
+              sys.exit(1)
+          print(count)
+          PY
+          ); then
             echo "Ingest sync returned an invalid response." | tee -a "$GITHUB_STEP_SUMMARY" >&2
             exit 1
           fi
 
-          processed=$(jq -r '.processed' "$response")
-          {
-            echo "### Pitt CSC Job Feed Ingestion"
-            echo "Completed at $(date -u +'%Y-%m-%d %H:%M:%S UTC'). Processed ${processed} jobs."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Pitt CSC Job Feed Ingestion: processed $processed jobs." >> "$GITHUB_STEP_SUMMARY"

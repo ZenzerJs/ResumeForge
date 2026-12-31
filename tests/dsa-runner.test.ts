@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { GET as sandboxDocument } from '../src/app/practice/sandbox/route';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   DSA_PROBLEMS,
@@ -9,8 +11,6 @@ import {
   deepEqual,
   sanitizeTypeScriptCode,
   DSA_MAX_STDOUT_CHARS,
-  DSA_SANDBOX_CSP,
-  buildSandboxSrcdoc,
   buildSandboxWorkerSource,
   type DsaExecutionSummary,
 } from '../src/lib/dsa-runner';
@@ -195,19 +195,18 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
       expect(result.errorMessage).toContain('Python runner requires Python runtime or Pyodide environment.');
     });
 
-    it('places strict CSP meta tag before any script in sandbox srcdoc', () => {
-      const srcdoc = buildSandboxSrcdoc('boot-token-123');
-      const cspIndex = srcdoc.indexOf('<meta http-equiv="Content-Security-Policy"');
-      const scriptIndex = srcdoc.indexOf('<script>');
-      expect(cspIndex).toBeGreaterThan(-1);
-      expect(scriptIndex).toBeGreaterThan(cspIndex);
-      expect(DSA_SANDBOX_CSP).toContain("default-src 'none'");
-      expect(DSA_SANDBOX_CSP).toContain("connect-src 'none'");
-      expect(DSA_SANDBOX_CSP).toContain("frame-src 'none'");
-      expect(DSA_SANDBOX_CSP).toContain("form-action 'none'");
-      expect(DSA_SANDBOX_CSP).toContain("base-uri 'none'");
-      expect(DSA_SANDBOX_CSP).toContain('worker-src blob:');
-      expect(() => buildSandboxSrcdoc('bad<script>token')).toThrow(/Invalid sandbox bootstrap token/);
+    it('binds the isolated document policy to the exact trusted bootstrap script', async () => {
+      const response = sandboxDocument();
+      const policy = response.headers.get('content-security-policy')!;
+      const script = (await response.text()).match(/<script>([\s\S]+)<\/script>/)![1];
+      const hash = createHash('sha256').update(script).digest('base64');
+      expect(policy).toContain(`script-src 'sha256-${hash}' 'unsafe-eval'`);
+      for (const directive of ["default-src 'none'", "connect-src 'none'", "frame-src 'none'",
+        "frame-ancestors 'self'", "form-action 'none'", "base-uri 'none'", "worker-src blob:", "sandbox allow-scripts"]) {
+        expect(policy.split('; ')).toContain(directive);
+      }
+      expect(policy).not.toContain('allow-same-origin');
+      expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN');
     });
   });
 
@@ -217,11 +216,11 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
       vi.useRealTimers();
     });
 
-    function installDomSandboxMock() {
+    function installDomSandboxMock(delayReadyMs = 0) {
       const windowListeners = new Map<string, Set<(e: MessageEvent) => void>>();
       const createdIframes: Array<{
         attrs: Record<string, string>;
-        srcdoc: string;
+        src: string;
         removed: boolean;
         tabIndex: number;
         style: Record<string, string>;
@@ -252,15 +251,18 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
       const mockDocument = {
         body: {
           appendChild: vi.fn((iframe: (typeof createdIframes)[number]) => {
-            const match = iframe.srcdoc.match(/BOOTSTRAP_TOKEN = "([^"]+)"/);
+            const match = iframe.src.match(/^\/practice\/sandbox#([A-Za-z0-9-]+)$/);
             const bootstrapToken = match ? match[1] : '';
-            queueMicrotask(() => {
+            const sendReady = () => {
               const evt = {
                 source: iframe.contentWindow,
+                origin: 'null',
                 data: { type: 'dsa:ready', bootstrapToken },
               } as unknown as MessageEvent;
               windowListeners.get('message')?.forEach((fn) => fn(evt));
-            });
+            };
+            if (delayReadyMs) setTimeout(sendReady, delayReadyMs);
+            else queueMicrotask(sendReady);
           }),
         },
         createElement: vi.fn((tag: string) => {
@@ -269,7 +271,7 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
           const listeners = new Map<string, Set<() => void>>();
           const iframe = {
             attrs,
-            srcdoc: '',
+            src: '',
             removed: false,
             tabIndex: 0,
             style: {} as Record<string, string>,
@@ -335,7 +337,8 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
       const iframe = createdIframes[0];
       expect(iframe.attrs.sandbox).toBe('allow-scripts');
       expect(iframe.attrs.sandbox).not.toContain('allow-same-origin');
-      expect(iframe.srcdoc).not.toContain(userCode);
+      expect(iframe.src).toMatch(/^\/practice\/sandbox#[A-Za-z0-9-]+$/);
+      expect(iframe.src).not.toContain(userCode);
       expect(iframe.contentWindow.postMessage).toHaveBeenCalledTimes(1);
 
       const [postedMsg, targetOrigin, transfer] = iframe.contentWindow.postMessage.mock.calls[0];
@@ -417,6 +420,28 @@ describe('WS9 DSA Engine & Problem Catalog', () => {
       expect(result.status).toBe('Runtime Error');
       expect(result.errorMessage).toMatch(/invalid execution summary/i);
       expect(createdIframes[0].removed).toBe(true);
+    });
+
+    it('starts the execution budget after a slow sandbox document becomes ready', async () => {
+      vi.useFakeTimers();
+      const { createdIframes } = installDomSandboxMock(1000);
+      const pending = executeDsaCode({ problem: twoSumProblem, language: 'javascript',
+        code: 'function twoSum() {}', timeoutMs: 250 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(createdIframes[0].contentWindow.postMessage).toHaveBeenCalledTimes(1);
+      expect(createdIframes[0].removed).toBe(false);
+      await vi.advanceTimersByTimeAsync(250);
+      expect((await pending).status).toBe('Time Limit Exceeded');
+    });
+
+    it('reports a missing sandbox as a load failure, not an algorithm timeout', async () => {
+      vi.useFakeTimers();
+      const { createdIframes } = installDomSandboxMock(20_000);
+      const pending = executeDsaCode({ problem: twoSumProblem, language: 'javascript',
+        code: 'function twoSum() {}', timeoutMs: 250 });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await pending).errorMessage).toMatch(/sandbox did not load/i);
+      expect(createdIframes[0].contentWindow.postMessage).not.toHaveBeenCalled();
     });
 
     it('terminates on timeout, sends dsa:abort, and cleans up DOM/channel resources', async () => {

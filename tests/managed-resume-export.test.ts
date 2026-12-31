@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import { buildResumeDocument, renderResumeDocument } from "@/lib/typst/resume-document";
+import { assertLayoutExportReady, buildResumeDocument, parseManagedResume, renderResumeDocument } from "@/lib/typst/resume-document";
 import { classifyPdfTextFallback } from "@/lib/pdf/parser";
 import { cleanTypstToText } from "@/lib/export/zip";
 import { generateAtsDocx } from "@/lib/export/docx";
@@ -52,17 +52,40 @@ describe("managed resume text exports", () => {
     const changed = source.replace("Supported systems", "#unknown[Supported systems]");
     expect(() => cleanTypstToText(changed)).toThrow(/unsupported Typst/);
   });
-  it("preserves links-only source data after a patch and rejects malformed link data", () => {
-    const edited = source.replace("Supported systems", "Improved systems");
+  it("preserves a visible annotation link after a patch and rejects malformed link data", () => {
+    const withLabel = raw.replace("- Supported systems", "- Supported systems | Portfolio");
+    const visible = renderResumeDocument(
+      buildResumeDocument(withLabel, classifyPdfTextFallback(withLabel)),
+      "comfortable",
+      [{ url: "https://example.com/portfolio", label: "Portfolio" }],
+    );
+    expect(visible).toContain('#link("https://example.com/portfolio")[Portfolio]');
+    expect(visible).not.toContain("@layout-v2-link-placement-required");
+    const edited = visible.replace("Supported systems", "Improved systems");
+    expect(parseManagedResume(edited)).toBeNull();
     expect(cleanTypstToText(edited)).toContain("https://example.com/portfolio");
     expect(cleanTypstToText(edited)).not.toContain("Supported systems");
     const malformed = edited.replace(/^\/\/ @resume-links-v2 .+$/m, "// @resume-links-v2 invalid!");
     expect(() => cleanTypstToText(malformed)).toThrow(/malformed PDF link data/);
   });
+  it("retains unplaced annotations in canonical recovery, not in an edited visible export", async () => {
+    expect(parseManagedResume(source)).not.toBeNull();
+    expect(source).toContain("@layout-v2-link-placement-required");
+    expect(cleanTypstToText(source)).toContain("https://example.com/portfolio");
+    const edited = source.replace("Supported systems", "Improved systems");
+    expect(parseManagedResume(edited)).toBeNull();
+    expect(cleanTypstToText(edited)).not.toContain("https://example.com/portfolio");
+    const zip = await JSZip.loadAsync(await generateAtsDocx(edited));
+    expect(await zip.file("word/document.xml")!.async("string")).not.toContain("https://example.com/portfolio");
+    expect(() => assertLayoutExportReady(edited, { source: edited, pages: 1 }))
+      .toThrow(/Place the unresolved PDF links/);
+  });
   it("exports a patched shared starter with contacts, skills, and a verified annotation link", async () => {
     const starter = readFileSync("public/templates/starter-resume.typ", "utf8");
     const model = parseTypstToStructuredModel(starter);
-    const managed = renderResumeDocument(legacyFormToResumeDocument(model), "comfortable", [{ url: "https://example.com/work", label: "Portfolio" }]);
+    const managed = renderResumeDocument(legacyFormToResumeDocument(model), "comfortable", [{ url: "https://example.com/work", label: "ResumeForge" }]);
+    expect(managed).toContain('#link("https://example.com/work")[ResumeForge]');
+    expect(managed).not.toContain("@layout-v2-link-placement-required");
     const bullet = managed.match(/^- .+$/m)?.[0];
     expect(bullet).toBeTruthy();
     expect(managed).toContain("#box[");

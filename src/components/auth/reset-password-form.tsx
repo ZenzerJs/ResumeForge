@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
+import { Input } from "@/components/ui/input";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import { validateSignupPasswords } from "@/components/auth/login-form";
 import { authClient } from "@/lib/auth/auth-client";
@@ -147,7 +148,7 @@ export function ResetPasswordForm() {
               New Password
             </label>
             <div className="relative">
-              <input
+              <Input
                 id="reset-new-password"
                 name="newPassword"
                 type={showPassword ? "text" : "password"}
@@ -161,7 +162,7 @@ export function ResetPasswordForm() {
                   if (error) setError(null);
                 }}
                 placeholder="Minimum 8 characters"
-                className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="h-11 bg-input pl-10 pr-12 focus-visible:border-ring"
               />
               <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <button
@@ -183,7 +184,7 @@ export function ResetPasswordForm() {
               Confirm New Password
             </label>
             <div className="relative">
-              <input
+              <Input
                 id="reset-confirm-password"
                 name="confirmPassword"
                 type={showConfirm ? "text" : "password"}
@@ -197,7 +198,7 @@ export function ResetPasswordForm() {
                   if (error) setError(null);
                 }}
                 placeholder="Re-enter your new password"
-                className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="h-11 bg-input pl-10 pr-12 focus-visible:border-ring"
               />
               <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <button

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCredentialFreeBaseUrl } from "./provider-url";
 
 export const ProviderTypeSchema = z.enum(["openai", "anthropic", "gemini", "groq", "ollama", "custom"]);
 export type ProviderType = z.infer<typeof ProviderTypeSchema>;
@@ -19,7 +20,7 @@ export const ProviderConfigSchema = z
   .object({
     provider: ProviderTypeSchema,
     apiKey: z.string().optional(),
-    baseUrl: z.string().optional(),
+    baseUrl: z.string().refine(value => !value.trim() || isCredentialFreeBaseUrl(value), "Base URL must not include credentials, a query or a fragment.").optional(),
     model: z.string().optional(),
   })
   .superRefine((data, ctx) => {

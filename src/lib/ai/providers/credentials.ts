@@ -11,14 +11,13 @@ export function isServerManagedLocalConfig(config: ProviderConfig): boolean {
   return SERVER_MANAGED_LOCAL_CONFIGS.has(config);
 }
 
-function originOf(raw: string | undefined): string | null {
+function endpointOf(raw: string | undefined): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
   try {
-    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    const parsed = new URL(withProto);
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) return null;
-    return parsed.origin;
+    const parsed = new URL(trimmed);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || trimmed.includes("?") || trimmed.includes("#")) return null;
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "");
   } catch {
     return null;
   }
@@ -30,13 +29,12 @@ export interface ProviderCredentialInput {
   envApiKey?: string;
   envBaseUrl?: string;
   defaultBaseUrl: string;
-  officialHosts: string[];
   allowDefaultLocalhost?: boolean;
 }
 
 /**
- * Server env API keys attach only to trusted origins, including scheme and port.
- * A request-supplied baseUrl on a different origin must bring its own apiKey.
+ * A client key defaults to its provider, never to a server-only override.
+ * A server key attaches only to its configured base URL (scheme, port and path).
  */
 export function resolveProviderCredentialsWithHostPolicy(
   input: ProviderCredentialInput
@@ -45,21 +43,12 @@ export function resolveProviderCredentialsWithHostPolicy(
   const clientBase = input.configBaseUrl?.trim() || undefined;
   const envKey = isDemoMode() ? undefined : input.envApiKey?.trim() || undefined;
   const envBase = isDemoMode() ? undefined : input.envBaseUrl?.trim() || undefined;
-  const baseUrl = (clientBase || envBase || input.defaultBaseUrl).replace(/\/+$/, "");
+  const baseUrl = (clientBase || (!clientKey && envBase) || input.defaultBaseUrl).replace(/\/+$/, "");
 
-  const trusted = new Set(input.officialHosts.map(originOf).filter((origin) => origin !== null));
-  const envOrigin = originOf(envBase);
-  const defaultOrigin = originOf(input.defaultBaseUrl);
-  if (envOrigin) trusted.add(envOrigin);
-  if (defaultOrigin) trusted.add(defaultOrigin);
-
-  let apiKey = clientKey;
-  if (!apiKey) {
-    const clientOrigin = originOf(clientBase);
-    if (!clientBase || (clientOrigin !== null && trusted.has(clientOrigin))) {
-      apiKey = envKey;
-    }
-  }
+  // A deployment key belongs to one endpoint, not the union of the official
+  // origin and a deployment override. Include the path for multi-tenant relays.
+  const trusted = endpointOf(envBase || input.defaultBaseUrl);
+  const apiKey = clientKey || (trusted && endpointOf(baseUrl) === trusted ? envKey : undefined);
 
   // Only allow development loopback for server-configured local providers, never caller-selected URLs.
   const isServerLocal = !clientBase && (Boolean(envBase) || Boolean(input.allowDefaultLocalhost));

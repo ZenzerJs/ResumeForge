@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     if (!userId) {
       return NextResponse.json({ success: true, guest: true, data: [] });
     }
-    const evidenceItems = await getEvidenceItems(undefined, userId);
+    const evidenceItems = await getEvidenceItems("verified", userId);
     const matches = matchEvidenceToRequirements(evidenceItems, validation.data);
 
     return NextResponse.json({ success: true, data: matches });

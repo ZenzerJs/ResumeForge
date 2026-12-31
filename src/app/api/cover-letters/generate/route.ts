@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
 
     // Gather active evidence items and master resume in parallel
     const [evidenceItems, master] = await Promise.all([
-      getEvidenceItems(undefined, userId),
+      getEvidenceItems("active", userId),
       getMasterResume(userId),
     ]);
     const { activeEvidenceItems, activeEvidenceIds, resolvedCandidateName } =

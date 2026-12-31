@@ -1,7 +1,7 @@
 /**
  * Browser-native Web Crypto API (AES-GCM) encrypted vault for BYOK API keys.
- * Uses a non-extractable AES-GCM CryptoKey and encrypted key records stored in IndexedDB,
- * falling back to memory-only storage when IndexedDB is unavailable.
+ * Keys stay in tab memory by default. Only explicit account-level opt-in writes
+ * a non-extractable AES-GCM CryptoKey and its ciphertext to IndexedDB.
  */
 
 import { DEFAULT_MODELS, normalizeGeminiModel } from "@/lib/ai/model-defaults";
@@ -10,15 +10,14 @@ export { DEFAULT_MODELS };
 
 export type ByokProvider = "gemini" | "openai" | "anthropic" | "groq" | "ollama" | "custom";
 
-const VAULT_DB_NAME = "resumeforge-byok-vault";
+// Never open the unscoped v1 database or auto-adopt credentials from it.
+const VAULT_DB_NAME = "resumeforge-byok-vault-scoped-v2";
 const VAULT_DB_VERSION = 1;
-const STORE_KEYS = "keys";
 const STORE_SECRETS = "secrets";
-const MASTER_KEY_ID = "master";
 
-const LEGACY_VAULT_MASTER_KEY_STORAGE = "rf_vault_master_key";
-const LEGACY_VAULT_KEY_PREFIX = "rf_byok_key_";
-const SETTINGS_STORAGE_KEY = "resumeforge_ai_settings";
+const SETTINGS_PREFIX = "resumeforge_ai_settings:v2:";
+const LOCK_MARKER = "resumeforge:byok-session-boundary";
+export const VAULT_LOCK_EVENT = "resumeforge:byok-lock";
 
 export const BYOK_UPDATED_EVENT = "resumeforge:byok-updated";
 
@@ -34,7 +33,6 @@ export interface StoredAiSettings {
   baseUrl?: string;
   baseUrls?: Record<string, string>;
   verifiedProviders?: Record<string, boolean>;
-  apiKey?: string;
 }
 
 const KNOWN_PROVIDERS: readonly ByokProvider[] = [
@@ -48,43 +46,112 @@ const KNOWN_PROVIDERS: readonly ByokProvider[] = [
 
 interface VaultSecretRecord {
   provider: string;
+  endpoint: string;
+  key: CryptoKey;
   payload: string;
-  updatedAt: number;
+  revision: string;
 }
 
-let vaultQueue: Promise<unknown> = Promise.resolve();
-let initialized = false;
-let storageMode: "idb" | "memory" = "idb";
-let cachedDb: IDBDatabase | null = null;
-let cachedMasterKey: CryptoKey | null = null;
-let cachedWindowRef: unknown = undefined;
-let cachedIdbRef: unknown = undefined;
-const memorySecrets = new Map<string, string>();
-
-export function __resetByokVaultForTests(): void {
-  if (cachedDb) {
-    try {
-      cachedDb.close();
-    } catch {
-      // Ignore close errors
-    }
-  }
-  initialized = false;
-  storageMode = "idb";
-  cachedDb = null;
-  cachedMasterKey = null;
-  cachedWindowRef = undefined;
-  cachedIdbRef = undefined;
+type VaultScope = { owner: string; generation: number; marker: string };
+let owner: string | null = null;
+let generation = 0;
+let loggingOut = false;
+let pendingScope: { generation: number; marker: string; result: Promise<VaultScope | null> } | null = null;
+let listenerWindow: Window | undefined;
+const memorySecrets = new Map<string, { endpoint: string; value: string; revision: string }>();
+function resetSecrets() {
+  owner = null;
+  pendingScope = null;
+  generation++;
   memorySecrets.clear();
 }
-
-function enqueueVaultOp<T>(fn: () => Promise<T>): Promise<T> {
-  const next = vaultQueue.then(fn, fn);
-  vaultQueue = next.then(
-    () => undefined,
-    () => undefined
-  );
-  return next;
+export function __resetByokVaultForTests() {
+  resetSecrets();
+  loggingOut = false;
+}
+function syncLock() {
+  resetSecrets();
+  window.dispatchEvent?.(new Event(VAULT_LOCK_EVENT));
+}
+function ensureListeners() {
+  if (listenerWindow === window || !window.addEventListener) return;
+  listenerWindow = window;
+  window.addEventListener("storage", (e) => {
+    if (e.key === LOCK_MARKER || e.key === null) syncLock();
+  });
+  window.addEventListener("pagehide", syncLock);
+  window.addEventListener("resumeforge:session-updated", syncLock);
+}
+function readMarker(key: string) {
+  try { return getLocalStorage()?.getItem(key) || ""; } catch { return ""; }
+}
+export function lockForLogout(pending: boolean) {
+  loggingOut = pending;
+  syncLock();
+  try {
+    getLocalStorage()?.setItem(LOCK_MARKER, (pending ? "logout:" : "done:") + Date.now() + ":" + crypto.randomUUID());
+  } catch { /* Authentication is still checked before every secret use. */ }
+}
+// Only the session endpoint establishes ownership, never persisted settings or the UI cache.
+function currentScope(): Promise<VaultScope | null> {
+  if (!isBrowser() || loggingOut) return Promise.resolve(null);
+  const marker = readMarker(LOCK_MARKER);
+  if (pendingScope && pendingScope.generation === generation && pendingScope.marker === marker) return pendingScope.result;
+  const result = verifyScope();
+  pendingScope = { generation, marker, result };
+  void result.finally(() => { if (pendingScope?.result === result) pendingScope = null; });
+  return result;
+}
+async function verifyScope(): Promise<VaultScope | null> {
+  if (!isBrowser() || loggingOut) return null;
+  ensureListeners();
+  const before = generation;
+  const marker = readMarker(LOCK_MARKER);
+  // An interrupted logout must not permanently strand the browser. A fresh
+  // server decision is still mandatory once this short cross-tab lease expires.
+  if (marker.startsWith("logout:") && Date.now() - Number(marker.split(":")[1]) < 30_000) return null;
+  try {
+    const res = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin", redirect: "error" });
+    const data = res.ok ? await res.json() : null;
+    if (before !== generation || readMarker(LOCK_MARKER) !== marker || loggingOut) return null;
+    const next = !data || data.success === false || data.error ? null : typeof data?.data?.id === "string" && data.data.id && data.guest !== true
+      ? "account:" + data.data.id
+      : data?.guest === true && data.data === null ? "guest" : null;
+    if (next !== owner) {
+      const previous = owner;
+      if (previous) resetSecrets();
+      owner = next;
+      if (previous && window.dispatchEvent) window.dispatchEvent(new Event(VAULT_LOCK_EVENT));
+    }
+    return next ? { owner: next, generation, marker } : null;
+  } catch {
+    if (generation === before) resetSecrets();
+    return null;
+  }
+}
+function unchanged(scope: VaultScope) {
+  return !loggingOut && scope.owner === owner && scope.generation === generation &&
+    scope.marker === readMarker(LOCK_MARKER);
+}
+export function settingsStorageKey(expectedOwner?: string) {
+  return owner && (!expectedOwner || owner === expectedOwner) ? SETTINGS_PREFIX + owner : null;
+}
+function boundEndpoint(provider: string, url = ""): string | null {
+  if (!KNOWN_PROVIDERS.includes(provider as ByokProvider)) return null;
+  if (!providerSupportsBaseUrl(provider)) return url.trim() ? null : "default";
+  const input = url.trim();
+  if (!input) return provider === "custom" ? null : "default";
+  try {
+    const parsed = new URL(input);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+    if ((parsed.protocol !== "https:" && !(local && parsed.protocol === "http:")) ||
+        parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+    return parsed.href.replace(/\/+$/, "");
+  } catch { return null; }
+}
+function configuredEndpoint(provider: string, settings = readStoredAiSettings()) {
+  return providerSupportsBaseUrl(provider) ?
+    (settings.baseUrls?.[provider] ?? (settings.provider === provider ? settings.baseUrl : "") ?? "") : "";
 }
 
 function isBrowser(): boolean {
@@ -114,7 +181,9 @@ export function readStoredAiSettings(): StoredAiSettings {
   const storage = getLocalStorage();
   if (!storage) return {};
   try {
-    const raw = storage.getItem(SETTINGS_STORAGE_KEY);
+    const slot = settingsStorageKey();
+    if (!slot) return {};
+    const raw = storage.getItem(slot);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object" ? (parsed as StoredAiSettings) : {};
@@ -149,8 +218,10 @@ export function markProviderConnectionStatus(provider: string, ok: boolean | nul
   }
 
   try {
+    const slot = settingsStorageKey();
+    if (!slot) return;
     storage.setItem(
-      SETTINGS_STORAGE_KEY,
+      slot,
       JSON.stringify({
         ...current,
         verifiedProviders: nextVerified,
@@ -256,9 +327,6 @@ function openVaultDatabase(): Promise<IDBDatabase> {
     const request = idb.open(VAULT_DB_NAME, VAULT_DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_KEYS)) {
-        db.createObjectStore(STORE_KEYS);
-      }
       if (!db.objectStoreNames.contains(STORE_SECRETS)) {
         db.createObjectStore(STORE_SECRETS, { keyPath: "provider" });
       }
@@ -269,380 +337,102 @@ function openVaultDatabase(): Promise<IDBDatabase> {
   });
 }
 
-interface LegacyPlaintexts {
-  providerKeys: Map<string, string>;
-  discoveredLegacyVaultProviders: string[];
-  hadLegacySettingsApiKey: boolean;
-  legacySettingsProvider: string | null;
-  hasLegacyMasterJwk: boolean;
-}
-
-async function readLegacyLocalStorage(): Promise<LegacyPlaintexts> {
-  const result: LegacyPlaintexts = {
-    providerKeys: new Map(),
-    discoveredLegacyVaultProviders: [],
-    hadLegacySettingsApiKey: false,
-    legacySettingsProvider: null,
-    hasLegacyMasterJwk: false,
-  };
-
-  const storage = getLocalStorage();
-  if (!storage) return result;
-
-  const candidateProviders = new Set<string>(KNOWN_PROVIDERS);
-  if (typeof storage.length === "number" && typeof storage.key === "function") {
-    for (let i = 0; i < storage.length; i++) {
-      const k = storage.key(i);
-      if (k && k.startsWith(LEGACY_VAULT_KEY_PREFIX)) {
-        candidateProviders.add(k.slice(LEGACY_VAULT_KEY_PREFIX.length));
-      }
-    }
-  }
-
-  let legacyKey: CryptoKey | null = null;
-  const storedJwk = storage.getItem(LEGACY_VAULT_MASTER_KEY_STORAGE);
-  if (storedJwk) {
-    result.hasLegacyMasterJwk = true;
-    try {
-      const jwk = JSON.parse(storedJwk);
-      legacyKey = await crypto.subtle.importKey(
-        "jwk",
-        jwk,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["decrypt"]
-      );
-    } catch {
-      legacyKey = null;
-    }
-  }
-
-  for (const provider of candidateProviders) {
-    const encrypted = storage.getItem(`${LEGACY_VAULT_KEY_PREFIX}${provider}`);
-    if (!encrypted) continue;
-    result.discoveredLegacyVaultProviders.push(provider);
-    if (legacyKey) {
-      const decrypted = await decryptWithKey(legacyKey, encrypted);
-      if (decrypted && decrypted.trim()) {
-        result.providerKeys.set(provider, decrypted.trim());
-      }
-    }
-  }
-
+// Each durable record contains its own non-extractable key and ciphertext, written
+// together in one transaction. Concurrent tabs cannot overwrite a shared master key.
+type SaveOptions = { baseUrl?: string; remember?: boolean; expectedOwner?: string };
+async function durable<T>(fn: (store: IDBObjectStore) => IDBRequest<T>, write: boolean) {
+  const db = await openVaultDatabase();
   try {
-    const legacyRaw = storage.getItem(SETTINGS_STORAGE_KEY);
-    if (legacyRaw) {
-      const parsed = JSON.parse(legacyRaw);
-      if (typeof parsed?.apiKey === "string" && parsed.apiKey.trim()) {
-        const provider =
-          typeof parsed.provider === "string" && parsed.provider.trim()
-            ? parsed.provider.trim()
-            : "gemini";
-        result.hadLegacySettingsApiKey = true;
-        result.legacySettingsProvider = provider;
-        if (!result.providerKeys.has(provider)) {
-          result.providerKeys.set(provider, parsed.apiKey.trim());
-        }
-      }
-    }
-  } catch {
-    // Ignore invalid legacy JSON
-  }
-
-  return result;
+    const tx = db.transaction([STORE_SECRETS], write ? "readwrite" : "readonly");
+    const request = fn(tx.objectStore(STORE_SECRETS));
+    const [value] = await Promise.all([idbRequestToPromise(request), idbTxComplete(tx)]);
+    return value;
+  } finally { db.close(); }
 }
-
-function cleanupLegacyLocalStorage(
-  migratedProviders: Set<string>,
-  legacy: LegacyPlaintexts
-): void {
+function revisionSlot(slot: string) { return "resumeforge:byok-revision:" + slot; }
+function invalidateSlot(slot: string, state: "device" | "tab" | "clearing") {
+  const revision = state + ":" + crypto.randomUUID();
+  memorySecrets.delete(slot);
   const storage = getLocalStorage();
-  if (!storage) return;
-
-  for (const provider of legacy.discoveredLegacyVaultProviders) {
-    if (migratedProviders.has(provider)) {
-      storage.removeItem(`${LEGACY_VAULT_KEY_PREFIX}${provider}`);
-    }
+  if (!storage) return "";
+  try { storage.setItem(revisionSlot(slot), revision); } catch {
+    // No durable record could have been written without a revision. If one
+    // already exists, do not claim to replace or erase it while storage fails.
+    if (readMarker(revisionSlot(slot))) throw new Error("Browser storage is unavailable.");
+    return "";
   }
-
-  // Only remove the shared exported JWK if every discovered legacy provider ciphertext was migrated
-  const allLegacyProvidersCleared = legacy.discoveredLegacyVaultProviders.every((p) =>
-    migratedProviders.has(p)
-  );
-  if (legacy.hasLegacyMasterJwk && allLegacyProvidersCleared) {
-    storage.removeItem(LEGACY_VAULT_MASTER_KEY_STORAGE);
-  }
-
-  if (
-    legacy.hadLegacySettingsApiKey &&
-    legacy.legacySettingsProvider &&
-    migratedProviders.has(legacy.legacySettingsProvider)
-  ) {
-    try {
-      const raw = storage.getItem(SETTINGS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && "apiKey" in parsed) {
-          delete parsed.apiKey;
-          storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
-        }
-      }
-    } catch {
-      // Preserve existing string if unreadable
-    }
-  }
+  return revision;
 }
-
-async function ensureVaultReady(): Promise<{
-  mode: "idb" | "memory";
-  db: IDBDatabase | null;
-  masterKey: CryptoKey;
-}> {
-  const currentIdbRef = typeof globalThis.indexedDB !== "undefined" ? globalThis.indexedDB : undefined;
-  const currentWindowRef = typeof globalThis.window !== "undefined" ? globalThis.window : undefined;
-
-  if (initialized && (cachedIdbRef !== currentIdbRef || cachedWindowRef !== currentWindowRef)) {
-    __resetByokVaultForTests();
+export async function saveKey(provider: string, rawKey: string, options: SaveOptions = {}) {
+  const scope = await currentScope();
+  if (!scope || (options.expectedOwner !== undefined && options.expectedOwner !== scope.owner))
+    throw new Error("Session changed. Reload Settings and re-enter your key.");
+  const endpoint = boundEndpoint(provider, options.baseUrl ?? configuredEndpoint(provider));
+  if (!endpoint || !rawKey.trim()) throw new Error("Enter a key and a valid trusted endpoint.");
+  const slot = JSON.stringify([scope.owner, provider]);
+  const remember = options.remember === true && scope.owner !== "guest";
+  const previous = readMarker(revisionSlot(slot));
+  const mayHaveDurable = previous.startsWith("device:") || previous.startsWith("clearing:");
+  const revision = invalidateSlot(slot, remember ? "device" : mayHaveDurable ? "clearing" : "tab");
+  if (remember) {
+    if (!revision) throw new Error("Browser storage is unavailable; use a tab-only key.");
+    const key = await generateNonExtractableMasterKey();
+    const payload = await encryptWithKey(key, rawKey.trim());
+    await durable(store => {
+      if (!unchanged(scope) || revision !== readMarker(revisionSlot(slot))) throw new Error("Session or key changed.");
+      return store.put({ provider: slot, endpoint, payload, key, revision } satisfies VaultSecretRecord);
+    }, true);
+  } else {
+    if (scope.owner !== "guest" && mayHaveDurable)
+      await durable(store => {
+        if (!unchanged(scope) || revision !== readMarker(revisionSlot(slot))) throw new Error("Session or key changed.");
+        return store.delete(slot);
+      }, true);
+    if (!unchanged(scope) || revision !== readMarker(revisionSlot(slot))) throw new Error("Session or key changed.");
+    memorySecrets.set(slot, { endpoint, value: rawKey.trim(), revision });
   }
-
-  if (initialized && cachedMasterKey) {
-    return { mode: storageMode, db: cachedDb, masterKey: cachedMasterKey };
-  }
-
-  cachedIdbRef = currentIdbRef;
-  cachedWindowRef = currentWindowRef;
-
-  if (!isBrowser()) {
-    const ephemeralKey = await generateNonExtractableMasterKey();
-    cachedMasterKey = ephemeralKey;
-    storageMode = "memory";
-    initialized = true;
-    return { mode: "memory", db: null, masterKey: ephemeralKey };
-  }
-
-  const legacy = await readLegacyLocalStorage();
-
-  if (typeof globalThis.indexedDB !== "undefined") {
-    try {
-      const db = await openVaultDatabase();
-      db.onversionchange = () => {
-        try {
-          db.close();
-        } catch {
-          // Ignore close errors
-        }
-        if (cachedDb === db) {
-          cachedDb = null;
-          cachedMasterKey = null;
-          initialized = false;
-        }
-      };
-
-      // Step 1: Read existing master key and existing secret keys
-      const readTx = db.transaction([STORE_KEYS, STORE_SECRETS], "readonly");
-      const existingMasterRaw = await idbRequestToPromise(
-        readTx.objectStore(STORE_KEYS).get(MASTER_KEY_ID)
-      );
-      const existingSecretKeys = await idbRequestToPromise(
-        readTx.objectStore(STORE_SECRETS).getAllKeys()
-      );
-      await idbTxComplete(readTx);
-
-      const existingMasterKey = existingMasterRaw instanceof CryptoKey
-        ? existingMasterRaw
-        : (existingMasterRaw && typeof existingMasterRaw === "object" && "type" in (existingMasterRaw as object)
-          ? (existingMasterRaw as CryptoKey)
-          : null);
-      const masterKey = existingMasterKey ?? (await generateNonExtractableMasterKey());
-      const existingProviders = new Set(existingSecretKeys.map(String));
-
-      // Step 2: Encrypt any unmigrated legacy provider entries before opening the write transaction
-      const recordsToWrite: VaultSecretRecord[] = [];
-      const expectedMigrated = new Map<string, string>();
-      for (const [provider, plaintext] of legacy.providerKeys.entries()) {
-        if (!existingProviders.has(provider)) {
-          const payload = await encryptWithKey(masterKey, plaintext);
-          recordsToWrite.push({
-            provider,
-            payload,
-            updatedAt: Date.now(),
-          });
-        }
-        expectedMigrated.set(provider, plaintext);
-      }
-
-      // Step 3: Commit master key and migrated encrypted records in a single transaction
-      if (!existingMasterKey || recordsToWrite.length > 0) {
-        const writeTx = db.transaction([STORE_KEYS, STORE_SECRETS], "readwrite");
-        if (!existingMasterKey) {
-          writeTx.objectStore(STORE_KEYS).put(masterKey, MASTER_KEY_ID);
-        }
-        const secretsStore = writeTx.objectStore(STORE_SECRETS);
-        for (const rec of recordsToWrite) {
-          secretsStore.put(rec);
-        }
-        await idbTxComplete(writeTx);
-      }
-
-      // Step 4: Verify durable readback from IndexedDB before deleting any legacy storage
-      const verifiedProviders = new Set<string>();
-      if (expectedMigrated.size > 0 || !existingMasterKey) {
-        const verifyTx = db.transaction([STORE_KEYS, STORE_SECRETS], "readonly");
-        const persistedKey = await idbRequestToPromise(
-          verifyTx.objectStore(STORE_KEYS).get(MASTER_KEY_ID)
-        ) as CryptoKey | undefined;
-        const verifiedReads = new Map<string, VaultSecretRecord | undefined>();
-        for (const provider of expectedMigrated.keys()) {
-          const rec = (await idbRequestToPromise(
-            verifyTx.objectStore(STORE_SECRETS).get(provider)
-          )) as VaultSecretRecord | undefined;
-          verifiedReads.set(provider, rec);
-        }
-        await idbTxComplete(verifyTx);
-
-        const activeVerifyKey = persistedKey ?? masterKey;
-        for (const [provider] of expectedMigrated.entries()) {
-          const rec = verifiedReads.get(provider);
-          if (rec && typeof rec.payload === "string") {
-            const plain = await decryptWithKey(activeVerifyKey, rec.payload);
-            if (plain && plain.trim()) {
-              verifiedProviders.add(provider);
-            }
-          }
-        }
-      }
-
-      cleanupLegacyLocalStorage(verifiedProviders, legacy);
-
-      cachedDb = db;
-      cachedMasterKey = masterKey;
-      storageMode = "idb";
-      initialized = true;
-      return { mode: "idb", db, masterKey };
-    } catch {
-      // Fall back to memory-only vault when IndexedDB is unavailable or fails
-    }
-  }
-
-  const memoryKey = await generateNonExtractableMasterKey();
-  for (const [provider, plaintext] of legacy.providerKeys.entries()) {
-    const payload = await encryptWithKey(memoryKey, plaintext);
-    memorySecrets.set(provider, payload);
-  }
-  cachedDb = null;
-  cachedMasterKey = memoryKey;
-  storageMode = "memory";
-  initialized = true;
-  return { mode: "memory", db: null, masterKey: memoryKey };
-}
-
-/**
- * Encrypts and saves an API key into the IndexedDB vault (or memory fallback).
- */
-export async function saveKey(
-  provider: ByokProvider | string,
-  rawKey: string
-): Promise<void> {
-  if (!isBrowser()) return;
-
-  const trimmed = rawKey.trim();
-  if (!trimmed) {
-    await removeKey(provider);
-    return;
-  }
-
-  await enqueueVaultOp(async () => {
-    const { mode, db, masterKey } = await ensureVaultReady();
-    const payload = await encryptWithKey(masterKey, trimmed);
-
-    if (mode === "idb" && db) {
-      const tx = db.transaction([STORE_SECRETS], "readwrite");
-      tx.objectStore(STORE_SECRETS).put({
-        provider,
-        payload,
-        updatedAt: Date.now(),
-      } satisfies VaultSecretRecord);
-      await idbTxComplete(tx);
-    } else {
-      memorySecrets.set(provider, payload);
-    }
-  });
-
   clearVerificationIfPresent(provider);
 }
 
-/**
- * Retrieves and decrypts the API key for a given provider.
- */
-export async function getKey(provider: string): Promise<string | null> {
-  if (!isBrowser()) return null;
-
-  return enqueueVaultOp(async () => {
-    const { mode, db, masterKey } = await ensureVaultReady();
-
-    if (mode === "idb" && db) {
-      const tx = db.transaction([STORE_SECRETS], "readonly");
-      const record = (await idbRequestToPromise(
-        tx.objectStore(STORE_SECRETS).get(provider)
-      )) as VaultSecretRecord | undefined;
-      await idbTxComplete(tx);
-      if (record && typeof record.payload === "string") {
-        const decrypted = await decryptWithKey(masterKey, record.payload);
-        if (decrypted) return decrypted;
+async function lookup(provider: string, baseUrl: string | undefined, plaintext: boolean, expectedOwner?: string, initialScope?: VaultScope) {
+  const scope = initialScope || await currentScope();
+  if (!scope || (expectedOwner !== undefined && scope.owner !== expectedOwner)) return null;
+  const endpoint = boundEndpoint(provider, baseUrl ?? configuredEndpoint(provider));
+  if (!endpoint) return null;
+  const slot = JSON.stringify([scope.owner, provider]);
+  const revision = readMarker(revisionSlot(slot));
+  const cached = memorySecrets.get(slot);
+  let value: string | null = null;
+  if (cached && cached.revision === revision && cached.endpoint === endpoint) {
+    value = plaintext ? cached.value : "present";
+  } else if (scope.owner !== "guest" && revision.startsWith("device:") && globalThis.indexedDB) {
+    try {
+      const row = await durable(store => store.get(slot), false) as VaultSecretRecord | undefined;
+      if (row && revision && row.revision === revision && row.endpoint === endpoint && row.provider === slot) {
+        value = plaintext ? await decryptWithKey(row.key, row.payload) : "present";
       }
-      return null;
-    }
-
-    const memPayload = memorySecrets.get(provider);
-    if (memPayload) {
-      const decrypted = await decryptWithKey(masterKey, memPayload);
-      if (decrypted) return decrypted;
-    }
-    return null;
-  });
+    } catch { return null; }
+  }
+  return unchanged(scope) && revision === readMarker(revisionSlot(slot)) ? value : null;
 }
-
-/**
- * Removes the stored key for a given provider from IndexedDB (or memory fallback).
- */
-export async function removeKey(provider: string): Promise<void> {
-  if (!isBrowser()) return;
-
-  await enqueueVaultOp(async () => {
-    const { mode, db } = await ensureVaultReady();
-
-    if (mode === "idb" && db) {
-      const tx = db.transaction([STORE_SECRETS], "readwrite");
-      tx.objectStore(STORE_SECRETS).delete(provider);
-      await idbTxComplete(tx);
-    } else {
-      memorySecrets.delete(provider);
-    }
-
-    const storage = getLocalStorage();
-    if (storage) {
-      storage.removeItem(`${LEGACY_VAULT_KEY_PREFIX}${provider}`);
-      try {
-        const raw = storage.getItem(SETTINGS_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === "object" && "apiKey" in parsed) {
-            const settingsProvider =
-              typeof parsed.provider === "string" && parsed.provider.trim()
-                ? parsed.provider.trim()
-                : "gemini";
-            if (settingsProvider === provider) {
-              delete parsed.apiKey;
-              storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
-            }
-          }
-        }
-      } catch {
-        // Ignore invalid settings JSON
-      }
-    }
-  });
-
+export function getKey(provider: string, baseUrl?: string, expectedOwner?: string) {
+  return lookup(provider, baseUrl, true, expectedOwner);
+}
+export async function hasSavedKey(provider: string, baseUrl?: string) {
+  return Boolean(await lookup(provider, baseUrl, false));
+}
+export async function removeKey(provider: string, expectedOwner?: string) {
+  const scope = await currentScope();
+  if (!scope || (expectedOwner !== undefined && expectedOwner !== scope.owner))
+    throw new Error("Session changed. Reload Settings.");
+  const slot = JSON.stringify([scope.owner, provider]);
+  const previous = readMarker(revisionSlot(slot));
+  const mayHaveDurable = previous.startsWith("device:") || previous.startsWith("clearing:");
+  const revision = invalidateSlot(slot, mayHaveDurable ? "clearing" : "tab");
+  if (scope.owner !== "guest" && mayHaveDurable) await durable(store => {
+    if (!unchanged(scope) || revision !== readMarker(revisionSlot(slot))) throw new Error("Session or key changed.");
+    return store.delete(slot);
+  }, true);
   clearVerificationIfPresent(provider);
 }
 
@@ -660,7 +450,8 @@ export async function getActiveConfig(): Promise<{
   let model = DEFAULT_MODELS.gemini;
   let verificationStatus: boolean | undefined = undefined;
 
-  const parsed = readStoredAiSettings();
+  const initialScope = await currentScope();
+  const parsed = initialScope ? readStoredAiSettings() : {};
   if (typeof parsed.provider === "string" && parsed.provider.trim()) {
     provider = parsed.provider.trim().toLowerCase();
   }
@@ -681,8 +472,7 @@ export async function getActiveConfig(): Promise<{
     model = normalizeGeminiModel(model);
   }
 
-  const key = await getKey(provider);
-  const hasStoredKey = Boolean(key && key.trim().length > 0);
+  const hasStoredKey = initialScope ? Boolean(await lookup(provider, configuredEndpoint(provider, parsed), false, initialScope.owner, initialScope)) : false;
   const isLocalOrCustom = provider === "ollama" || provider === "custom";
   const isVerified = verificationStatus === true;
 
@@ -702,61 +492,55 @@ export interface ClientProviderConfig {
   model?: string;
 }
 
-/**
- * Resolves the active client-side BYOK provider configuration, decrypting the API key
- * from the IndexedDB AES-GCM vault (with memory-only fallback when IndexedDB is unavailable).
- * Returns null if no key is configured for a provider that requires one.
- */
+type CallOverride = { provider?: string; model?: string; baseUrl?: string; apiKey?: string };
+function describeConfig(scope: VaultScope | null, override: CallOverride): ClientProviderConfig {
+  const settings = scope ? readStoredAiSettings() : {};
+  const provider = (override.provider || settings.provider || "gemini").trim().toLowerCase() as ByokProvider;
+  const configured = settings.provider === provider || (!settings.provider && provider === "gemini");
+  let model = override.model || (configured ? settings.model : "") || DEFAULT_MODELS[provider] || "";
+  if (provider === "gemini") model = normalizeGeminiModel(model);
+  let baseUrl = providerSupportsBaseUrl(provider)
+    ? (override.baseUrl ?? configuredEndpoint(provider, settings)).trim() : "";
+  if (provider === "custom" && override.baseUrl === undefined && !settings.baseUrls?.[provider] &&
+      baseUrl === "http://localhost:11434") baseUrl = "";
+  return { provider, model: model || undefined,
+    baseUrl: baseUrl || (provider === "ollama" ? "http://localhost:11434" : undefined) };
+}
+/** Take one authoritative owner snapshot for both preference selection and key retrieval. */
+export async function resolveClientCallConfig(override: CallOverride = {}): Promise<ClientProviderConfig> {
+  const scope = await currentScope();
+  const config = describeConfig(scope, override);
+  const key = override.apiKey || (scope ? await lookup(config.provider, config.baseUrl || "", true, scope.owner, scope) : null);
+  if (scope && !unchanged(scope)) throw new Error("Session changed. Retry this request.");
+  return { ...config, apiKey: key || undefined };
+}
+
+/** For requests that must await other work before calling AI, keep only nonsecret
+ * metadata during preparation. Recheck session, exact settings and credential
+ * revision immediately before dispatch; never substitute the next user's key. */
+export async function prepareClientProviderUse() {
+  const scope = await currentScope();
+  if (!scope) return null;
+  const config = describeConfig(scope, {});
+  const slot = revisionSlot(JSON.stringify([scope.owner, config.provider]));
+  const revision = readMarker(slot);
+  if (config.provider !== "ollama" && config.provider !== "custom" &&
+      !await lookup(config.provider, config.baseUrl || "", false, scope.owner, scope)) return null;
+  return async (): Promise<ClientProviderConfig> => {
+    const active = await currentScope();
+    const changed = () => !unchanged(scope) || readMarker(slot) !== revision;
+    const fresh = describeConfig(active, {});
+    if (!active || changed() || fresh.provider !== config.provider ||
+        fresh.model !== config.model || fresh.baseUrl !== config.baseUrl) throw new Error("Session or AI settings changed. Retry this request.");
+    const key = await lookup(config.provider, config.baseUrl || "", true, scope.owner, scope);
+    if (changed() || (!key && config.provider !== "ollama" && config.provider !== "custom"))
+      throw new Error("Saved key changed. Retry this request.");
+    return { ...config, apiKey: key || undefined };
+  };
+}
 export async function resolveClientProviderConfig(): Promise<ClientProviderConfig | null> {
   if (!isBrowser()) return null;
-
-  let provider: ByokProvider = "gemini";
-  let model = "";
-  let baseUrl = "";
-
-  const parsed = readStoredAiSettings();
-  if (typeof parsed.provider === "string" && parsed.provider.trim()) {
-    provider = parsed.provider.trim().toLowerCase() as ByokProvider;
-  }
-  if (typeof parsed.model === "string") {
-    model = parsed.model.trim();
-  }
-
-  if (providerSupportsBaseUrl(provider)) {
-    const perProviderUrl =
-      parsed.baseUrls && typeof parsed.baseUrls === "object"
-        ? parsed.baseUrls[provider]
-        : undefined;
-    if (typeof perProviderUrl === "string" && perProviderUrl.trim()) {
-      baseUrl = perProviderUrl.trim();
-    } else if (typeof parsed.baseUrl === "string" && parsed.baseUrl.trim()) {
-      const legacyUrl = parsed.baseUrl.trim();
-      if (!(provider === "custom" && legacyUrl === "http://localhost:11434")) {
-        baseUrl = legacyUrl;
-      }
-    }
-  }
-
-  const vaultKey = await getKey(provider);
-  const apiKey = vaultKey || "";
-
-  if (provider !== "ollama" && provider !== "custom" && !apiKey) {
-    return null;
-  }
-
-  let resolvedModel = model || DEFAULT_MODELS[provider] || "";
-  if (provider === "gemini") {
-    resolvedModel = normalizeGeminiModel(resolvedModel);
-  }
-
-  if (provider === "ollama" && !baseUrl) {
-    baseUrl = "http://localhost:11434";
-  }
-
-  return {
-    provider,
-    apiKey: apiKey || undefined,
-    baseUrl: providerSupportsBaseUrl(provider) ? baseUrl || undefined : undefined,
-    model: resolvedModel || undefined,
-  };
+  const config = await resolveClientCallConfig();
+  if (!config.apiKey && config.provider !== "ollama" && config.provider !== "custom") return null;
+  return config;
 }

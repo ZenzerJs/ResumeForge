@@ -1,3 +1,4 @@
+import { configureTailorFixture } from "./fixtures/byok";
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
@@ -31,7 +32,6 @@ async function prepare(page: Page) {
       status: "verified",
       verifiedSummary: "Synthetic verified evidence for suggestion previews.",
     }))));
-    localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "gemini", apiKey: "synthetic-test-key" }));
     const OriginalWorker = window.Worker;
     (window as unknown as { __pdfCompileCount: number }).__pdfCompileCount = 0;
     window.Worker = class SpyWorker extends OriginalWorker {
@@ -50,12 +50,13 @@ async function prepare(page: Page) {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
     if (pathname.includes("apply") || pathname.includes("export")) writes.push(pathname);
-    const data = pathname === "/api/demo-config" ? { demoMode: true }
+    const data = pathname === "/api/auth/me" ? { success: true, data: null, guest: true }
+      : pathname === "/api/demo-config" ? { demoMode: true }
       : pathname === "/api/demo/generate-patches" ? { success: true, data: { verified: patches, rejected: [], gaps: [], demo: true } }
       : { success: false, error: "Synthetic test endpoint unavailable" };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
   });
-  await page.goto("/tailor");
+  await configureTailorFixture(page);
   await expect(page.getByTestId("generate-patches-btn")).toBeVisible();
   await page.getByTestId("generate-patches-btn").click();
   await page.getByTestId("tailor-tab-3-pane").click();

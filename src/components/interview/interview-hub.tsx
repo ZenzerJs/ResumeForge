@@ -2,7 +2,12 @@
 
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
 import React, { useEffect, useState, useMemo, useRef } from "react";
-import { ALL_QUESTIONS, COMPANY_LOGOS } from "../../lib/interview/questionDatabase";
+import {
+  ALL_QUESTION_SUMMARIES,
+  COMPANY_LOGOS,
+  type InterviewQuestionSummary,
+} from "../../lib/interview/questionIndex";
+import type { InterviewQuestionRubric } from "../../lib/interview/questionRubrics";
 import { InterviewQuestion, InterviewTrack } from "../../lib/schema/interviewPrep";
 import {
   Dialog,
@@ -14,10 +19,12 @@ import {
 } from "../ui/dialog";
 import { CompanyBadge, getCompanyLogo } from "./company-logos";
 import { BrandIcon, hasBrandIcon } from "../design-system/brand-icon";
-import { listSandboxProblems } from "@/lib/sandbox-problems";
-
-const SANDBOX_SLUGS = new Set(listSandboxProblems().map((p) => p.slug));
+import { SANDBOX_PROBLEM_SLUGS } from "@/lib/sandbox-problem-index";
 import { ChevronDown } from "lucide-react";
+
+export const PRACTICE_PROBLEMS_PAGE_SIZE = 24;
+
+let cachedRubricsMap: Record<string, InterviewQuestionRubric> | null = null;
 
 export const TRACK_FILTERS: ReadonlyArray<{ id: InterviewTrack | "all"; label: string }> = [
   { id: "all", label: "All Tracks" },
@@ -33,14 +40,16 @@ export const DIFFICULTY_FILTERS: ReadonlyArray<"all" | "Easy" | "Medium" | "Hard
   "Hard",
 ];
 
-export function filterInterviewQuestions(
-  questions: ReadonlyArray<InterviewQuestion>,
+export function filterInterviewQuestions<
+  T extends Pick<InterviewQuestion, "track" | "difficulty" | "companyTags">,
+>(
+  questions: ReadonlyArray<T>,
   filters: {
     track: InterviewTrack | "all";
     difficulty: "Easy" | "Medium" | "Hard" | "all";
     company: string | "all";
   }
-): InterviewQuestion[] {
+): T[] {
   return questions.filter((q) => {
     if (filters.track !== "all" && q.track !== filters.track) return false;
     if (filters.difficulty !== "all" && q.difficulty !== filters.difficulty) return false;
@@ -77,7 +86,11 @@ export function InterviewHub({
   const [difficulty, setDifficulty] = useState<"Easy" | "Medium" | "Hard" | "all">("all");
   const [company, setCompany] = useState<string | "all">("all");
   const [showAllCompanies, setShowAllCompanies] = useState(false);
-  const [selectedQuestion, setSelectedQuestion] = useState<InterviewQuestion | null>(null);
+  const [selectedQuestion, setSelectedQuestion] = useState<InterviewQuestionSummary | null>(null);
+  const [selectedRubric, setSelectedRubric] = useState<InterviewQuestionRubric | null>(null);
+  const [isRubricLoading, setIsRubricLoading] = useState(false);
+  const [rubricError, setRubricError] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(PRACTICE_PROBLEMS_PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const urlHydratedRef = useRef(false);
 
@@ -116,11 +129,61 @@ export function InterviewHub({
     }
   }, [targetCompany]);
 
-  const filteredQuestions = useMemo(() => filterInterviewQuestions(ALL_QUESTIONS, {
+  const filteredQuestions = useMemo(() => filterInterviewQuestions(ALL_QUESTION_SUMMARIES, {
     track,
     difficulty,
     company,
   }), [track, difficulty, company]);
+
+  useEffect(() => {
+    setVisibleCount(PRACTICE_PROBLEMS_PAGE_SIZE);
+  }, [track, difficulty, company]);
+
+  useEffect(() => {
+    if (!selectedQuestion) {
+      setSelectedRubric(null);
+      setIsRubricLoading(false);
+      setRubricError(null);
+      return;
+    }
+
+    if (cachedRubricsMap) {
+      setSelectedRubric(cachedRubricsMap[selectedQuestion.id] ?? null);
+      setIsRubricLoading(false);
+      setRubricError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setSelectedRubric(null);
+    setIsRubricLoading(true);
+    setRubricError(null);
+
+    void import("../../lib/interview/questionRubrics")
+      .then((mod) => {
+        cachedRubricsMap = mod.QUESTION_RUBRICS;
+        if (!cancelled) {
+          setSelectedRubric(mod.QUESTION_RUBRICS[selectedQuestion.id] ?? null);
+          setIsRubricLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRubricError("Unable to load discussion rubric. Please close and reopen this problem.");
+          setIsRubricLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedQuestion]);
+
+  const visibleQuestions = useMemo(
+    () => filteredQuestions.slice(0, visibleCount),
+    [filteredQuestions, visibleCount]
+  );
+  const remainingCount = Math.max(0, filteredQuestions.length - visibleQuestions.length);
 
   const logoMap = useMemo(() => {
     const m = new Map<string, (typeof COMPANY_LOGOS)[number]>();
@@ -169,7 +232,7 @@ export function InterviewHub({
   }, [track, difficulty, company]);
 
   useEffect(() => {
-    onFilteredCountChange?.(filteredQuestions.length, ALL_QUESTIONS.length);
+    onFilteredCountChange?.(filteredQuestions.length, ALL_QUESTION_SUMMARIES.length);
   }, [filteredQuestions.length, onFilteredCountChange]);
 
   const getDifficultyBadgeColor = (diff: string) => {
@@ -220,7 +283,7 @@ export function InterviewHub({
               aria-live="polite"
               className="rounded-full border border-border bg-inset px-2.5 py-0.5 font-mono text-xs text-muted-foreground tabular-nums"
             >
-              {formatQuestionCountText(filteredQuestions.length, ALL_QUESTIONS.length)}
+              {formatQuestionCountText(filteredQuestions.length, ALL_QUESTION_SUMMARIES.length)}
             </span>
           </div>
 
@@ -246,7 +309,7 @@ export function InterviewHub({
               aria-live="polite"
               className="ml-1 rounded-full border border-border bg-inset px-2.5 py-0.5 font-mono text-xs text-muted-foreground tabular-nums"
             >
-              {formatQuestionCountText(filteredQuestions.length, ALL_QUESTIONS.length)}
+              {formatQuestionCountText(filteredQuestions.length, ALL_QUESTION_SUMMARIES.length)}
             </span>
           </div>
         </div>
@@ -345,11 +408,12 @@ export function InterviewHub({
 
       {/* Questions Grid */}
       <h2 className="text-2xl font-semibold tracking-tight text-foreground">Practice Problems</h2>
-      <div className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
-        {filteredQuestions.map(q => (
+      <div className="grid grid-cols-1 gap-x-8 md:grid-cols-2" data-testid="interview-hub-problem-grid">
+        {visibleQuestions.map(q => (
           <button
             key={q.id}
             type="button"
+            data-testid="interview-hub-problem-card"
             aria-pressed={selectedQuestion?.id === q.id}
             className="group flex w-full flex-col justify-between border-t border-hairline py-4 px-1 transition-colors hover:bg-inset text-left text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [content-visibility:auto] [contain-intrinsic-size:auto_132px]"
             onClick={() => setSelectedQuestion(q)}
@@ -403,6 +467,35 @@ export function InterviewHub({
           </button>
         ))}
       </div>
+
+      {remainingCount > 0 && (
+        <div
+          data-testid="interview-hub-pagination"
+          className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-hairline pt-4"
+        >
+          <p className="font-mono text-xs text-muted-foreground tabular-nums">
+            Showing {visibleQuestions.length} of {filteredQuestions.length} problems
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="interview-hub-load-more"
+              onClick={() => setVisibleCount((prev) => prev + PRACTICE_PROBLEMS_PAGE_SIZE)}
+              className="studio-secondary min-h-11 sm:min-h-9 rounded-[6px] border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              Show {Math.min(PRACTICE_PROBLEMS_PAGE_SIZE, remainingCount)} more
+            </button>
+            <button
+              type="button"
+              data-testid="interview-hub-show-all"
+              onClick={() => setVisibleCount(filteredQuestions.length)}
+              className="min-h-11 sm:min-h-9 rounded-[6px] border border-hairline bg-inset px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              Show all ({remainingCount} remaining)
+            </button>
+          </div>
+        </div>
+      )}
 
       {filteredQuestions.length === 0 && (
         <div className="text-center py-16 border border-dashed border-border rounded-[10px] bg-card/50">
@@ -472,7 +565,7 @@ export function InterviewHub({
             </div>
 
             {/* Constraints & Complexity */}
-            {(selectedQuestion.timeComplexity || selectedQuestion.spaceComplexity || selectedQuestion.constraints) && (
+            {(selectedQuestion.timeComplexity || selectedRubric?.spaceComplexity || selectedRubric?.constraints) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-inset border border-border rounded-[10px] text-xs">
                 {selectedQuestion.timeComplexity && (
                   <div>
@@ -480,17 +573,17 @@ export function InterviewHub({
                     <p className="font-mono text-foreground font-semibold mt-0.5">{selectedQuestion.timeComplexity}</p>
                   </div>
                 )}
-                {selectedQuestion.spaceComplexity && (
+                {selectedRubric?.spaceComplexity && (
                   <div>
                     <span className="text-muted-foreground font-semibold">Space Complexity:</span>
-                    <p className="font-mono text-foreground font-semibold mt-0.5">{selectedQuestion.spaceComplexity}</p>
+                    <p className="font-mono text-foreground font-semibold mt-0.5">{selectedRubric.spaceComplexity}</p>
                   </div>
                 )}
-                {selectedQuestion.constraints && selectedQuestion.constraints.length > 0 && (
+                {selectedRubric?.constraints && selectedRubric.constraints.length > 0 && (
                   <div className="col-span-1 sm:col-span-2 pt-2 border-t border-border">
                     <span className="text-muted-foreground font-semibold">Constraints:</span>
                     <ul className="list-disc list-inside mt-0.5 text-on-surface-variant space-y-0.5">
-                      {selectedQuestion.constraints.map((c, i) => (
+                      {selectedRubric.constraints.map((c, i) => (
                         <li key={i}>{c}</li>
                       ))}
                     </ul>
@@ -502,27 +595,36 @@ export function InterviewHub({
             {/* Rubric Guide */}
             <div>
               <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Discussion Rubric & Key Points</h4>
-              <div className="p-3.5 bg-inset border border-border rounded-[10px] text-sm text-on-surface-variant leading-relaxed whitespace-pre-wrap font-sans">
-                {selectedQuestion.rubricGuide}
+              <div
+                data-testid="interview-hub-rubric-guide"
+                className="p-3.5 bg-inset border border-border rounded-[10px] text-sm text-on-surface-variant leading-relaxed whitespace-pre-wrap font-sans"
+              >
+                {isRubricLoading ? (
+                  <span className="font-mono text-xs text-muted-foreground">Loading rubric…</span>
+                ) : rubricError ? (
+                  <span className="text-xs text-status-danger">{rubricError}</span>
+                ) : (
+                  selectedRubric?.rubricGuide || "No rubric details available."
+                )}
               </div>
             </div>
 
             {/* STAR Behavioral Framework Alignment */}
-            {selectedQuestion.starRubric && (
+            {selectedRubric?.starRubric && (
               <div className="p-3.5 bg-primary/5 border border-primary/25 rounded-[10px] space-y-2">
                 <h4 className="text-xs font-bold text-primary uppercase tracking-wider">Answer outline: fill in your own results</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div><span className="font-semibold text-foreground">Situation: </span><span className="text-muted-foreground">{selectedQuestion.starRubric.situation}</span></div>
-                  <div><span className="font-semibold text-foreground">Task: </span><span className="text-muted-foreground">{selectedQuestion.starRubric.task}</span></div>
-                  <div><span className="font-semibold text-foreground">Action: </span><span className="text-muted-foreground">{selectedQuestion.starRubric.action}</span></div>
-                  <div><span className="font-semibold text-foreground">Result: </span><span className="text-muted-foreground">{selectedQuestion.starRubric.result}</span></div>
+                  <div><span className="font-semibold text-foreground">Situation: </span><span className="text-muted-foreground">{selectedRubric.starRubric.situation}</span></div>
+                  <div><span className="font-semibold text-foreground">Task: </span><span className="text-muted-foreground">{selectedRubric.starRubric.task}</span></div>
+                  <div><span className="font-semibold text-foreground">Action: </span><span className="text-muted-foreground">{selectedRubric.starRubric.action}</span></div>
+                  <div><span className="font-semibold text-foreground">Result: </span><span className="text-muted-foreground">{selectedRubric.starRubric.result}</span></div>
                 </div>
               </div>
             )}
 
             {onSolveInRunner &&
             selectedQuestion.track === "algorithms" &&
-            SANDBOX_SLUGS.has(
+            SANDBOX_PROBLEM_SLUGS.has(
               selectedQuestion.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")
             ) ? (
               <div className="flex items-center justify-start border-t border-hairline pt-2">
