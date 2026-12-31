@@ -16,7 +16,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check sync configuration
+        id: config
+        env:
+          APP_SYNC_URL: ${{ secrets.APP_SYNC_URL }}
+          JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
+            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch SimplifyJobs README
+        if: steps.config.outputs.enabled == 'true'
         run: |
           set -euo pipefail
 
@@ -32,24 +48,59 @@ jobs:
           fi
 
       - name: Push to ResumeForge Sync API
+        if: steps.config.outputs.enabled == 'true'
         env:
           APP_SYNC_URL: ${{ secrets.APP_SYNC_URL }}
           JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
         run: |
           set -euo pipefail
-          trap 'rm -f raw_feed.md payload.json' EXIT
-
-          if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
-            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          response=$(mktemp)
+          trap 'rm -f raw_feed.md payload.json "$response"' EXIT
 
           jq -Rs '{rawMarkdown: ., jobType: "Internship"}' raw_feed.md > payload.json
 
-          curl --fail-with-body --silent --show-error \
+          if ! status=$(curl --fail-with-body --silent --show-error \
             --retry 3 --retry-delay 5 --retry-all-errors \
             --connect-timeout 15 --max-time 120 \
+            -o "$response" --write-out '%{http_code}' \
             -X POST "${APP_SYNC_URL%/}/api/jobs/sync-pittcsc" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $JOB_SYNC_SECRET" \
-            --data-binary @payload.json
+            --data-binary @payload.json); then
+            echo "Ingest sync failed. Check the application logs and retry." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "Ingest sync returned a non-success HTTP status." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          if ! processed=$(python3 - "$response" 2>/dev/null <<'PY'
+          import json
+          import sys
+
+          def reject_constant(value):
+              raise ValueError("Non-JSON constant")
+
+          def unique_object(items):
+              result = {}
+              for key, value in items:
+                  if key in result:
+                      raise ValueError("Duplicate JSON key")
+                  result[key] = value
+              return result
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              data = json.load(file, parse_constant=reject_constant, object_pairs_hook=unique_object)
+          count = data.get("processed") if type(data) is dict else None
+          if type(data) is not dict or data.get("success") is not True or type(count) is not int or not 0 <= count <= 2**53 - 1:
+              sys.exit(1)
+          print(count)
+          PY
+          ); then
+            echo "Ingest sync returned an invalid response." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
+          fi
+
+          echo "Pitt CSC Job Feed Ingestion: processed $processed jobs." >> "$GITHUB_STEP_SUMMARY"
