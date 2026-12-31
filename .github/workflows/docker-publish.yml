@@ -17,8 +17,36 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  verify-ci:
+    name: Verify release CI
+    # A workflow_run uses the default branch SHA. Build only if that is the tested push.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_sha == github.sha)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Verify push CI for the release commit
+        if: github.event_name != 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Do not fall back to an older green run when the latest one is pending or failed.
+          passing_sha="$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
+            --jq '.workflow_runs[0] | select(.event == "push" and .status == "completed" and .conclusion == "success") | .head_sha')"
+          if [[ "$passing_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Publishing requires successful push CI for release commit $GITHUB_SHA."
+            exit 1
+          fi
+
   release-e2e:
     name: Release E2E Gate
+    needs: verify-ci
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -92,19 +120,17 @@ jobs:
           if-no-files-found: ignore
 
   build:
-    needs: [release-e2e]
-    # A workflow_run uses the default branch SHA. Build only if that is the tested push.
-    # For v* tags and workflow_dispatch, require release-e2e to pass before publishing.
-    if: >-
-      !cancelled() && (
-        (github.event_name != 'workflow_run' && needs.release-e2e.result == 'success') ||
-        (github.event_name == 'workflow_run' &&
-         needs.release-e2e.result == 'skipped' &&
-         github.event.workflow_run.event == 'push' &&
-         github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.head_sha == github.sha)
-      )
     name: Build (${{ matrix.arch }})
+    needs: [verify-ci, release-e2e]
+    # For v* tags and workflow_dispatch, require both verify-ci and release-e2e to pass before publishing.
+    # For workflow_run (after successful CI on main), verify-ci succeeds and release-e2e is skipped.
+    if: >-
+      !cancelled() &&
+      needs.verify-ci.result == 'success' &&
+      (
+        (github.event_name != 'workflow_run' && needs.release-e2e.result == 'success') ||
+        (github.event_name == 'workflow_run' && needs.release-e2e.result == 'skipped')
+      )
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
