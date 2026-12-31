@@ -9,7 +9,7 @@ const runId = randomUUID().replaceAll("-", "").slice(0, 12);
 const container = `rf-release-${runId}`;
 const schema = `rf_it_release_${runId}`;
 const tempRoot = path.resolve(tmpdir());
-const runDir = await mkdtemp(path.join(tempRoot, "resumeforge-release-"));
+let runDir = "";
 const dbPassword = randomUUID();
 const appSecret = randomUUID() + randomUUID();
 let app: ChildProcess | undefined;
@@ -102,56 +102,66 @@ async function startMode(mode: "persistent" | "demo", port: number, databaseUrl:
   app = undefined;
 }
 
-try {
-  assertSafeTarget();
-  const docker = spawnSync("docker", ["run", "--detach", "--rm", "--name", container, "-e", "POSTGRES_USER=rf_release", "-e", `POSTGRES_PASSWORD=${dbPassword}`, "-e", "POSTGRES_DB=rf_release", "-p", "127.0.0.1::5432", "postgres:16-alpine"], { encoding: "utf8" });
-  if (docker.status !== 0) throw new Error(`Docker could not start isolated PostgreSQL: ${docker.stderr || docker.stdout}`);
-  started = true;
-  const portResult = spawnSync("docker", ["port", container, "5432/tcp"], { encoding: "utf8" });
-  const mapped = portResult.stdout.trim().match(/127\.0\.0\.1:(\d+)$/m);
-  if (portResult.status !== 0 || !mapped) throw new Error("Could not resolve the isolated PostgreSQL port.");
-  const pgPort = mapped[1];
-  const adminUrl = `postgresql://rf_release:${encodeURIComponent(dbPassword)}@127.0.0.1:${pgPort}/rf_release`;
-  const databaseUrl = `${adminUrl}?schema=${schema}`;
-  const deadline = Date.now() + 60_000;
-  let postgresReady = false;
-  while (Date.now() < deadline) {
-    const ready = spawnSync("docker", ["exec", container, "pg_isready", "-U", "rf_release", "-d", "rf_release"]);
-    if (ready.status === 0) {
-      postgresReady = true;
-      break;
+async function main() {
+  runDir = await mkdtemp(path.join(tempRoot, "resumeforge-release-"));
+  try {
+    assertSafeTarget();
+    const docker = spawnSync("docker", ["run", "--detach", "--rm", "--name", container, "-e", "POSTGRES_USER=rf_release", "-e", `POSTGRES_PASSWORD=${dbPassword}`, "-e", "POSTGRES_DB=rf_release", "-p", "127.0.0.1::5432", "postgres:16-alpine"], { encoding: "utf8" });
+    if (docker.status !== 0) throw new Error(`Docker could not start isolated PostgreSQL: ${docker.stderr || docker.stdout}`);
+    started = true;
+    const portResult = spawnSync("docker", ["port", container, "5432/tcp"], { encoding: "utf8" });
+    const mapped = portResult.stdout.trim().match(/127\.0\.0\.1:(\d+)$/m);
+    if (portResult.status !== 0 || !mapped) throw new Error("Could not resolve the isolated PostgreSQL port.");
+    const pgPort = mapped[1];
+    const adminUrl = `postgresql://rf_release:${encodeURIComponent(dbPassword)}@127.0.0.1:${pgPort}/rf_release`;
+    const databaseUrl = `${adminUrl}?schema=${schema}`;
+    const deadline = Date.now() + 60_000;
+    let postgresReady = false;
+    while (Date.now() < deadline) {
+      const ready = spawnSync("docker", ["exec", container, "pg_isready", "-U", "rf_release", "-d", "rf_release"]);
+      if (ready.status === 0) {
+        postgresReady = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (!postgresReady) throw new Error("Isolated PostgreSQL did not become ready.");
+    const createSchema = spawnSync("docker", ["exec", container, "psql", "-U", "rf_release", "-d", "rf_release", "-v", "ON_ERROR_STOP=1", "-c", `CREATE SCHEMA \"${schema}\"`], { encoding: "utf8" });
+    if (createSchema.status !== 0) throw new Error(`Could not create isolated schema ${schema}: ${createSchema.stderr || createSchema.stdout}`);
+    run("npx", ["prisma", "migrate", "deploy"], { ...safeHostEnv(), DATABASE_URL: databaseUrl, VITEST_POSTGRES_INTEGRATION: "1", NODE_ENV: "test" });
+    const persistentPort = await freePort();
+    const demoPort = await freePort();
+    run("npm", ["run", "build"], safeHostEnv({
+      PATH: process.env.PATH,
+      NODE_ENV: "production",
+      DATABASE_URL: databaseUrl,
+      APP_ACCESS_SECRET: appSecret,
+      APP_ACCESS_PASSWORD: appSecret,
+      JOB_SYNC_SECRET: randomUUID(),
+      DEMO_MODE: "false",
+      NEXT_PUBLIC_APP_URL: `http://127.0.0.1:${persistentPort}`,
+    }));
+    const seed = spawnSync("npx", ["tsx", "e2e/release/seed-fixture.ts"], {
+      cwd: process.cwd(), encoding: "utf8", stdio: "inherit", shell: process.platform === "win32",
+      env: safeHostEnv({ PATH: process.env.PATH, DATABASE_URL: databaseUrl, APP_ACCESS_SECRET: appSecret, RELEASE_E2E_RUN_DIR: runDir, VITEST_POSTGRES_INTEGRATION: "1", NODE_ENV: "test" }),
+    });
+    if (seed.status !== 0) throw new Error("Could not seed isolated release fixtures.");
+    await startMode("persistent", persistentPort, databaseUrl);
+    await startMode("demo", demoPort, databaseUrl);
+  } finally {
+    await stopApp();
+    if (started) {
+      const removed = spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
+      if (removed.status !== 0) process.stderr.write(`Could not remove owned container ${container}: ${removed.stderr}\n`);
+    }
+    if (runDir) {
+      assertSafeTarget();
+      await rm(runDir, { recursive: true, force: true });
+    }
   }
-  if (!postgresReady) throw new Error("Isolated PostgreSQL did not become ready.");
-  const createSchema = spawnSync("docker", ["exec", container, "psql", "-U", "rf_release", "-d", "rf_release", "-v", "ON_ERROR_STOP=1", "-c", `CREATE SCHEMA \"${schema}\"`], { encoding: "utf8" });
-  if (createSchema.status !== 0) throw new Error(`Could not create isolated schema ${schema}: ${createSchema.stderr || createSchema.stdout}`);
-  run("npx", ["prisma", "migrate", "deploy"], { ...safeHostEnv(), DATABASE_URL: databaseUrl, VITEST_POSTGRES_INTEGRATION: "1", NODE_ENV: "test" });
-  const persistentPort = await freePort();
-  const demoPort = await freePort();
-  run("npm", ["run", "build"], safeHostEnv({
-    PATH: process.env.PATH,
-    NODE_ENV: "production",
-    DATABASE_URL: databaseUrl,
-    APP_ACCESS_SECRET: appSecret,
-    APP_ACCESS_PASSWORD: appSecret,
-    JOB_SYNC_SECRET: randomUUID(),
-    DEMO_MODE: "false",
-    NEXT_PUBLIC_APP_URL: `http://127.0.0.1:${persistentPort}`,
-  }));
-  const seed = spawnSync("npx", ["tsx", "e2e/release/seed-fixture.ts"], {
-    cwd: process.cwd(), encoding: "utf8", stdio: "inherit", shell: process.platform === "win32",
-    env: safeHostEnv({ PATH: process.env.PATH, DATABASE_URL: databaseUrl, APP_ACCESS_SECRET: appSecret, RELEASE_E2E_RUN_DIR: runDir, VITEST_POSTGRES_INTEGRATION: "1", NODE_ENV: "test" }),
-  });
-  if (seed.status !== 0) throw new Error("Could not seed isolated release fixtures.");
-  await startMode("persistent", persistentPort, databaseUrl);
-  await startMode("demo", demoPort, databaseUrl);
-} finally {
-  await stopApp();
-  if (started) {
-    const removed = spawnSync("docker", ["rm", "--force", container], { encoding: "utf8" });
-    if (removed.status !== 0) process.stderr.write(`Could not remove owned container ${container}: ${removed.stderr}\n`);
-  }
-  assertSafeTarget();
-  await rm(runDir, { recursive: true, force: true });
 }
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

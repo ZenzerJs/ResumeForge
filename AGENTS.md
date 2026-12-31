@@ -16,7 +16,7 @@ Hard rules for every agent. Sprint 1 signed decisions sit under them so later ta
 2. All AI/LLM output is Zod-validated before it touches the DB.
 3. API keys (BYOK) never persist server-side. Never log request bodies that may contain keys. `src/lib/security/safe-fetch.ts` keeps its private-IP block.
 4. No destructive migration runs without a verified `--dry-run` report committed to the PR. Do not drop `Patch.evidenceCitations` in the same PR that adds `PatchCitation`.
-5. Every task ends with passing `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, (when resume rendering/export paths or dependencies change) `npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts`, and (when `.github/` files change) `actionlint`.
+5. Every task ends with passing `npm run check:env`, `npm run lint`, `npm run typecheck`, `npm run test`, `npm run test:integration`, `npm run build`, (when UI, API, export, Playwright config, or `e2e/` paths change) `npm run test:e2e:demo`, (before release or `main` merges) `npm run test:e2e:release`, and (when `.github/` files change) `actionlint`.
 6. One branch, one concern. Conventional commits (`feat:`, `fix:`, `chore:`, `test:`).
 
 Signed Sprint 1 decisions:
@@ -54,7 +54,8 @@ npm run typecheck          # TypeScript compilation check (tsc --noEmit)
 npm run test               # Vitest unit & smoke tests
 npm run test:integration   # PostgreSQL integration tests
 npm run build              # Prisma compilation and Next.js build
-npx playwright test --config playwright.demo.config.ts e2e/resume-layout-v2-verification.spec.ts  # Playwright resume render & export gate
+npm run test:e2e:demo      # Playwright demo E2E & resume render gate (all 7 demo specs)
+npm run test:e2e:release   # Isolated release E2E suite (@persistent and @demo, no API keys)
 ```
 
 When modifying files under `.github/`, also run `actionlint` locally using either the pinned CI Docker image or a local `actionlint` binary:

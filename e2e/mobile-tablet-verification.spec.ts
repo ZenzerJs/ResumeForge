@@ -529,6 +529,16 @@ test.describe("Mobile & Tablet Usability Verification", () => {
     await expect(page.getByTestId("account-settings")).toBeVisible();
     await assertNoHorizontalOverflow(page, "/settings@320x740");
 
+    const apiInput = page.locator("#api-key-input");
+    if (await apiInput.isVisible()) {
+      await apiInput.fill("synthetic-e2e-key-not-for-provider-use");
+      const saveKeyBtn = page.getByTestId("save-key-btn");
+      await expect(saveKeyBtn).toBeEnabled();
+      await saveKeyBtn.click();
+      await expect(apiInput).toHaveValue("");
+      await expect(page.getByTestId("clear-key-btn")).toBeVisible();
+    }
+
     const testConnBtn = page.locator("#test-connection-btn");
     await expectHitTestable(testConnBtn, "Test Connection button");
     await testConnBtn.click();
@@ -537,7 +547,6 @@ test.describe("Mobile & Tablet Usability Verification", () => {
     await expect(banner).toBeVisible();
     await expect(banner).toHaveAttribute("role", "status");
     await expect(banner).toHaveAttribute("aria-live", "polite");
-    const apiInput = page.locator("#api-key-input");
     if (await apiInput.isVisible()) {
       await expect(apiInput).toHaveAttribute("aria-invalid", "true");
       await expect(apiInput).toHaveAttribute("aria-describedby", "test-result-banner");
