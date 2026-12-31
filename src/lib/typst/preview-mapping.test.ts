@@ -31,6 +31,17 @@ describe("verified preview locations", () => {
     expect(literalPreviewText("#strong[hello]")).toBeNull();
     expect(locatePreviewText([item("anything")], "")).toBeNull();
   });
+  it("retains whitespace boxes within a match, but refuses ambiguous starts", () => {
+    const items = [item("Built"), item("\u00a0"), item("systems.", 1)];
+    expect(locatePreviewText(items, "Built systems.")).toHaveLength(3);
+    expect(locatePreviewText([item(" "), ...items], "Built systems.")).toBeNull();
+    expect(locatePreviewText([...items, item(" ")], "Built systems.")).toHaveLength(3);
+  });
+  it("continues searching after an early mismatch and requires exact whole items", () => {
+    const items = [item("Build"), item("s"), item("Builds"), item("systems.")];
+    expect(locatePreviewText(items, "Builds systems.")).toHaveLength(2);
+    expect(locatePreviewText(items, "Builds system")).toBeNull();
+  });
   it("does not infer a source comment or invisible control from unrelated visible text", () => {
     const visible = [item("Visible phrase")];
     expect(

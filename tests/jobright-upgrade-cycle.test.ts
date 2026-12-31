@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { tokenizeHighlightedJd } from "@/lib/jd/highlight-keywords";
-import { formatH1BBadge, formatFundingBadge } from "@/lib/companyIntel";
+import { formatH1BBadge } from "@/lib/companyIntel";
 import { calculateMatchScore } from "@/lib/matchScore";
 import { parseJobDescription } from "@/lib/jd-parser/parser";
 

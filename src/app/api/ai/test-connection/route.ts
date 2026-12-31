@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { ProviderConfigSchema } from "@/lib/ai/types";
 import { testProviderConnection } from "@/lib/ai/gateway";
-import { sanitizeError } from "@/lib/ai/redact";
+import { redactKeys } from "@/lib/ai/redact";
+import { readLimitedBytes, BodyLimitError } from "@/lib/ai/relay-body";
 import { getRequestUserId, guestSaveResponse } from "@/lib/security/auth-request";
 import { isDemoMode } from "@/lib/demo-mode";
 import { originAllowed } from "@/lib/security/session";
 
 const CLOUD_BYOK_PROVIDERS = new Set(["gemini", "openai", "anthropic", "groq"]);
 
-export async function POST(request: Request) {
+async function testConnection(request: Request) {
   const demoMode = isDemoMode();
   const hasOrigin = Boolean(request.headers.get("origin") || request.headers.get("referer"));
   let isGuestRequest = false;
@@ -41,26 +42,31 @@ export async function POST(request: Request) {
   try {
     let body: unknown;
     try {
-      body = await request.json();
-    } catch {
+      body = JSON.parse(new TextDecoder().decode(await readLimitedBytes(request.body, 16 * 1024, 10_000)));
+    } catch (err) {
+      if (err instanceof BodyLimitError) {
+        return NextResponse.json({ success: false, provider: "unknown", message: "Provider configuration is too large." }, { status: 413 });
+      }
       return NextResponse.json(
         { success: false, provider: "unknown", error: "Invalid JSON payload", message: "Invalid JSON payload" },
         { status: 400 }
       );
     }
 
+    if (isGuestRequest && body && typeof body === "object" && "baseUrl" in body && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+      return NextResponse.json(
+        { success: false, provider: "unknown", message: "Sign in to use a custom endpoint base URL." },
+        { status: 403 }
+      );
+    }
     const parseResult = ProviderConfigSchema.safeParse(body);
 
     if (!parseResult.success) {
-      const provider =
-        body && typeof body === "object" && "provider" in body && typeof (body as { provider?: unknown }).provider === "string"
-          ? (body as { provider: string }).provider
-          : "openai";
       return NextResponse.json(
         {
           success: false,
-          provider,
-          message: sanitizeError(`Validation failed: ${parseResult.error.issues.map((i) => i.message).join(", ")}`),
+          provider: "unknown",
+          message: "Invalid provider configuration. Check the provider, endpoint and model.",
         },
         { status: 400 }
       );
@@ -76,16 +82,6 @@ export async function POST(request: Request) {
             message: "Sign in to test local or custom AI endpoints.",
           },
           { status: 401 }
-        );
-      }
-      if (configToTest.baseUrl?.trim()) {
-        return NextResponse.json(
-          {
-            success: false,
-            provider: configToTest.provider,
-            message: "Sign in to use a custom endpoint base URL.",
-          },
-          { status: 403 }
         );
       }
       const explicitApiKey = configToTest.apiKey?.trim();
@@ -112,19 +108,25 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: result.success,
       provider: result.provider,
-      message: result.message,
+      message: redactKeys(result.message, [configToTest.apiKey]),
       modelCount: result.modelCount,
-      availableModels: result.availableModels,
+      availableModels: result.availableModels?.filter(id => redactKeys(id, [configToTest.apiKey]) === id),
       latencyMs: result.latencyMs,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
         provider: "unknown",
-        message: sanitizeError(`Internal server error: ${err instanceof Error ? err.message : String(err)}`),
+        message: "The connection test could not be completed.",
       },
       { status: 500 }
     );
   }
+}
+
+export async function POST(request: Request) {
+  const response = await testConnection(request);
+  response.headers.set("cache-control", "no-store");
+  return response;
 }

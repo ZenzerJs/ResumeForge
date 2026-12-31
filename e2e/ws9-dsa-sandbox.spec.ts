@@ -1,8 +1,41 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "@playwright/test";
 
 test.describe("WS9 In-Browser DSA Execution Sandbox", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/practice?tab=runner");
+  });
+
+  test("serves the isolated runner policy instead of the application's framing policy", async ({ request }) => {
+    const response = await request.get("/practice/sandbox");
+    expect(response.status()).toBe(200);
+    const policy = response.headers()["content-security-policy"] || "";
+    expect(policy).toContain("sandbox allow-scripts");
+    expect(policy).toContain("frame-ancestors 'self'");
+    const script = (await response.text()).match(/<script>([\s\S]+)<\/script>/)?.[1];
+    expect(script).toBeTruthy();
+    expect(policy).toContain(`script-src 'sha256-${createHash("sha256").update(script!).digest("base64")}'`);
+    expect(policy).not.toContain("allow-same-origin");
+    expect(response.headers()["x-frame-options"]).toBe("SAMEORIGIN");
+  });
+
+  test("serves fresh nonces matching the inline Next scripts on each production page load", async ({ page }) => {
+    const readNonce = async () => {
+      const response = await page.reload({ waitUntil: "domcontentloaded" });
+      const policy = response?.headers()["content-security-policy"] || "";
+      const sources = policy.split("; ").find((part) => part.startsWith("script-src ")) || "";
+      expect(sources).not.toContain("'unsafe-inline'");
+      expect(sources).not.toContain("'unsafe-eval'");
+      const nonce = sources.match(/'nonce-([^']+)'/)?.[1];
+      expect(nonce).toBeTruthy();
+      const inline = await page.locator("script:not([src])").evaluateAll((tags) =>
+        tags.map((tag) => (tag as HTMLScriptElement).nonce));
+      expect(inline.length).toBeGreaterThan(0);
+      expect(inline.every((value) => value === nonce)).toBe(true);
+      return nonce;
+    };
+    const first = await readNonce();
+    expect(await readNonce()).not.toBe(first);
   });
 
   test("1. renders default problem Two Sum, constraints, and starter code", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { createResume, getMasterResume } from "@/lib/db/resumes";
+import { createResume } from "@/lib/db/resumes";
 import { createJob } from "@/lib/db/jobs";
 import { createVariant } from "@/lib/db/variants";
 import { GET as getResumesRoute } from "@/app/api/resumes/route";

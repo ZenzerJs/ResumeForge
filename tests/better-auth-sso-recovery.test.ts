@@ -25,7 +25,11 @@ import { demoAllowsMutation } from "@/lib/demo-mode";
 import { resetRateLimitsForTests } from "@/lib/security/rate-limit";
 import { middleware } from "@/middleware";
 import { getRequestUserId } from "@/lib/security/auth-request";
-import { auth, hasConfiguredBetterAuthSecret } from "@/lib/auth/better-auth";
+import {
+  auth,
+  hasConfiguredBetterAuthSecret,
+  resolveBetterAuthBaseUrl,
+} from "@/lib/auth/better-auth";
 import { GET as betterAuthGET, POST as betterAuthPOST } from "@/app/api/auth/[...all]/route";
 import { POST as loginPOST } from "@/app/api/auth/login/route";
 import { mapAuthErrorCode } from "@/components/auth/login-form";
@@ -707,6 +711,170 @@ describe("Better Auth SSO, Password Recovery & Account Security", () => {
         "utf8"
       );
       expect(loginFormSource.match(/data-testid="sso-providers-section"/g)?.length).toBe(1);
+    });
+  });
+
+  describe("canonical origin allowlist & anti-poisoning guards", () => {
+    it("redirects demo-mode magic-link/verify and OAuth callbacks to relative path when unconfigured in production", async () => {
+      const env = process.env as Record<string, string | undefined>;
+      env.NODE_ENV = "production";
+      env.DEMO_MODE = "true";
+      env.TRUST_PROXY = "true";
+      env.BETTER_AUTH_SECRET = "prod-secret-at-least-16-chars";
+      delete env.NEXT_PUBLIC_APP_URL;
+      delete env.BETTER_AUTH_URL;
+      delete env.ALLOWED_HOSTS;
+
+      const magicVerify = await betterAuthGET(
+        new Request("http://127.0.0.1:3000/api/auth/magic-link/verify?token=abc", {
+          headers: { host: "canary-host.invalid" },
+        })
+      );
+      expect(magicVerify.status).toBe(307);
+      expect(magicVerify.headers.get("location")).toBe("/login?error=demo_disabled");
+
+      const oauthCallback = await betterAuthGET(
+        new Request("http://127.0.0.1:3000/api/auth/callback/google?code=123", {
+          headers: {
+            "x-forwarded-host": "forwarded-canary.invalid",
+            "x-forwarded-proto": "https",
+          },
+        })
+      );
+      expect(oauthCallback.status).toBe(307);
+      expect(oauthCallback.headers.get("location")).toBe("/login?error=demo_disabled");
+
+      // When canonical origin IS configured, redirects use canonical origin instead of forged Host
+      env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
+      const configuredRedirect = await betterAuthGET(
+        new Request("http://127.0.0.1:3000/api/auth/magic-link/verify?token=abc", {
+          headers: { host: "canary-host.invalid" },
+        })
+      );
+      expect(configuredRedirect.status).toBe(307);
+      expect(configuredRedirect.headers.get("location")).toBe(
+        "https://resumeforge.app/login?error=demo_disabled"
+      );
+    });
+
+    it("fails closed with 503 on production forgot-password and Better Auth link routes when unconfigured", async () => {
+      const env = process.env as Record<string, string | undefined>;
+      env.NODE_ENV = "production";
+      env.DEMO_MODE = "false";
+      env.TRUST_PROXY = "true";
+      env.BETTER_AUTH_SECRET = "prod-secret-at-least-16-chars";
+      env.RESEND_API_KEY = "re_test_key";
+      env.EMAIL_FROM = "ResumeForge <auth@resumeforge.app>";
+      delete env.NEXT_PUBLIC_APP_URL;
+      delete env.BETTER_AUTH_URL;
+      delete env.ALLOWED_HOSTS;
+
+      const forgotRes = await forgotPasswordPOST(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            host: "canary-host.invalid",
+          },
+          body: JSON.stringify({ email: "user@example.com" }),
+        })
+      );
+      expect(forgotRes.status).toBe(503);
+      expect((await forgotRes.json()).error).toContain("origin");
+
+      const magicLinkRes = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/magic-link", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            host: "canary-host.invalid",
+          },
+          body: JSON.stringify({ email: "user@example.com" }),
+        })
+      );
+      expect(magicLinkRes.status).toBe(503);
+      expect((await magicLinkRes.json()).error).toContain("origin");
+
+      const resetRes = await betterAuthPOST(
+        new Request("http://127.0.0.1:3000/api/auth/request-password-reset", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            host: "canary-host.invalid",
+          },
+          body: JSON.stringify({ email: "user@example.com" }),
+        })
+      );
+      expect(resetRes.status).toBe(503);
+      expect((await resetRes.json()).error).toContain("origin");
+    });
+
+    it("overwrites forged Host and X-Forwarded-Host before calling auth.api.requestPasswordReset", async () => {
+      const env = process.env as Record<string, string | undefined>;
+      env.NODE_ENV = "production";
+      env.DEMO_MODE = "false";
+      env.TRUST_PROXY = "true";
+      env.BETTER_AUTH_SECRET = "prod-secret-at-least-16-chars";
+      env.RESEND_API_KEY = "re_test_key";
+      env.EMAIL_FROM = "ResumeForge <auth@resumeforge.app>";
+      env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
+      delete env.BETTER_AUTH_URL;
+      delete env.ALLOWED_HOSTS;
+
+      const spy = vi
+        .spyOn(auth.api, "requestPasswordReset")
+        .mockResolvedValue({ status: true, message: "ok" } as never);
+
+      const res = await forgotPasswordPOST(
+        new Request("http://127.0.0.1:3000/api/auth/forgot-password", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            host: "canary-host.invalid",
+            "x-forwarded-host": "forwarded-canary.invalid",
+            "x-forwarded-proto": "http",
+          },
+          body: JSON.stringify({ email: "user@example.com" }),
+        })
+      );
+
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const callArg = spy.mock.calls[0]?.[0] as {
+        body: { email: string; redirectTo: string };
+        headers: Headers;
+      };
+      expect(callArg.body.redirectTo).toBe("https://resumeforge.app/reset-password");
+      expect(callArg.headers.get("host")).toBe("resumeforge.app");
+      expect(callArg.headers.get("x-forwarded-host")).toBe("resumeforge.app");
+      expect(callArg.headers.get("x-forwarded-proto")).toBe("https");
+    });
+
+    it("never leaves resolveBetterAuthBaseUrl unrestricted in production", () => {
+      const env = process.env as Record<string, string | undefined>;
+      env.NODE_ENV = "production";
+      delete env.BETTER_AUTH_URL;
+      delete env.NEXT_PUBLIC_APP_URL;
+      delete env.ALLOWED_HOSTS;
+
+      const unconfigured = resolveBetterAuthBaseUrl();
+      expect(unconfigured).toEqual({
+        allowedHosts: ["unconfigured.invalid"],
+        protocol: "https",
+      });
+
+      env.NEXT_PUBLIC_APP_URL = "https://resumeforge.app";
+      expect(resolveBetterAuthBaseUrl()).toBe("https://resumeforge.app");
+
+      env.ALLOWED_HOSTS = "*.vercel.app";
+      expect(resolveBetterAuthBaseUrl()).toBe("https://resumeforge.app");
+
+      env.ALLOWED_HOSTS = "https://preview-123.vercel.app";
+      expect(resolveBetterAuthBaseUrl()).toEqual({
+        allowedHosts: ["resumeforge.app", "preview-123.vercel.app"],
+        fallback: "https://resumeforge.app",
+        protocol: "https",
+      });
     });
   });
 });

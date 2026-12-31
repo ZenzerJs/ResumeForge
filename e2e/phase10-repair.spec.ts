@@ -133,10 +133,16 @@ test.describe("Task 10.4 & Task 10.5 — Atmospheric Landing & Typst Repair Assi
     await aiPanel.getByRole("button", { name: "Generate Suggestions" }).click();
     await expect(aiPanel.getByRole("link", { name: "→ Configure your API key in Settings" })).toBeVisible();
 
-    // Seed local Ollama settings and delay patch generation to observe loading + diff glyphs
-    await page.evaluate(() => {
-      localStorage.setItem("resumeforge_ai_settings", JSON.stringify({ provider: "ollama", model: "llama3" }));
-    });
+    // Configure the keyless provider through Settings, preserving the Editor draft.
+    const settings = await page.context().newPage();
+    await settings.goto("/settings");
+    await expect(settings.locator("#test-connection-btn")).toBeEnabled();
+    await settings.selectOption("#provider-select", "ollama");
+    await settings.route("**/api/ai/test-connection", route =>
+      route.fulfill({ json: { success: true, message: "Synthetic Ollama fixture" } }), { times: 1 });
+    await settings.locator("#test-connection-btn").click();
+    await expect(settings.locator("#test-result-banner")).toContainText("Connection Verified");
+    await settings.close();
     await page.route("**/api/jobs/extract", async (route) => {
       await route.fulfill({
         status: 200,

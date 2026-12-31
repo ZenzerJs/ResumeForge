@@ -23,7 +23,6 @@ function visibleManagedExport(source: string): { text: string; sections: ExportR
   if (entryDefinition < 0) throw new Error("Cannot export this edited managed resume: its layout is not recognized.");
   const sections: ExportResumeSections = { candidateName: "Candidate Resume", contactLine: "", sections: [] };
   const header: string[] = [];
-  const renderedDestinations = new Set<string>();
   let current: ExportResumeSections["sections"][number] | undefined;
   const stringToken = '"(?:\\\\.|[^"\\\\])*"';
   const sectionPattern = new RegExp(`^#section\\((${stringToken})\\)$`);
@@ -48,7 +47,6 @@ function visibleManagedExport(source: string): { text: string; sections: ExportR
         const end = closingBracket(rest, match[0].length);
         const label = decodeInline(rest.slice(match[0].length, end));
         const url = JSON.parse(match[1]) as string;
-        renderedDestinations.add(url);
         result += formatPlaintextLink(url, label);
         i += end + 1; continue;
       }
@@ -169,21 +167,17 @@ function visibleManagedExport(source: string): { text: string; sections: ExportR
     const decodedLines = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (current) current.lines.push(...decodedLines); else header.push(...decodedLines);
   }
-  // This independent source comment contains link destinations only. Never recover
-  // candidate text from stale document metadata after a patch or code edit.
+  // Preserve validation of the annotation comment, but do not recover its URLs
+  // after a direct edit. A removed or replaced visible link must stay removed;
+  // unedited managed documents continue to use their verified canonical metadata.
   const linkComments = [...source.matchAll(/^\/\/ @resume-links-v2 ([A-Za-z0-9+/=]+)$/gm)];
   if (source.includes("// @resume-links-v2 ")) {
     if (linkComments.length !== 1) throw new Error("Cannot export malformed PDF link data in the edited resume.");
-    const links = z.array(z.object({
+    z.array(z.object({
       url: z.string().refine((value) => { try { return ["http:", "https:", "mailto:"].includes(new URL(value).protocol); } catch { return false; } }),
       label: z.string().optional(), page: z.number().int().positive().optional(),
       span: z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }).strict().optional(),
     }).strict()).parse(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(linkComments[0][1]), (char) => char.charCodeAt(0)))));
-    for (const link of links) {
-      if (renderedDestinations.has(link.url)) continue;
-      renderedDestinations.add(link.url);
-      header.push(link.label ? `${link.label}: ${link.url}` : link.url);
-    }
   }
   sections.contactLine = header.join(" | ");
   const text = [sections.candidateName, sections.contactLine, ...sections.sections.flatMap((section) => [section.title, ...section.lines])].filter(Boolean).join("\n");

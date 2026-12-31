@@ -5,7 +5,6 @@ import {
 } from "@/lib/ai/evidence-extract-schema";
 import { extractEvidenceFromMaster, resolveServerProviderConfig } from "@/lib/ai/gateway";
 import { persistDraftEvidenceFromExtract } from "@/lib/ai/evidence-persist";
-import { sanitizeError } from "@/lib/ai/redact";
 import { requireUserId } from "@/lib/security/auth-request";
 
 export async function POST(request: Request) {
@@ -80,7 +79,6 @@ export async function POST(request: Request) {
         {
           success: false,
           error: "AI provider returned malformed non-JSON output for evidence extract.",
-          rawOutput: sanitizeError(cleanedJson.slice(0, 300)),
         },
         { status: 422 }
       );
@@ -108,12 +106,11 @@ export async function POST(request: Request) {
       },
       message: `Created ${persistResult.createdCount} draft evidence item(s). Review in Library.`,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
         error: "Internal server error during evidence extract.",
-        message: sanitizeError(err),
       },
       { status: 500 }
     );

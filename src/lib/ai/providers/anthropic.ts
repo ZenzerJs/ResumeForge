@@ -5,10 +5,10 @@ import {
   TextCompletionOptions,
   TextCompletionResult,
 } from "../types";
-import { sanitizeError } from "../redact";
+import { discardProviderBody, providerFailure, PublicProviderError, publicProviderError } from "../provider-error";
 import type { ChatCompletionResult, ChatMessageInput, ChatTextDeltaCallback } from "./custom";
 import { safeFetch } from "@/lib/security/safe-fetch";
-import { resolveProviderCredentialsWithHostPolicy } from "./credentials";
+import { isServerManagedLocalConfig, resolveProviderCredentialsWithHostPolicy } from "./credentials";
 import { DEFAULT_MODELS } from "@/lib/byok-vault";
 import { consumeSseStream, isEventStreamResponse } from "./sse";
 
@@ -25,12 +25,11 @@ function providerFetch(
 
 export async function testAnthropicConnection(config: ProviderConfig): Promise<TestConnectionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.ANTHROPIC_API_KEY,
     envBaseUrl: process.env.ANTHROPIC_BASE_URL,
     defaultBaseUrl: "https://api.anthropic.com",
-    officialHosts: ["api.anthropic.com"],
   });
 
   if (!apiKey) {
@@ -55,17 +54,11 @@ export async function testAnthropicConnection(config: ProviderConfig): Promise<T
     const latencyMs = Date.now() - startTime;
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
         provider: "anthropic",
-        message: `Anthropic connection test failed (${res.status}): ${errBody}`,
+        message: providerFailure(res.status).message,
         latencyMs,
       };
     }
@@ -84,7 +77,7 @@ export async function testAnthropicConnection(config: ProviderConfig): Promise<T
     return {
       success: false,
       provider: "anthropic",
-      message: sanitizeError(`Connection failed: ${err instanceof Error ? err.message : String(err)}`),
+      message: publicProviderError(err).message,
     };
   }
 }
@@ -96,12 +89,11 @@ export async function completeText(
   options?: TextCompletionOptions
 ): Promise<TextCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.ANTHROPIC_API_KEY,
     envBaseUrl: process.env.ANTHROPIC_BASE_URL,
     defaultBaseUrl: "https://api.anthropic.com",
-    officialHosts: ["api.anthropic.com"],
   });
   const model = config.model?.trim() || options?.defaultModel || DEFAULT_MODELS.anthropic;
 
@@ -152,16 +144,10 @@ export async function completeText(
     );
 
     if (!res.ok) {
-      let errBody = "";
-      try {
-        const json = await res.json();
-        errBody = json.error?.message || JSON.stringify(json);
-      } catch {
-        errBody = res.statusText;
-      }
+      discardProviderBody(res);
       return {
         success: false,
-        error: sanitizeError(`Anthropic API returned status ${res.status}: ${errBody}`),
+        error: providerFailure(res.status).message,
         providerStatus: res.status,
       };
     }
@@ -178,9 +164,7 @@ export async function completeText(
   } catch (err) {
     return {
       success: false,
-      error: sanitizeError(
-        `Anthropic ${options?.taskLabel ?? "completion"} failed: ${err instanceof Error ? err.message : String(err)}`
-      ),
+      error: publicProviderError(err).message,
     };
   }
 }
@@ -238,12 +222,11 @@ export async function chatAnthropic(
   onTextDelta?: ChatTextDeltaCallback,
 ): Promise<ChatCompletionResult> {
   const { apiKey, baseUrl, allowLocalhost } = resolveProviderCredentialsWithHostPolicy({
-    configApiKey: config.apiKey,
-    configBaseUrl: config.baseUrl,
+    configApiKey: isServerManagedLocalConfig(config) ? undefined : config.apiKey,
+    configBaseUrl: isServerManagedLocalConfig(config) ? undefined : config.baseUrl,
     envApiKey: process.env.ANTHROPIC_API_KEY,
     envBaseUrl: process.env.ANTHROPIC_BASE_URL,
     defaultBaseUrl: "https://api.anthropic.com",
-    officialHosts: ["api.anthropic.com"],
   });
   const model = config.model?.trim() || "claude-sonnet-4-20250514";
 
@@ -340,14 +323,8 @@ export async function chatAnthropic(
   }, allowLocalhost);
 
   if (!res.ok) {
-    let errBody = "";
-    try {
-      const json = await res.json();
-      errBody = json.error?.message || JSON.stringify(json);
-    } catch {
-      errBody = res.statusText;
-    }
-    throw new Error(sanitizeError(`Anthropic chat failed (${res.status}): ${errBody}`));
+    discardProviderBody(res);
+    throw new PublicProviderError(providerFailure(res.status).message);
   }
 
   if (onTextDelta && res.body && isEventStreamResponse(res)) {
@@ -368,8 +345,7 @@ export async function chatAnthropic(
       }
 
       if (event === "error" || parsed.type === "error") {
-        const msg = parsed.error?.message || parsed.message || JSON.stringify(parsed);
-        throw new Error(sanitizeError(`Anthropic stream error: ${msg}`));
+        throw new PublicProviderError("The provider interrupted the response stream.");
       }
 
       if (parsed.type === "content_block_start" && parsed.content_block?.type === "tool_use") {

@@ -24,8 +24,8 @@ describe("Company Name Normalization (lib/company.ts)", () => {
 
   it("handles null, undefined, or empty strings gracefully", () => {
     expect(normalizeCompany("")).toBe("");
-    expect(normalizeCompany(null as any)).toBe("");
-    expect(normalizeCompany(undefined as any)).toBe("");
+    expect(normalizeCompany(null as unknown as string)).toBe("");
+    expect(normalizeCompany(undefined as unknown as string)).toBe("");
   });
 });
 

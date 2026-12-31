@@ -18,7 +18,20 @@ const ResizablePanelGroup = ({
   />
 );
 
-const ResizablePanel = Panel;
+type ResizablePanelProps = React.ComponentProps<typeof Panel> & {
+  collapsed?: boolean;
+};
+
+const ResizablePanel = ({
+  collapsed = false,
+  style,
+  ...props
+}: ResizablePanelProps) => (
+  <Panel
+    style={collapsed ? { ...style, overflow: "hidden" } : style}
+    {...props}
+  />
+);
 
 const ResizableHandle = ({
   withHandle,

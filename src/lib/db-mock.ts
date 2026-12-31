@@ -125,7 +125,7 @@ function matchCondition(itemVal: unknown, condVal: unknown): boolean {
         hasKnownOp = true;
         if (val && typeof val === "object" && !Array.isArray(val) && !(val instanceof Date)) {
           if (matchCondition(itemVal, val)) return false;
-        } else if (itemVal === val) {
+        } else if (val === null ? itemVal === null || itemVal === undefined : itemVal === val) {
           return false;
         }
       } else if (op === "in") {

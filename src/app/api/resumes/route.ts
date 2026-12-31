@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createResume, getResumes } from "@/lib/db/resumes";
+import { createResume, getMasterResumeText, getResumes } from "@/lib/db/resumes";
 import { getEvidenceItems } from "@/lib/db/evidence";
 import { buildTailoringValidationContext } from "@/lib/facts/extract";
 import type { ResumeFacts, TailoringValidationContext } from "@/lib/facts/types";
@@ -31,7 +31,15 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, data: [], guest: true, validationContext: null });
     }
     const { searchParams } = new URL(request.url);
-    const summary = searchParams.get("fields") === "summary";
+    const fields = searchParams.get("fields");
+    if (fields === "master") {
+      const master = await getMasterResumeText(userId);
+      return NextResponse.json(
+        { success: true, data: master ? [master] : [], validationContext: null },
+        { headers: PRIVATE_CACHE_HEADERS }
+      );
+    }
+    const summary = fields === "summary";
     const skipValidation = summary || searchParams.get("includeValidation") === "false";
     const limit = parseOptionalInt(searchParams.get("limit"), 1, 200);
     const offset = parseOptionalInt(searchParams.get("offset"), 0, 100_000);

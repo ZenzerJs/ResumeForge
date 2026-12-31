@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail, Sparkles, User } from "lucide-react";
 import { BrandMark } from "@/components/design-system/brand-mark";
 import { StudioSpotArt } from "@/components/design-system/studio-spot-art";
+import { Input } from "@/components/ui/input";
 import { fetchDemoConfig } from "@/components/auth/session-user";
 import {
   GitHubIcon,
@@ -13,10 +14,15 @@ import {
   LinkedInIcon,
 } from "@/components/auth/sso-provider-icons";
 import { authClient } from "@/lib/auth/auth-client";
+import {
+  type AuthMode,
+  getAuthDocumentTitle,
+  resolveEffectiveAuthMode,
+} from "@/lib/auth/auth-mode";
 import type { PublicAuthCapabilities, SocialProviderId } from "@/lib/auth/providers-config";
 import { readApiResponse, readJsonSafe } from "@/lib/api-error";
 
-export type AuthMode = "signin" | "signup";
+export { resolveEffectiveAuthMode, type AuthMode };
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   access_denied: "Sign-in was canceled.",
@@ -36,11 +42,6 @@ export function mapAuthErrorCode(code: string | null): string | null {
   return OAUTH_ERROR_MESSAGES[normalized] ?? "Authentication failed. Please try again.";
 }
 
-export function resolveEffectiveAuthMode(requestedMode: string | null | undefined, signupEnabled: boolean): AuthMode {
-  if (!signupEnabled) return "signin";
-  return requestedMode === "signup" ? "signup" : "signin";
-}
-
 export function validateSignupPasswords(password: string, confirmPassword: string): string | null {
   if (password.length < 8) {
     return "Password must be at least 8 characters.";
@@ -53,6 +54,7 @@ export function validateSignupPasswords(password: string, confirmPassword: strin
 
 export interface LoginFormProps {
   initialMode?: AuthMode;
+  initialSignupEnabled?: boolean;
   redirectTo?: string;
   className?: string;
 }
@@ -109,7 +111,7 @@ export function resolvePostLoginRedirect(
   return decoded;
 }
 
-export function LoginForm({ initialMode, redirectTo, className = "" }: LoginFormProps) {
+export function LoginForm({ initialMode, initialSignupEnabled = true, redirectTo, className = "" }: LoginFormProps) {
   const searchParams = useSearchParams();
   const defaultMode: AuthMode =
     initialMode ?? (searchParams.get("mode") === "signup" ? "signup" : "signin");
@@ -123,7 +125,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [signupEnabled, setSignupEnabled] = useState(true);
+  const [signupEnabled, setSignupEnabled] = useState(initialSignupEnabled);
   const [capabilities, setCapabilities] = useState<PublicAuthCapabilities | null>(null);
   const [ssoPending, setSsoPending] = useState<SocialProviderId | null>(null);
   const [magicLinkMode, setMagicLinkMode] = useState(false);
@@ -186,6 +188,12 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
   }, [searchParams, signupEnabled]);
 
   const effectiveMode: AuthMode = resolveEffectiveAuthMode(mode, signupEnabled);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = getAuthDocumentTitle(effectiveMode);
+    }
+  }, [effectiveMode]);
   const demoModeActive = !signupEnabled || capabilities?.demoMode === true;
   const activeSsoProviders = (
     [
@@ -428,7 +436,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             Username
           </label>
           <div className="relative">
-            <input
+            <Input
               ref={usernameInputRef}
               id="username"
               name="username"
@@ -444,7 +452,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
                 if (error) setError(null);
               }}
               placeholder="e.g. janesmith"
-              className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="h-11 bg-input pl-10 focus-visible:border-ring"
             />
             <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           </div>
@@ -459,7 +467,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
           {effectiveMode === "signup" || magicLinkMode ? "Email address" : "Email or username"}
         </label>
         <div className="relative">
-          <input
+          <Input
             ref={emailInputRef}
             id="email"
             name="email"
@@ -475,7 +483,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             placeholder={
               effectiveMode === "signup" || magicLinkMode ? "name@example.com" : "Email or username"
             }
-            className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            className="h-11 bg-input pl-10 focus-visible:border-ring"
           />
           <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         </div>
@@ -498,7 +506,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             ) : null}
           </div>
           <div className="relative">
-            <input
+            <Input
               ref={passwordInputRef}
               id="password"
               name="password"
@@ -514,7 +522,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
                 if (error) setError(null);
               }}
               placeholder={effectiveMode === "signup" ? "Minimum 8 characters" : "Enter your password"}
-              className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="h-11 bg-input pl-10 pr-12 focus-visible:border-ring"
             />
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <button
@@ -536,7 +544,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
             Confirm Password
           </label>
           <div className="relative">
-            <input
+            <Input
               ref={confirmPasswordInputRef}
               id="confirmPassword"
               name="confirmPassword"
@@ -552,7 +560,7 @@ export function LoginForm({ initialMode, redirectTo, className = "" }: LoginForm
                 if (error) setError(null);
               }}
               placeholder="Re-enter your password"
-              className="h-11 w-full rounded-[6px] border border-outline/70 bg-input px-3 pl-10 pr-12 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="h-11 bg-input pl-10 pr-12 focus-visible:border-ring"
             />
             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <button

@@ -899,3 +899,162 @@ test.describe("Real Typst resume rendering", () => {
 
 });
 
+
+
+// The root web fonts are distinct from the fonts embedded by Typst in PDFs.
+// Exercise the five actual Next.js browser faces, and compare the old TTFs
+// whenever the checked-out commit's first parent contains the pre-migration set.
+test("root web fonts load in Chromium and preserve pre-migration glyph raster and metrics", async ({ page }) => {
+  const specs = [
+    { base: "HankenGrotesk-400", variable: "--font-hanken", weight: 400 },
+    { base: "HankenGrotesk-600", variable: "--font-hanken", weight: 600 },
+    { base: "HankenGrotesk-700", variable: "--font-hanken", weight: 700 },
+    { base: "JetBrainsMono-400", variable: "--font-mono", weight: 400 },
+    { base: "JetBrainsMono-600", variable: "--font-mono", weight: 600 },
+  ];
+  // CI's checkout includes the merge commit and its parents. On the TTF-to-
+  // WOFF2 migration PR this is the unmodified main tree, not the new fonts.
+  let parent = "";
+  try {
+    parent = execFileSync("git", ["rev-parse", "--verify", "HEAD^1"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    throw new Error("Root font verification requires the first parent (checkout fetch-depth >= 2)");
+  }
+  const baseline = specs.map((spec) => {
+    if (!parent) return null;
+    try {
+      return execFileSync("git", ["show", `${parent}:src/app/fonts/${spec.base}.ttf`], {
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString("base64");
+    } catch {
+      return null;
+    }
+  });
+  const baselineCount = baseline.filter(Boolean).length;
+  // A partial migration must not silently reduce the comparison.
+  expect([0, specs.length]).toContain(baselineCount);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await mkdir(artifacts, { recursive: true });
+  const comparisons = await page.evaluate(async ({ specs, baseline }) => {
+    const sample = "ResumeForge AaBb 012345 ffi AV café Noël — |";
+    const rules: CSSFontFaceRule[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const rule of Array.from(list)) {
+        if (rule instanceof CSSFontFaceRule) rules.push(rule);
+        else if ("cssRules" in rule) walk((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      try { walk(sheet.cssRules); } catch { /* cross-origin styles cannot define these local fonts */ }
+    }
+    const unquote = (text: string) => text.trim().replace(/^['"]|['"]$/g, "");
+    const normalizeWeight = (weight: string) => weight === "normal" ? 400 : weight === "bold" ? 700 : Number(weight);
+    const report: Array<{
+      face: string; url: string; bytes: number; baseline: boolean;
+      samples: Array<{ size: number; width: number; baselineWidth: number | null; differingBytes: number | null }>;
+    }> = [];
+    const probe = document.createElement("div");
+    probe.id = "rf-root-font-probe";
+    probe.style.cssText = "position:absolute;left:0;top:0;z-index:2147483647;padding:12px;background:white;color:black;width:1050px;font:14px sans-serif;";
+    probe.setAttribute("aria-hidden", "true");
+
+    for (const [index, spec] of specs.entries()) {
+      const family = unquote(getComputedStyle(document.documentElement).getPropertyValue(spec.variable).split(",")[0]);
+      if (!family) throw new Error(`Missing application font variable ${spec.variable}`);
+      const loaded = await document.fonts.load(`${spec.weight} 18px "${family}"`, sample);
+      if (!loaded.some((face) => unquote(face.family) === family && normalizeWeight(face.weight) === spec.weight && face.status === "loaded")) {
+        throw new Error(`Actual application face not loaded: ${family}/${spec.weight}`);
+      }
+      const rule = rules.find((item) =>
+        unquote(item.style.getPropertyValue("font-family")) === family &&
+        normalizeWeight(item.style.getPropertyValue("font-weight")) === spec.weight,
+      );
+      const src = rule?.style.getPropertyValue("src") ?? "";
+      const urlMatch = /url\(["']?([^"')]+)["']?\)/.exec(src);
+      if (!urlMatch) throw new Error(`Missing actual font-face resource: ${spec.base}`);
+      const url = new URL(urlMatch[1], location.href);
+      if (url.origin !== location.origin || !url.pathname.endsWith(".woff2")) {
+        throw new Error(`Unexpected web font format/origin for ${spec.base}: ${url.href}`);
+      }
+      const response = await fetch(url.href);
+      if (!response.ok) throw new Error(`Font response failed: ${url.href} (${response.status})`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (String.fromCharCode(...bytes.subarray(0, 4)) !== "wOF2") {
+        throw new Error(`Font response does not contain a WOFF2 binary: ${url.href}`);
+      }
+      // Load the original TTF into the *same* Chromium renderer, with the same
+      // weight and text; compare rendered pixels, not just source file metrics.
+      const oldFamily = `RFBaseline${index}`;
+      const old = baseline[index];
+      if (old) {
+        const raw = Uint8Array.from(atob(old), (character) => character.charCodeAt(0));
+        const face = new FontFace(oldFamily, raw.buffer, { weight: String(spec.weight), style: "normal" });
+        await face.load();
+        document.fonts.add(face);
+      }
+      const row = { face: spec.base, url: url.pathname, bytes: bytes.length, baseline: !!old, samples: [] as typeof report[number]["samples"] };
+      const draw = (name: string, size: number) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1000;
+        canvas.height = 55;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("2D canvas context unavailable");
+        context.fillStyle = "white";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "black";
+        context.font = `${spec.weight} ${size}px "${name}", sans-serif`;
+        context.fontKerning = "normal";
+        context.fillText(sample, 12, 39);
+        return { canvas, width: context.measureText(sample).width, pixels: context.getImageData(0, 0, canvas.width, canvas.height).data };
+      };
+      for (const size of [13, 18, 32]) {
+        const current = draw(family, size);
+        const previous = old ? draw(oldFamily, size) : null;
+        let differingBytes = null;
+        if (previous) {
+          differingBytes = 0;
+          for (let i = 0; i < current.pixels.length; i++) {
+            if (current.pixels[i] !== previous.pixels[i]) differingBytes++;
+          }
+        }
+        row.samples.push({ size, width: current.width, baselineWidth: previous?.width ?? null, differingBytes });
+        if (size === 18) {
+          const label = document.createElement("div");
+          label.textContent = `${spec.base} — current WOFF2${previous ? " / original TTF underneath" : ""}`;
+          probe.append(label, current.canvas);
+          if (previous) probe.append(previous.canvas);
+        }
+      }
+      report.push(row);
+    }
+    document.body.append(probe);
+    return report;
+  }, { specs, baseline });
+
+  // Preserve independent evidence before assertions; a failure leaves a useful
+  // numerical report and a visual font strip to inspect.
+  await writeFile(path.join(artifacts, "root-font-comparison.json"), JSON.stringify({ parent, baselineCount, comparisons }, null, 2));
+  await page.locator("#rf-root-font-probe").screenshot({ path: path.join(artifacts, "root-font-probe.png"), animations: "disabled" });
+  await page.evaluate(() => document.getElementById("rf-root-font-probe")?.remove());
+  await page.screenshot({ path: path.join(artifacts, "root-font-desktop.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: path.join(artifacts, "root-font-mobile.png"), animations: "disabled" });
+
+  expect(new Set(comparisons.map((face) => face.url)).size).toBe(5);
+  expect(comparisons).toHaveLength(5);
+  for (const face of comparisons) {
+    expect(face.bytes).toBeGreaterThan(0);
+    for (const sample of face.samples) {
+      expect(sample.width).toBeGreaterThan(0);
+      if (face.baseline) {
+        expect(sample.width).toBe(sample.baselineWidth);
+        expect(sample.differingBytes).toBe(0);
+      }
+    }
+  }
+  console.log(`Root font verification: 5 served WOFF2 faces; ${baselineCount * 3}/15 exact TTF raster comparisons completed`);
+});

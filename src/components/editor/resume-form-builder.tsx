@@ -7,6 +7,9 @@ import {
   Undo2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { StudioPanel, type Layout } from "./studio-panel";
 import { layouts, defaultDesign, type SectionKey } from "@/lib/editor/resume-design";
 import {
@@ -196,7 +199,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
         formatting={<div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5 text-xs text-text-muted font-mono">
               <span>Font Size</span>
-              <select
+              <Select
                 id={`${formId}-font-size`}
                 name="fontSize"
                 value={model.fontSize}
@@ -207,7 +210,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                   })
                 }
                 data-testid="form-builder-font-size"
-                className="rounded border border-outline/70 bg-inset px-2 py-0.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded px-2 py-0.5 text-xs"
               >
                 <option value="8.5pt">8.5 pt (Dense)</option>
                 <option value="9pt">9.0 pt (Default)</option>
@@ -216,12 +219,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 <option value="10.5pt">10.5 pt</option>
                 <option value="11pt">11 pt</option>
                 <option value="12pt">12 pt</option>
-              </select>
+              </Select>
             </label>
 
             <label className="flex items-center gap-1.5 text-xs text-text-muted font-mono">
               <span>Margins</span>
-              <select
+              <Select
                 id={`${formId}-margin-preset`}
                 name="marginPreset"
                 value={model.marginPreset}
@@ -232,12 +235,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                   })
                 }
                 data-testid="form-builder-margins"
-                className="rounded border border-outline/70 bg-inset px-2 py-0.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded px-2 py-0.5 text-xs"
               >
                 <option value="compact">Compact (1.0 cm)</option>
                 <option value="balanced">Balanced (1.25 cm)</option>
                 <option value="spacious">Spacious (1.5 cm)</option>
-              </select>
+              </Select>
             </label>
           </div>}
       >
@@ -278,7 +281,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor={`${formId}-fullname`} className="block text-xs font-mono text-text-muted mb-1">Full Name</label>
-                  <input
+                  <Input
                     id={`${formId}-fullname`}
                     name="fullName"
                     type="text"
@@ -286,17 +289,17 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     value={model.fullName}
                     onChange={(e) => commitModel({ ...model, fullName: e.target.value })}
                     data-testid="form-input-fullname"
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-headline`} className="block mb-1">Professional title</label>
-                  <input id={`${formId}-headline`} name="headline" className="block w-full" value={model.headline ?? ""}
+                  <Input id={`${formId}-headline`} name="headline" className="block h-auto" value={model.headline ?? ""}
                     onChange={e=>commitModel({...model,headline:e.target.value})} />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-location`} className="block text-xs font-mono text-text-muted mb-1">Location</label>
-                  <input
+                  <Input
                     id={`${formId}-location`}
                     name="location"
                     type="text"
@@ -304,12 +307,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     value={model.location}
                     onChange={(e) => commitModel({ ...model, location: e.target.value })}
                     data-testid="form-input-location"
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-email`} className="block text-xs font-mono text-text-muted mb-1">Email</label>
-                  <input
+                  <Input
                     id={`${formId}-email`}
                     name="email"
                     type="email"
@@ -318,12 +321,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     value={model.email}
                     onChange={(e) => commitModel({ ...model, email: e.target.value })}
                     data-testid="form-input-email"
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-phone`} className="block text-xs font-mono text-text-muted mb-1">Phone</label>
-                  <input
+                  <Input
                     id={`${formId}-phone`}
                     name="phone"
                     type="tel"
@@ -332,12 +335,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     value={model.phone}
                     onChange={(e) => commitModel({ ...model, phone: e.target.value })}
                     data-testid="form-input-phone"
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-github`} className="block text-xs font-mono text-text-muted mb-1">GitHub URL</label>
-                  <input
+                  <Input
                     id={`${formId}-github`}
                     name="github"
                     type="url"
@@ -345,12 +348,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     spellCheck={false}
                     value={model.github}
                     onChange={(e) => commitModel({ ...model, github: e.target.value })}
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
                 <div>
                   <label htmlFor={`${formId}-linkedin`} className="block text-xs font-mono text-text-muted mb-1">LinkedIn URL</label>
-                  <input
+                  <Input
                     id={`${formId}-linkedin`}
                     name="linkedin"
                     type="url"
@@ -358,7 +361,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                     spellCheck={false}
                     value={model.linkedin}
                     onChange={(e) => commitModel({ ...model, linkedin: e.target.value })}
-                    className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                 </div>
               </div>
@@ -371,7 +374,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 </label>
 
               </div>
-              <textarea
+              <Textarea
                 id={`${formId}-summary`}
                 name="summary"
                 rows={3}
@@ -379,7 +382,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                 onChange={(e) => commitModel({ ...model, summary: e.target.value })}
                 placeholder="e.g. Senior Full-Stack Engineer with 5+ years building distributed cloud systems..."
                 data-testid="form-input-summary"
-                className="w-full rounded border border-outline/70 bg-inset p-2.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background leading-relaxed"
+                className="rounded p-2.5 text-xs focus-visible:border-ring leading-relaxed"
               />
             </div>
           </div>
@@ -451,7 +454,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                         ? "Project Title"
                         : "Company / Organization"}
                     </label>
-                    <input
+                    <Input
                       id={`${formId}-${activeSection}-${idx}-title`}
                       name={`${activeSection}-${idx}-title`}
                       type="text"
@@ -460,14 +463,14 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       onChange={(e) =>
                         updateEntryField(activeSection, entry.id, "title", e.target.value)
                       }
-                      className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                     />
                   </div>
                   <div>
                     <label htmlFor={`${formId}-${activeSection}-${idx}-role`} className="block text-xs font-mono text-text-muted mb-1">
                       {activeSection === "education" ? "Degree / Program" : "Role / Title"}
                     </label>
-                    <input
+                    <Input
                       id={`${formId}-${activeSection}-${idx}-role`}
                       name={`${activeSection}-${idx}-role`}
                       type="text"
@@ -476,14 +479,14 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       onChange={(e) =>
                         updateEntryField(activeSection, entry.id, "role", e.target.value)
                       }
-                      className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                     />
                   </div>
                   <div>
                     <label htmlFor={`${formId}-${activeSection}-${idx}-location`} className="block text-xs font-mono text-text-muted mb-1">
                       Location
                     </label>
-                    <input
+                    <Input
                       id={`${formId}-${activeSection}-${idx}-location`}
                       name={`${activeSection}-${idx}-location`}
                       type="text"
@@ -492,14 +495,14 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       onChange={(e) =>
                         updateEntryField(activeSection, entry.id, "location", e.target.value)
                       }
-                      className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                     />
                   </div>
                   <div>
                     <label htmlFor={`${formId}-${activeSection}-${idx}-date`} className="block text-xs font-mono text-text-muted mb-1">
                       Date Range
                     </label>
-                    <input
+                    <Input
                       id={`${formId}-${activeSection}-${idx}-date`}
                       name={`${activeSection}-${idx}-date`}
                       type="text"
@@ -509,7 +512,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       onChange={(e) =>
                         updateEntryField(activeSection, entry.id, "date", e.target.value)
                       }
-                      className="w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      className="h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                     />
                   </div>
                 </div>
@@ -533,7 +536,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       <label htmlFor={`${formId}-${activeSection}-${idx}-bullet-${bIdx}`} className="sr-only">
                         {`${entry.title || `Entry ${idx + 1}`} bullet ${bIdx + 1}`}
                       </label>
-                      <textarea
+                      <Textarea
                         id={`${formId}-${activeSection}-${idx}-bullet-${bIdx}`}
                         name={`${activeSection}-${idx}-bullet-${bIdx}`}
                         rows={2}
@@ -541,7 +544,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                         onChange={(e) =>
                           updateEntryBullet(activeSection, entry.id, bIdx, e.target.value)
                         }
-                        className="flex-1 rounded border border-outline/70 bg-inset p-2 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background leading-relaxed"
+                        className="flex-1 w-auto rounded p-2 text-xs focus-visible:border-ring leading-relaxed"
                       />
                       {entry.bullets.length > 1 && (
                         <button
@@ -608,7 +611,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                   <label htmlFor={`${formId}-skill-${sIdx}-category`} className="sr-only">
                     {`Skill category ${sIdx + 1}`}
                   </label>
-                  <input
+                  <Input
                     id={`${formId}-skill-${sIdx}-category`}
                     name={`skill-${sIdx}-category`}
                     type="text"
@@ -621,12 +624,12 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       commitModel({ ...model, skills: next });
                     }}
                     placeholder="Category (e.g. Languages)"
-                    className="w-full sm:w-44 shrink-0 rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs font-semibold text-primary focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="h-auto sm:w-44 shrink-0 rounded px-2.5 py-1.5 text-xs font-semibold text-primary focus-visible:border-ring"
                   />
                   <label htmlFor={`${formId}-skill-${sIdx}-items`} className="sr-only">
                     {`Skills for ${skill.category || `category ${sIdx + 1}`}`}
                   </label>
-                  <input
+                  <Input
                     id={`${formId}-skill-${sIdx}-items`}
                     name={`skill-${sIdx}-items`}
                     type="text"
@@ -639,7 +642,7 @@ export function ResumeFormBuilder({ value, onChange }: ResumeFormBuilderProps) {
                       commitModel({ ...model, skills: next });
                     }}
                     placeholder="Comma-separated skills (e.g. TypeScript, Python, Go, PostgreSQL)"
-                    className="flex-1 w-full rounded border border-outline/70 bg-inset px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    className="flex-1 h-auto rounded px-2.5 py-1.5 text-xs focus-visible:border-ring"
                   />
                   {model.skills.length > 1 && (
                     <button
