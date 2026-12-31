@@ -3,7 +3,8 @@ services:
     name: resumeforge
     runtime: node
     plan: starter
-    buildCommand: npm ci && npx prisma generate && npx prisma migrate deploy && npm run build
+    buildCommand: npm ci && npm run build
+    preDeployCommand: npx prisma migrate deploy
     startCommand: npm start
     healthCheckPath: /login
     envVars:
