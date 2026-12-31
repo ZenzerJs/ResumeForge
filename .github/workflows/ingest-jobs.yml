@@ -16,8 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check sync configuration
-        id: config
+      - name: Validate sync secrets
         env:
           APP_SYNC_URL: ${{ secrets.APP_SYNC_URL }}
           JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}
@@ -25,14 +24,11 @@ jobs:
           set -euo pipefail
 
           if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
-            echo "Skipping ingest sync: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Ingest sync failed: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
           fi
 
       - name: Fetch SimplifyJobs README
-        if: steps.config.outputs.enabled == 'true'
         run: |
           set -euo pipefail
 
@@ -48,7 +44,6 @@ jobs:
           fi
 
       - name: Push to ResumeForge Sync API
-        if: steps.config.outputs.enabled == 'true'
         env:
           APP_SYNC_URL: ${{ secrets.APP_SYNC_URL }}
           JOB_SYNC_SECRET: ${{ secrets.JOB_SYNC_SECRET }}

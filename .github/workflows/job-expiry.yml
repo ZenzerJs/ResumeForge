@@ -24,8 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${APP_SYNC_URL:-}" ] || [ -z "${JOB_SYNC_SECRET:-}" ]; then
-            echo "Skipping expiry audit: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+            echo "Expiry audit failed: APP_SYNC_URL or JOB_SYNC_SECRET is not configured." | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 1
           fi
           response=$(mktemp)
           trap 'rm -f "$response"' EXIT
